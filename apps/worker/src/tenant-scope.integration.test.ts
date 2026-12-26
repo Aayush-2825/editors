@@ -25,6 +25,7 @@ import { createVideoTranscodeProcessor } from "./video/video-worker.js";
 
 // ffmpeg itself is covered by transcode.test.ts; here only the status writes matter.
 vi.mock("./video/transcode.js", () => ({
+  POSTER_FILE: "poster.webp",
   probeVideoMetadata: async () => ({
     durationMs: 10_010,
     fps: 30,

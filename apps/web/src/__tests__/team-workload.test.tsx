@@ -290,12 +290,26 @@ describe("one person's work", () => {
   it("leaves out what matters least beside the panel, and says when in short", async () => {
     open("?tab=workload&person=priya");
     await screen.findByRole("complementary", { name: "Priya" });
-    const table = screen.getByRole("table", { name: "Workload of the team" });
+    const table = screen.getByRole("grid", { name: "Workload of the team" });
     const heads = within(table).getAllByRole("columnheader").map((head) => head.textContent);
     expect(heads).not.toContain("Due soon");
     expect(heads).not.toContain("Delivered this week");
     expect(heads.at(-1)).toBe("Last active");
     expect(table.textContent).toMatch(/\d+[mhd] ago/);
+  });
+
+  it("keeps every number from 1024 to 1279px, where the panel lies over the page", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: Number(/min-width: (\d+)px/.exec(query)?.[1]) <= 1100,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    open("?tab=workload&person=priya");
+    await screen.findByRole("dialog", { name: "Priya" });
+    const heads = within(screen.getByRole("grid", { name: "Workload of the team", hidden: true }))
+      .getAllByRole("columnheader", { hidden: true })
+      .map((head) => head.textContent);
+    expect(heads).toEqual(expect.arrayContaining(["Due soon", "Delivered this week"]));
   });
 
   it("says so when the person is not there, and names nobody", async () => {

@@ -73,7 +73,7 @@ export function SheetContent({
         {...props}
       >
         {children}
-        <SheetPrimitive.Close className="text-muted-foreground hover:text-foreground focus-visible:ring-ring absolute top-4 right-4 rounded-md p-1.5 opacity-80 transition-opacity hover:opacity-100 focus-visible:ring-2 focus-visible:outline-none cursor-pointer">
+        <SheetPrimitive.Close className="text-muted-foreground hover:text-foreground absolute top-4 right-4 inline-flex size-7 items-center justify-center pointer-coarse:top-2 pointer-coarse:right-2 pointer-coarse:size-11 rounded-md opacity-80 transition-opacity hover:opacity-100 cursor-pointer">
           <XIcon className="size-4" />
           <span className="sr-only">Close</span>
         </SheetPrimitive.Close>

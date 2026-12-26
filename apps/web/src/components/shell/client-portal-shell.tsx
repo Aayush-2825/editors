@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { authClient } from "@/lib/auth-client";
 import { OUTSIDE_READ_ONLY } from "@/lib/reason-copy";
 import { OutsideCopy } from "@/lib/use-copy";
+import { MAIN_ID, SkipLink } from "./skip-link";
 import { AvatarMenu } from "./top-bar";
 
 export interface ClientPortalShellProps {
@@ -44,6 +45,7 @@ export function ClientPortalShell({ workspaceName, workspaceStatus, clientName, 
     <OutsideCopy>
       <TooltipProvider>
         <div data-density="comfortable" className="flex min-h-dvh flex-col bg-canvas text-fg-primary">
+          <SkipLink />
           <header className="sticky top-0 z-30 h-topbar shrink-0 border-b border-subtle bg-canvas">
             <div className="mx-auto flex h-full w-full max-w-portal items-center justify-between gap-3 px-gutter">
               <Link
@@ -63,7 +65,7 @@ export function ClientPortalShell({ workspaceName, workspaceStatus, clientName, 
               ) : null}
             </div>
           </header>
-          <main className="mx-auto flex w-full max-w-portal flex-1 flex-col gap-6 px-gutter py-4 text-body-lg">
+          <main id={MAIN_ID} tabIndex={-1} className="mx-auto flex w-full max-w-portal flex-1 flex-col gap-6 px-gutter py-4 text-body-lg -outline-offset-2">
             {workspaceStatus === "read_only" ? (
               <p role="status" className="text-body text-fg-secondary">
                 {OUTSIDE_READ_ONLY}

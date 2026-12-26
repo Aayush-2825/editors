@@ -628,7 +628,7 @@ export function StudioShell({
                   <button
                     type="button"
                     aria-label="Account menu"
-                    className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                    className="rounded-full cursor-pointer"
                   >
                     <Avatar className="size-7 rounded-md">
                       {user.avatarUrl ? (

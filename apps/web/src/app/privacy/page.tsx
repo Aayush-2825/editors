@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy | Codec Studio",
+  title: "Privacy Policy",
   description: "Codec Studio Privacy Policy.",
 };
 

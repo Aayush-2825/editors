@@ -52,7 +52,7 @@ import {
   type RawManifest,
   type RawOwner,
 } from "@repo/shared";
-import { isWorkspaceObjectKey, type InlineAs, type StorageClient } from "@repo/storage";
+import { getQuantizedPresignTtl, isWorkspaceObjectKey, type InlineAs, type PresignWindow, type StorageClient } from "@repo/storage";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -255,7 +255,7 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
         const perms = await authz.load({ rawFolderIds: folderIds, projectFileIds: fileIds });
         const owners = await ownersOf(repo, policy, projectId, { folderIds, fileIds });
         const posterUrl = async (key: string | null) =>
-          deps.storage && isWorkspaceObjectKey(key, repo.workspaceId) ? deps.storage.presignGetObject(key, RAW_URL_TTL_SECONDS) : null;
+          deps.storage && isWorkspaceObjectKey(key, repo.workspaceId) ? deps.storage.presignGetObject(key, getQuantizedPresignTtl()) : null;
 
         return {
           path,
@@ -480,9 +480,9 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
         .limit(1);
       if (!file) throw notFound();
       /** A stored key is data: never sign one that leaves this workspace. */
-      const sign = async (key: string, as?: string | InlineAs) => {
+      const sign = async (key: string, as?: string | InlineAs, life: number | PresignWindow = RAW_URL_TTL_SECONDS) => {
         if (!isWorkspaceObjectKey(key, repo.workspaceId)) throw unavailable();
-        return { url: await storage.presignGetObject(key, RAW_URL_TTL_SECONDS, as), expiresInSeconds: RAW_URL_TTL_SECONDS };
+        return { url: await storage.presignGetObject(key, life, as), expiresInSeconds: RAW_URL_TTL_SECONDS };
       };
       return { file, sign };
     }
@@ -502,7 +502,7 @@ export function createRawRoutes(deps: RawRoutesDeps): FastifyPluginAsyncZod {
       async (request) => {
         const { file, sign } = await mediaOf(request, request.params, "view");
         if (file.status === "ready" && file.proxyKey !== null) {
-          return { id: file.id, source: "preview", mimeType: "video/mp4", ...(await sign(file.proxyKey)) };
+          return { id: file.id, source: "preview", mimeType: "video/mp4", ...(await sign(file.proxyKey, undefined, getQuantizedPresignTtl())) };
         }
         if (file.mimeType === UNTYPED) {
           const mimeType = PLAYABLE_EXTENSIONS.get(fileExtension(file.name));

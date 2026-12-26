@@ -648,6 +648,15 @@ describe("how the edited videos are shown", () => {
     expect(await isRows()).toBe(true);
   });
 
+  it("has the status to choose beside the link of the row, not inside it", async () => {
+    saved = { edited: { lens: "list" } };
+    mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
+    view();
+    const status = await screen.findByRole("combobox", { name: "Status of Teaser" });
+    expect(status.closest("a, button")).toBeNull();
+    expect(status.closest("li")!.querySelector("a")!.textContent).toContain("Teaser");
+  });
+
   it("is what the address says, also when that is the usual", async () => {
     saved = { edited: { lens: "list" } };
     const onUrlUpdate = view("?edited=grid");

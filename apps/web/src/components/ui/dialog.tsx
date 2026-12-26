@@ -76,7 +76,7 @@ export function DialogContent({
           ) : (
             <DialogPrimitive.Close
               aria-label="Close"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-fg-secondary hover:bg-raised hover:text-fg-primary"
+              className="inline-flex size-8 pointer-coarse:size-11 shrink-0 items-center justify-center rounded-full text-fg-secondary hover:bg-raised hover:text-fg-primary"
             >
               <XIcon aria-hidden="true" className="size-4" />
             </DialogPrimitive.Close>

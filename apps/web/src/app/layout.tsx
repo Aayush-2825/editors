@@ -19,7 +19,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Codec Studio",
+  title: { default: "Codec Studio", template: "%s | Codec Studio" },
   description: "Post-production workspace and client review.",
 };
 

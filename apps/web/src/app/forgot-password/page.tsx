@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { AuthCard } from "@/components/auth/auth-card";
-import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { AuthError, AuthFieldError, authFieldProps, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +12,7 @@ import { useToast } from "@/components/ui/toast";
 import { authClient } from "@/lib/auth-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { authErrorMessage } from "@/lib/auth-errors";
+import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = React.useState("");
@@ -19,10 +20,12 @@ export default function ForgotPasswordPage() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
   const { push: notify } = useToast();
+  const { errors, check } = useFieldErrors({ email: emailProblem(email) });
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg(null);
+    if (!check(e.currentTarget)) return;
     setPending(true);
 
     try {
@@ -65,7 +68,7 @@ export default function ForgotPasswordPage() {
           </AuthNotice>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+        <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
           <AuthError title="Request failed" message={errorMsg} />
 
           <div className="flex flex-col gap-1.5">
@@ -79,14 +82,15 @@ export default function ForgotPasswordPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               disabled={pending}
-              aria-describedby="reset-email-hint"
+              {...authFieldProps("reset-email", errors.email, "reset-email-hint")}
             />
+            <AuthFieldError id="reset-email" error={errors.email} />
             <p id="reset-email-hint" className="text-caption text-fg-muted">
               Resetting your password automatically revokes existing active sessions.
             </p>
           </div>
 
-          <Button type="submit" variant="primary" inert={pending || !email.trim()} className={authAction}>
+          <Button type="submit" variant="primary" inert={pending} className={authAction}>
             {pending ? (
               <>
                 <Spinner />

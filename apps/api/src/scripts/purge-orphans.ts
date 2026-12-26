@@ -2,7 +2,11 @@
  * `pnpm storage:purge-orphans` — deletes media objects that no database row
  * references (ARCHITECTURE §7.4 step "delete orphaned R2 objects").
  *
- * Dry run by default; `--apply` deletes. Understands both key layouts:
+ * Dry run by default; `--apply` deletes, and `--lifecycle --apply` also has the
+ * bucket drop unfinished uploads by itself from then on. An object younger than a
+ * day is never deleted: an upload or an encode may be about to write its row.
+ *
+ * Understands both key layouts:
  *  - legacy (until A7): `workspaces/{ws}/originals/{asset}/v{n}/{file}` and
  *    `workspaces/{ws}/previews/{asset}/v{n}/...`
  *  - v1.3 (F2/§9.3): `workspaces/{ws}/uploads/{sessionId}/original` and
@@ -27,7 +31,11 @@ import {
 import { loadApiEnv } from "../env.js";
 
 export const MEDIA_ROOT_PREFIX = "workspaces/";
-const DELETE_BATCH_SIZE = 1000;
+const HOUR_MS = 3_600_000;
+/** An upload session lives a day; whatever is younger may still get its row. */
+export const MIN_ORPHAN_AGE_MS = 24 * HOUR_MS;
+/** A day more than the longest upload session. */
+export const MIN_MULTIPART_AGE_MS = 48 * HOUR_MS;
 
 export interface MediaReferences {
   /** Object keys referenced exactly (originals, in-flight uploads, playlists, posters, sprites). */
@@ -159,6 +167,60 @@ export async function loadMediaRows(
   return { versions, reservationKeys, projectFiles };
 }
 
+export interface PurgeResult {
+  readonly objects: number;
+  /** Deleted, or with `apply: false` to be deleted. */
+  readonly orphans: number;
+  readonly bytes: number;
+  /** Nobody names them, but they are not a day old, or storage does not say how old. */
+  readonly young: number;
+  readonly multiparts: number;
+}
+
+/** The bucket is read before the rows: an object that gets its row meanwhile is found to have one. */
+export async function purgeOrphans(options: {
+  readonly storage: Pick<StorageClient, "listObjects" | "deleteObjects" | "listMultipartUploads" | "abortMultipartUpload">;
+  readonly loadRows: () => ReturnType<typeof loadMediaRows>;
+  readonly apply: boolean;
+  readonly now?: Date;
+  readonly log?: (line: string) => void;
+}): Promise<PurgeResult> {
+  const { storage, apply, now = new Date(), log = console.log } = options;
+  const isOlder = (since: Date | undefined, age: number) => since !== undefined && now.getTime() - since.getTime() >= age;
+
+  const objects = await collectObjects(storage);
+  const { versions, reservationKeys, projectFiles } = await options.loadRows();
+  const unnamed = findOrphans(objects, buildReferences(versions, reservationKeys, projectFiles));
+  const orphans = unnamed.filter((object) => isOlder(object.lastModified, MIN_ORPHAN_AGE_MS));
+  const stale = (await storage.listMultipartUploads(MEDIA_ROOT_PREFIX)).filter((upload) => isOlder(upload.initiated, MIN_MULTIPART_AGE_MS));
+  const sizeOf = (list: readonly StoredObjectSummary[]) => list.reduce((sum, { sizeBytes }) => sum + sizeBytes, 0);
+  const result = {
+    objects: objects.length,
+    orphans: orphans.length,
+    bytes: sizeOf(orphans),
+    young: unnamed.length - orphans.length,
+    multiparts: stale.length,
+  };
+
+  log(
+    `${result.objects} objects (${formatBytes(sizeOf(objects))}) under ${MEDIA_ROOT_PREFIX}; ${result.orphans} orphaned (${formatBytes(result.bytes)}), ` +
+      `${result.young} more not a day old yet; ${result.multiparts} uploads left open for two days.`,
+  );
+  for (const orphan of orphans.slice(0, 10)) log(`  orphan: ${orphan.key}`);
+  if (orphans.length > 10) log(`  … and ${orphans.length - 10} more`);
+  if (!apply) return result;
+
+  await storage.deleteObjects(orphans.map(({ key }) => key));
+  for (const { key, uploadId } of stale) {
+    try {
+      await storage.abortMultipartUpload(key, uploadId);
+    } catch (err) {
+      if ((err as { name?: string }).name !== "NoSuchUpload") throw err;
+    }
+  }
+  return result;
+}
+
 async function main(): Promise<void> {
   const env = loadApiEnv();
   const apply = process.argv.includes("--apply");
@@ -179,29 +241,17 @@ async function main(): Promise<void> {
   const handle = createDb(env.databaseUrl);
 
   try {
-    const { versions, reservationKeys, projectFiles } = await loadMediaRows(handle.db);
-
-    const objects = await collectObjects(storage);
-    const refs = buildReferences(versions, reservationKeys, projectFiles);
-    const orphans = findOrphans(objects, refs);
-    const orphanBytes = orphans.reduce((sum, o) => sum + o.sizeBytes, 0);
-    const totalBytes = objects.reduce((sum, o) => sum + o.sizeBytes, 0);
-
-    console.log(
-      `Bucket ${env.s3Bucket}: ${objects.length} objects (${formatBytes(totalBytes)}) under ${MEDIA_ROOT_PREFIX}; ` +
-        `${orphans.length} orphaned (${formatBytes(orphanBytes)}).`,
-    );
-    for (const orphan of orphans.slice(0, 10)) console.log(`  orphan: ${orphan.key}`);
-    if (orphans.length > 10) console.log(`  … and ${orphans.length - 10} more`);
-
+    console.log(`Bucket ${env.s3Bucket}:`);
+    const { orphans, multiparts } = await purgeOrphans({ storage, loadRows: () => loadMediaRows(handle.db), apply });
     if (!apply) {
-      console.log("Dry run. Re-run with --apply to delete the orphaned objects.");
+      console.log("Dry run. Re-run with --apply to delete the orphaned objects and end the open uploads.");
       return;
     }
-    for (let i = 0; i < orphans.length; i += DELETE_BATCH_SIZE) {
-      await storage.deleteObjects(orphans.slice(i, i + DELETE_BATCH_SIZE).map((o) => o.key));
+    console.log(`Deleted ${orphans} orphaned objects and ended ${multiparts} open uploads.`);
+    if (process.argv.includes("--lifecycle")) {
+      const isNew = await storage.ensureAbortIncompleteMultipart();
+      console.log(isNew ? "The bucket now drops uploads left open for two days." : "The bucket drops uploads left open for two days already.");
     }
-    console.log(`Deleted ${orphans.length} orphaned objects.`);
   } finally {
     await handle.close();
   }

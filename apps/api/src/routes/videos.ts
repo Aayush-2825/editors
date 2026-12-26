@@ -49,6 +49,7 @@ import {
 } from "@repo/storage";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { changeCommentAudience, createComment, refuseAnnotation, setCommentResolved } from "../commands/comments.js";
@@ -64,6 +65,7 @@ import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js"
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { assertAllowed, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
+  readManifest,
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
   rewriteVttSprite,
@@ -76,8 +78,12 @@ export interface VideoRoutesDeps {
   domainConfig: DomainConfig;
   storage?: StorageClient;
   videoQueue?: VideoQueueHandle;
+  /** Keeps the text of playlists; without it they are read from storage each time. */
+  redis?: Redis;
 }
 
+/** Playlists hold signed addresses: whoever loses the version must not find them in a cache. */
+const NO_STORE = "private, no-store";
 
 function requireStorage(storage?: StorageClient): StorageClient {
   if (!storage) {
@@ -647,7 +653,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
 
         requireDerivedFolder(row.version.hlsMasterKey, row.authz.repo.workspaceId);
-        const rawMaster = await storage.getObjectText(row.version.hlsMasterKey);
+        const rawMaster = await readManifest(storage, row.version.hlsMasterKey, deps.redis);
         const rewritten = rewriteMasterPlaylist(
           rawMaster,
           (variantPath) =>
@@ -656,6 +662,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         return reply
           .header("Content-Type", "application/vnd.apple.mpegurl")
+          .header("Cache-Control", NO_STORE)
           .send(rewritten);
       },
     );
@@ -675,7 +682,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const storage = requireStorage(deps.storage);
         const prefix = requireDerivedFolder(row.version.hlsMasterKey, row.authz.repo.workspaceId);
         const variantKey = `${prefix}/${request.params.variantName}`;
-        const rawVariant = await storage.getObjectText(variantKey);
+        const rawVariant = await readManifest(storage, variantKey, deps.redis);
         const ttl = getQuantizedPresignTtl();
 
         const rewritten = await rewriteVariantPlaylist(rawVariant, (relPath) =>
@@ -684,6 +691,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
 
         return reply
           .header("Content-Type", "application/vnd.apple.mpegurl")
+          .header("Cache-Control", NO_STORE)
           .send(rewritten);
       },
     );
@@ -703,13 +711,13 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
 
         const prefix = requireDerivedFolder(row.version.vttSpriteKey, row.authz.repo.workspaceId);
-        const rawVtt = await storage.getObjectText(row.version.vttSpriteKey);
+        const rawVtt = await readManifest(storage, row.version.vttSpriteKey, deps.redis);
         const ttl = getQuantizedPresignTtl();
         const rewritten = await rewriteVttSprite(rawVtt, (relPath) =>
           storage.presignGetObject(`${prefix}/${relPath}`, ttl),
         );
 
-        return reply.header("Content-Type", "text/vtt; charset=utf-8").send(rewritten);
+        return reply.header("Content-Type", "text/vtt; charset=utf-8").header("Cache-Control", NO_STORE).send(rewritten);
       },
     );
 

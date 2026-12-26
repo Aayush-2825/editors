@@ -58,7 +58,7 @@ Two utilities keep hover and selection visible on the upper steps. `layer-floati
 | `--fg-secondary` | `#A1A1B0` | secondary text |
 | `--fg-muted` | `#8A8A99` | captions; never below 12px; 4.6:1 or better on all four steps |
 | `--fg-disabled` | `#5A5A66` | disabled text only; never the sole disabled signal |
-| `--accent-bg` / `--accent-fg` | `#5E6AD2` / `#FFFFFF` | the one primary CTA. No other control has this fill |
+| `--accent-bg` / `--accent-fg` | `#5E6AD2` / `#FFFFFF` | the one primary CTA. No other control has this fill, except the 16px box of a ticked or mixed checkbox, which also has a tick or a line |
 | `--accent-bg-hover` | `#4F5BC4` | the primary CTA under the pointer |
 | `--accent-text` | `#8B95F2` | accent words and links, and the 2px bar of what is active. Never a fill |
 | `--focus-ring` | `#8B95F2` | 2px ring, 2px offset, on every focusable element |

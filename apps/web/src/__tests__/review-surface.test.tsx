@@ -179,11 +179,146 @@ describe("player keys", () => {
     expect(key(" ", {}, inside)).toBe(false);
     dialog.remove();
 
+    // Speech input presses single keys where the focus is; only the arrows still mean the video there.
+    const link = document.body.appendChild(document.createElement("a"));
+    link.href = "/x";
     const button = screen.getByRole("button", { name: "Next frame" });
-    expect(key(" ", {}, button)).toBe(false);
-    expect(key("Enter", {}, button)).toBe(false);
+    const scrubber = screen.getByRole("slider");
+    for (const control of [button, link, scrubber]) {
+      for (const value of [" ", ",", ".", "c", "j", "k", "l", "Enter"]) expect(key(value, {}, control), `${control.tagName} ${value}`).toBe(false);
+    }
+    link.remove();
+    expect(key("ArrowRight", {}, scrubber)).toBe(false);
     expect(play).not.toHaveBeenCalled();
     expect(video().currentTime).toBe(0);
+  });
+});
+
+describe("turning the single keys off", () => {
+  const toggle = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Use single-key shortcuts in this browser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  };
+  afterEach(() => window.localStorage.clear());
+
+  it("stops every one of them at once, leaves the arrows, and is remembered", () => {
+    mount();
+    toggle();
+    for (const value of [" ", ",", ".", "c", "j", "k", "l"]) expect(key(value), value).toBe(false);
+    expect(play).not.toHaveBeenCalled();
+    expect(key("ArrowRight")).toBe(true);
+    cleanup();
+    mount();
+    expect(key(" ")).toBe(false);
+    toggle();
+    expect(key(" ")).toBe(true);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("works until the page is loaded again where the browser keeps nothing", () => {
+    const blocked = () => {
+      throw new DOMException("blocked", "SecurityError");
+    };
+    const spies = [vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked), vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked)];
+    try {
+      mount();
+      toggle();
+      expect(key(" ")).toBe(false);
+      expect(play).not.toHaveBeenCalled();
+      toggle();
+      expect(key(" ")).toBe(true);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
+
+describe("the player's own controls", () => {
+  /** jsdom has none of these; this is as much of them as the controls use. */
+  const giveTracks = (...tracks: { kind: string; mode: string }[]) => {
+    const list = Object.assign(new EventTarget(), { [Symbol.iterator]: () => tracks[Symbol.iterator]() });
+    vi.spyOn(HTMLMediaElement.prototype, "textTracks", "get").mockReturnValue(list as unknown as TextTrackList);
+    return { tracks, tell: (event: string) => act(() => void list.dispatchEvent(new Event(event))) };
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("names the video", () => {
+    mount();
+    expect(video().getAttribute("aria-label")).toBe("Review video");
+  });
+
+  it("mutes, and says what the button does next", () => {
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+    expect(video().muted).toBe(true);
+    act(() => void video().dispatchEvent(new Event("volumechange")));
+    fireEvent.click(screen.getByRole("button", { name: "Unmute" }));
+    expect(video().muted).toBe(false);
+  });
+
+  it("offers no captions while the video has none", () => {
+    giveTracks({ kind: "metadata", mode: "hidden" });
+    mount();
+    expect(document.querySelector("track")).toBeNull();
+    expect(screen.queryByRole("button", { name: /caption/i })).toBeNull();
+  });
+
+  it("offers the captions that arrive, and turns them on and off", () => {
+    const { tracks, tell } = giveTracks();
+    mount({ captions: [{ src: "/en.vtt", language: "en", label: "English" }] });
+    const track = document.querySelector("video > track")!;
+    expect([track.getAttribute("kind"), track.getAttribute("srclang"), track.getAttribute("label")]).toEqual(["captions", "en", "English"]);
+    expect(screen.queryByRole("button", { name: "Captions" })).toBeNull();
+    tracks.push({ kind: "captions", mode: "disabled" }, { kind: "subtitles", mode: "disabled" });
+    tell("addtrack");
+    const button = screen.getByRole("button", { name: "Captions" });
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(button);
+    tell("change");
+    expect(tracks.map(({ mode }) => mode)).toEqual(["showing", "disabled"]);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(button);
+    expect(tracks.map(({ mode }) => mode)).toEqual(["disabled", "disabled"]);
+  });
+
+  it("fills the screen with its controls where the browser can, and offers it nowhere else", () => {
+    mount();
+    expect(screen.queryByRole("button", { name: "Full screen" })).toBeNull();
+    cleanup();
+    let full: Element | null = null;
+    const request = vi.fn(() => {
+      full = document.querySelector(".review-player");
+      document.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    });
+    const exit = vi.fn(() => {
+      full = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    });
+    Object.defineProperties(document, {
+      fullscreenEnabled: { configurable: true, value: true },
+      fullscreenElement: { configurable: true, get: () => full },
+      exitFullscreen: { configurable: true, value: exit },
+    });
+    Object.defineProperty(Element.prototype, "requestFullscreen", { configurable: true, value: request });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+    expect(full!.contains(video()) && full!.contains(screen.getByRole("slider"))).toBe(true);
+    expect(screen.queryByRole("button", { name: "Keyboard shortcuts" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
+    expect(exit).toHaveBeenCalledTimes(1);
+    for (const name of ["fullscreenEnabled", "fullscreenElement", "exitFullscreen"]) delete (document as unknown as Record<string, unknown>)[name];
+    delete (Element.prototype as Partial<Element>).requestFullscreen;
+  });
+
+  it("gives the scrubber and the markers 44px to press, and draws them no larger", () => {
+    mount();
+    expect(screen.getByRole("slider").classList).toContain("h-11");
+    const marker = screen.getByRole("button", { name: /Open team comment/ });
+    expect(marker.classList).toContain("size-11");
+    expect(marker.firstElementChild!.classList).toContain("size-2.5");
   });
 });
 
@@ -307,6 +442,23 @@ describe("the review surface", () => {
     act(() => void vi.runAllTimers());
     expect(document.activeElement).toBe(screen.getByRole("textbox"));
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Half a");
+  });
+
+  it("hands the focus from the button that closes the panel to the one that opens it, and back", () => {
+    mount();
+    const press = (name: string) => {
+      const button = screen.getByRole("button", { name });
+      button.focus();
+      fireEvent.click(button);
+      return document.activeElement!;
+    };
+    const opens = press("Close the panel");
+    expect(opens.getAttribute("aria-label")).toBe("Open the panel");
+    expect(opens.getAttribute("aria-expanded")).toBe("false");
+    const closes = press("Open the panel");
+    expect(closes.getAttribute("aria-label")).toBe("Close the panel");
+    expect(closes.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(closes.getAttribute("aria-controls")!)).toBe(screen.getByRole("complementary"));
   });
 
   it("has no panel in presentation mode", () => {

@@ -3,7 +3,8 @@
 import * as React from "react";
 import { Field, FormDialog, Input, useToast } from "@/components/ui";
 import { api } from "@/lib/api-client";
-import { isComplete, membershipBody, MembershipFields, type Clients, type Membership } from "./membership-fields";
+import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
+import { clientProblem, membershipBody, MembershipFields, type Clients, type Membership } from "./membership-fields";
 import { inviteErrorCopy, withCopy } from "./team-copy";
 
 /** Somebody new, by the address the invitation goes to. */
@@ -27,11 +28,13 @@ export function InviteDialog({
     projectIds: [],
   });
 
+  const { errors, check } = useFieldErrors({ address: emailProblem(email), client: clientProblem(membership) });
+
   return (
     <FormDialog
       title="Invite member"
       submitLabel="Send invitation"
-      ready={email.trim() !== "" && isComplete(membership)}
+      check={check}
       onClose={onClose}
       onSubmit={async () => {
         await withCopy(
@@ -42,12 +45,12 @@ export function InviteDialog({
         onSent();
       }}
     >
-      <Field label="Email">
-        {(id) => (
-          <Input flat id={id} type="email" required autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} />
+      <Field label="Email" error={errors.address}>
+        {(id, invalid) => (
+          <Input flat id={id} {...invalid} type="email" required autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} />
         )}
       </Field>
-      <MembershipFields value={membership} onChange={setMembership} clients={clients} canGrantPrivileged={canGrantPrivileged} />
+      <MembershipFields value={membership} onChange={setMembership} clients={clients} canGrantPrivileged={canGrantPrivileged} problem={errors.client} />
     </FormDialog>
   );
 }

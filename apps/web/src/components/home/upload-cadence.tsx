@@ -55,13 +55,16 @@ const STEP: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 
 
 /**
  * How many versions came in on each of the last days: a small calendar whose squares are
- * brighter for more. The number of a day is in its tooltip and is read out in its cell. The
+ * brighter for more. The number of a day is in its tooltip and is read out in its cell; a
+ * finger opens no tooltip, so a day that is tapped is also said under the calendar. The
  * calendar is one stop of the keyboard, and the arrows go from day to day.
  */
 export function UploadCadence({ data: { days } }: { data: HomeData["upload_cadence"] }) {
   const most = Math.max(...days.map(({ count }) => count), 0);
   const squares = React.useRef(new Map<string, HTMLElement>());
   const [current, setCurrent] = React.useState<string | null>(null);
+  const [tapped, setTapped] = React.useState<string | null>(null);
+  const tappedDay = days.find(({ date }) => date === tapped);
   const stop = days.some(({ date }) => date === current) ? current : days.at(-1)?.date;
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -98,7 +101,7 @@ export function UploadCadence({ data: { days } }: { data: HomeData["upload_caden
                   {dayText(monday)}
                 </th>
                 {week.map((day, index) => (
-                  <td key={WEEKDAYS[index]} className="p-0.5">
+                  <td key={WEEKDAYS[index]} className="p-0.5 pointer-coarse:p-2.5">
                     {day ? (
                       <Square
                         {...day}
@@ -108,6 +111,8 @@ export function UploadCadence({ data: { days } }: { data: HomeData["upload_caden
                         }}
                         level={levelOf(day.count, most)}
                         isStop={day.date === stop}
+                        isTapped={day.date === tapped}
+                        onTap={() => setTapped(day.date)}
                         onFocus={() => setCurrent(day.date)}
                       />
                     ) : null}
@@ -125,29 +130,44 @@ export function UploadCadence({ data: { days } }: { data: HomeData["upload_caden
           <span className="pl-1">More</span>
         </div>
       </div>
+      {/* Its cell is read out already. */}
+      {tappedDay ? (
+        <p aria-hidden="true" data-tapped-day className="text-body-sm text-fg-primary">
+          {countText(tappedDay)}
+        </p>
+      ) : null}
     </Section>
   );
 }
+
+const countText = ({ date, count }: Day) =>
+  `${dayText(timeOf(date), "short")}: ${count === 0 ? "no uploads" : plural(count, "upload")}`;
 
 interface SquareProps extends Day {
   ref: React.Ref<HTMLSpanElement>;
   level: string | undefined;
   isStop: boolean;
+  isTapped: boolean;
   onFocus: () => void;
+  onTap: () => void;
 }
 
-function Square({ date, count, level, isStop, onFocus, ref }: SquareProps) {
-  const time = timeOf(date);
+function Square({ date, count, level, isStop, isTapped, onFocus, onTap, ref }: SquareProps) {
   return (
-    <Tooltip content={`${dayText(time, "short")}: ${count === 0 ? "no uploads" : plural(count, "upload")}`}>
+    <Tooltip content={countText({ date, count })}>
       <span
         ref={ref}
         data-day={date}
         tabIndex={isStop ? 0 : -1}
         onFocus={onFocus}
-        className={cn("block size-4.5 rounded-control", level)}
+        onClick={onTap}
+        className={cn(
+          "relative block size-4.5 rounded-control pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5",
+          level,
+          isTapped && "pointer-coarse:outline-2 pointer-coarse:outline-fg-strong",
+        )}
       >
-        <span className="sr-only">{`${dayText(time)}: ${count}`}</span>
+        <span className="sr-only">{`${dayText(timeOf(date))}: ${count}`}</span>
       </span>
     </Tooltip>
   );

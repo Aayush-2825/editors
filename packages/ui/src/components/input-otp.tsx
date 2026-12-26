@@ -109,7 +109,7 @@ export function InputOTP({
           onKeyDown={(e) => handleKeyDown(index, e)}
           onPaste={handlePaste}
           className={cn(
-            "studio-tabular flex h-11 w-10 sm:w-11 items-center justify-center rounded-md border border-input bg-background/80 text-center font-mono text-base font-semibold text-foreground shadow-xs transition-[border-color,box-shadow] duration-150 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/45 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/25",
+            "studio-tabular flex h-11 w-10 sm:w-11 items-center justify-center rounded-md border border-input bg-background/80 text-center font-mono text-base font-semibold text-foreground shadow-xs transition-[border-color,box-shadow] duration-150 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/25",
           )}
         />
       ))}

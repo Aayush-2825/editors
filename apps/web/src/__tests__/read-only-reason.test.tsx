@@ -18,6 +18,7 @@ import { ProjectMembersPanel } from "@/components/projects/project-members-panel
 import { TasksPage } from "@/components/tasks/tasks-page";
 import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { READ_ONLY, readOnlyReason } from "@/lib/reason-copy";
+import { unnamed } from "./names";
 import { renderWithTooltips } from "./render";
 
 const OWNER = "This workspace is read-only. Open Billing to fix it.";
@@ -159,6 +160,13 @@ describe.each(PLACES)("%s, in a read-only workspace", (_place, page, name, searc
     const said = await reasonsOf(name);
     expect(said.length).toBeGreaterThan(0);
     expect(new Set(said)).toEqual(new Set([OWNER]));
+  });
+
+  it("gives every control a name", async () => {
+    signIn(false);
+    open();
+    await screen.findAllByRole("button", { name });
+    expect(unnamed()).toEqual([]);
   });
 
   it("tells someone else to ask the owner, with no word of billing", async () => {

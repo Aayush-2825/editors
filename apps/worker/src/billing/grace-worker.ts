@@ -16,16 +16,25 @@ export interface GraceJobResult {
   readonly reminded: string[];
   /** Storage invoices voided this run. */
   readonly voided: string[];
+  /** Workspaces where a step failed. The others are done, and the next hour tries these again. */
+  readonly failed: string[];
+}
+
+export async function runGraceJob(db: Database): Promise<GraceJobResult> {
+  const failed = new Set<string>();
+  const onError = (workspaceId: string) => void failed.add(workspaceId);
+  return {
+    locked: await enforceOverdueGracePeriods(db, onError),
+    reminded: (await remindOfGracePeriods(db, onError)).map((sent) => sent.invoiceId),
+    voided: await voidStaleStorageInvoicesOf(db, onError),
+    failed: [...failed],
+  };
 }
 
 export function createGraceWorker(options: { connection: ConnectionOptions; db: Database }) {
   return new Worker<unknown, GraceJobResult>(
     GRACE_QUEUE_NAME,
-    async () => ({
-      locked: await enforceOverdueGracePeriods(options.db),
-      reminded: (await remindOfGracePeriods(options.db)).map((sent) => sent.invoiceId),
-      voided: await voidStaleStorageInvoicesOf(options.db),
-    }),
+    () => runGraceJob(options.db),
     { connection: options.connection, concurrency: 1 },
   );
 }

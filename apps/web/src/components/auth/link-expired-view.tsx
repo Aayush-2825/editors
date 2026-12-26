@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AuthError, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
+import { AuthError, AuthFieldError, authFieldProps, AuthNotice, authAction, authLink } from "@/components/auth/auth-parts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,7 @@ import {
   sanitizeAuthRedirectPath,
 } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
+import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
 
 export function LinkExpiredView() {
   const searchParams = useSearchParams();
@@ -30,16 +31,17 @@ export function LinkExpiredView() {
   const [sent, setSent] = React.useState(false);
   const [requestError, setRequestError] = React.useState<string | null>(null);
   const { push: notify } = useToast();
+  const { errors, check } = useFieldErrors({ email: emailProblem(email) });
 
   const recoveryMessage = formatAuthLinkError(errorCode, kind);
   const isVerification = kind === "verification";
 
-  const handleSendNewLink = async (e: React.FormEvent) => {
+  const handleSendNewLink = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail) return;
-
     setRequestError(null);
+    if (!check(e.currentTarget)) return;
+
     setSending(true);
 
     try {
@@ -116,7 +118,7 @@ export function LinkExpiredView() {
   }
 
   return (
-    <form onSubmit={handleSendNewLink} className="flex flex-col gap-4">
+    <form noValidate onSubmit={handleSendNewLink} className="flex flex-col gap-4">
       <AuthNotice tone="attention" title={isVerification ? "Verification link expired" : "Sign-in link expired"}>
         {recoveryMessage}
       </AuthNotice>
@@ -134,8 +136,9 @@ export function LinkExpiredView() {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           disabled={sending}
-          aria-describedby="recovery-email-hint"
+          {...authFieldProps("recovery-email", errors.email, "recovery-email-hint")}
         />
+        <AuthFieldError id="recovery-email" error={errors.email} />
         <p id="recovery-email-hint" className="text-caption text-fg-muted">
           {isVerification
             ? "We will email a fresh link to verify your address."
@@ -143,7 +146,7 @@ export function LinkExpiredView() {
         </p>
       </div>
 
-      <Button type="submit" variant="primary" inert={sending || !email.trim()} className={authAction}>
+      <Button type="submit" variant="primary" inert={sending} className={authAction}>
         {sending ? (
           <>
             <Spinner />

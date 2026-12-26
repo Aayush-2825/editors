@@ -1,4 +1,4 @@
-import { Worker, type ConnectionOptions, type Job } from "bullmq";
+import { Worker, type ConnectionOptions, type Job, type Queue } from "bullmq";
 import type { Database } from "@repo/db";
 import { deliverGuestCode } from "./guest-code.js";
 import { renderEmailTemplate } from "./templates.js";
@@ -106,6 +106,29 @@ export interface CreateEmailWorkerOptions {
   concurrency?: number;
 }
 
+/** What opens something in a mail: the codes, the links, and the tokens in those. */
+function secretsOf(data: EmailJobPayload): string[] {
+  return Object.entries(data).flatMap(([field, value]: [string, unknown]) => {
+    if (typeof value !== "string" || value === "") return [];
+    if (field === "otp" || field === "code") return [value];
+    if (!field.endsWith("Url") || !URL.canParse(value)) return [];
+    const url = new URL(value);
+    return [value, ...[...url.searchParams.values(), ...url.pathname.split("/")].filter((part) => part.length >= 6)];
+  });
+}
+
+/** Who it was for and what kind it was is enough to look into a mail that failed. */
+const withoutSecrets = ({ type, to }: EmailJobPayload) => ({ type, to }) as EmailJobPayload;
+
+/**
+ * Clears what a worker before this one left in Redis: mail that was sent goes, and mail that failed
+ * keeps only its kind and address. New jobs are cleared as they end.
+ */
+export async function forgetFinishedMail(queue: Pick<Queue, "clean" | "getFailed">): Promise<void> {
+  await queue.clean(0, 0, "completed");
+  for (const job of await queue.getFailed()) if (Object.keys(job.data).length > 2) await job.updateData(withoutSecrets(job.data as EmailJobPayload));
+}
+
 export function createEmailWorker(
   options: CreateEmailWorkerOptions,
 ): Worker<EmailJobPayload, EmailWorkerResult> {
@@ -113,12 +136,32 @@ export function createEmailWorker(
 
   const worker = new Worker<EmailJobPayload, EmailWorkerResult>(
     EMAIL_QUEUE_NAME,
-    async (job) => processor(job),
+    async (job) => {
+      // The producer keeps the last 500; BullMQ reads this when the job ends.
+      job.opts.removeOnComplete = true;
+      try {
+        return await processor(job);
+      } catch (err) {
+        // BullMQ keeps the message and the stack, and a mail server may quote what it refused.
+        const reason = secretsOf(job.data).reduce((text, secret) => text.replaceAll(secret, "[secret]"), err instanceof Error ? err.message : String(err));
+        throw new Error(reason);
+      }
+    },
     {
       connection: options.connection,
       concurrency: options.concurrency ?? 5,
     },
   );
+
+  // Also for a job that kept crashing the worker, which BullMQ fails without running it. Until its last
+  // try a job needs what it holds.
+  worker.on("failed", (job) => {
+    if (!job?.finishedOn && (job?.attemptsMade ?? 0) < (job?.opts.attempts ?? 1)) return;
+    void job?.updateData(withoutSecrets(job.data)).catch((err: unknown) => {
+      // Already gone: `removeOnFail` took it.
+      if (!/missing key/i.test(String(err))) console.error(`[worker] Could not clear the failed email job ${job.id ?? "unknown"}: ${err instanceof Error ? err.message : String(err)}`);
+    });
+  });
 
   return worker;
 }

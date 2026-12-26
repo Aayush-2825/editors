@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { CircleCheckIcon } from "lucide-react";
 import { REVIEW_QUEUE_VIEWS, type ReviewQueueItem, type ReviewQueueResponse, type ReviewQueueView } from "@repo/shared";
+import { ROW_SHORTCUTS, ROWS_WHEN, ShortcutsButton } from "@/components/shell/shortcuts-button";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import {
   Button,
@@ -96,9 +97,9 @@ const COLUMNS: DataTableColumn<QueueRow>[] = [
   {
     id: "name",
     header: "Name",
-    // The row opens it; the link is for a new tab.
+    // The row opens it too; the link has a tab stop of its own, and can go to a new tab.
     cell: (row) => (
-      <Link href={hrefOf(row)} tabIndex={-1} onClick={(event) => event.stopPropagation()} className="font-semibold text-fg-strong hover:underline">
+      <Link href={hrefOf(row)} onClick={(event) => event.stopPropagation()} className="font-semibold text-fg-strong hover:underline">
         {row.name}
       </Link>
     ),
@@ -196,7 +197,7 @@ function ReviewQueue({ me }: { me: string | undefined }) {
       }}
     >
       <div ref={rows} className="flex min-w-0 flex-col gap-4 pt-4">
-        <PageHeader flat title={VIEWS[view].label} />
+        <PageHeader flat title={VIEWS[view].label} tools={<ShortcutsButton shortcuts={ROW_SHORTCUTS} when={ROWS_WHEN} />} />
         <FilterBar className="flex-nowrap overflow-x-auto lg:hidden">
           <SegmentedControl
             aria-label="View"

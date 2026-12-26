@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -7,6 +8,8 @@ import { authLink } from "@/components/auth/auth-parts";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { formatSignInError, isLinkErrorCode } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
+
+export const metadata: Metadata = { title: "Sign in" };
 
 export default async function SignInPage({
   searchParams,

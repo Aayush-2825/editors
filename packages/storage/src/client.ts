@@ -8,16 +8,19 @@ import {
   CreateBucketCommand,
   CreateMultipartUploadCommand,
   DeleteObjectsCommand,
+  GetBucketLifecycleConfigurationCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
   ListMultipartUploadsCommand,
   ListPartsCommand,
   PutBucketCorsCommand,
+  PutBucketLifecycleConfigurationCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
   paginateListObjectsV2,
+  type LifecycleRule,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -28,6 +31,9 @@ export interface StorageConfig {
   accessKeyId: string;
   secretAccessKey: string;
   forcePathStyle?: boolean;
+  timeouts?: { readonly connectMs: number; readonly idleMs: number };
+  /** How often a request is sent before it fails; the SDK's default is 3. */
+  maxAttempts?: number;
 }
 
 export interface CompletedPartInput {
@@ -38,6 +44,15 @@ export interface CompletedPartInput {
 export interface StoredObjectSummary {
   key: string;
   sizeBytes: number;
+  /** When it was stored, if storage says so. */
+  lastModified?: Date | undefined;
+}
+
+export interface OpenMultipart {
+  key: string;
+  uploadId: string;
+  /** When it began, if storage says so. */
+  initiated?: Date | undefined;
 }
 
 export interface StoredPart {
@@ -78,7 +93,7 @@ export interface StorageClient {
   /** Null when the object does not exist. */
   statObject(objectKey: string): Promise<ObjectStat | null>;
   /** Open multipart uploads whose key starts with `prefix`. */
-  listMultipartUploads(prefix: string): Promise<Array<{ key: string; uploadId: string }>>;
+  listMultipartUploads(prefix: string): Promise<OpenMultipart[]>;
   createMultipartUpload(
     objectKey: string,
     contentType: string,
@@ -95,10 +110,13 @@ export interface StorageClient {
     parts: readonly CompletedPartInput[],
   ): Promise<{ eTag: string | null }>;
   abortMultipartUpload(objectKey: string, uploadId: string): Promise<void>;
-  /** `as`: a file name to download it under, or the type to show it in place as. */
+  /**
+   * `life`: seconds from now, or a window shared with other requests (`getQuantizedPresignTtl`).
+   * `as`: a file name to download it under, or the type to show it in place as.
+   */
   presignGetObject(
     objectKey: string,
-    expiresInSeconds?: number,
+    life?: number | PresignWindow,
     as?: string | InlineAs,
   ): Promise<string>;
   getObjectText(objectKey: string): Promise<string>;
@@ -107,6 +125,7 @@ export interface StorageClient {
     objectKey: string,
     filePath: string,
     contentType: string,
+    cacheControl?: string,
   ): Promise<void>;
   putObjectBuffer(
     objectKey: string,
@@ -118,23 +137,41 @@ export interface StorageClient {
   /** Lists every object under `prefix`, following continuation tokens. */
   listObjects(prefix: string): AsyncIterable<StoredObjectSummary>;
   ensureBucketCors(allowedOrigins: readonly string[]): Promise<void>;
+  /**
+   * Has the bucket itself drop uploads left open for `days` (longer than an upload session, which is
+   * one day). Its other rules stay. True when it had to be set, false when it was there.
+   */
+  ensureAbortIncompleteMultipart(days?: number): Promise<boolean>;
 }
+
+const ABORT_RULE_ID = "abort-incomplete-multipart";
+
+/** A signature that counts from `signingDate`, not from the moment of the request. */
+export interface PresignWindow {
+  readonly signingDate: Date;
+  readonly expiresIn: number;
+}
+
+/** The longest an address may live (§9.4). */
+const MAX_PRESIGN_SECONDS = 900;
+/** Requests this close together get the same address. */
+const PRESIGN_WINDOW_SECONDS = 300;
 
 /**
- * Returns a quantized TTL (minimum 60s) so Redis-cached HLS playlists
- * share identical presigned segment URLs within a time window.
+ * Signs as if at the start of the current five minutes, so every address of one object in them is the
+ * same to the byte and a browser finds it in its cache. What is left of its life is 10 to 15 minutes.
+ * Not for a link whose handing out is written down: that one lives from the request.
  */
-export function getQuantizedPresignTtl(
-  baseTtlSeconds = 900,
-  windowSeconds = 300,
-): number {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const nextBoundary = (Math.floor(nowSec / windowSeconds) + 1) * windowSeconds;
-  const remainingInWindow = Math.max(60, nextBoundary - nowSec);
-  return Math.min(900, baseTtlSeconds + remainingInWindow);
+export function getQuantizedPresignTtl(now = Date.now()): PresignWindow {
+  const windowMs = PRESIGN_WINDOW_SECONDS * 1000;
+  return { signingDate: new Date(Math.floor(now / windowMs) * windowMs), expiresIn: MAX_PRESIGN_SECONDS };
 }
 
+/** How long to wait for a connection, and for a next byte on one that has gone quiet. */
+const TIMEOUTS = { connectMs: 5_000, idleMs: 60_000 };
+
 export function createStorageClient(config: StorageConfig): StorageClient {
+  const timeouts = config.timeouts ?? TIMEOUTS;
   const s3 = new S3Client({
     endpoint: config.endpoint,
     region: config.region || "auto",
@@ -145,6 +182,9 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,
     },
+    maxAttempts: config.maxAttempts,
+    // Idle time, not the time of the whole request: a large original takes minutes and is fine.
+    requestHandler: { connectionTimeout: timeouts.connectMs, socketTimeout: timeouts.idleMs },
   });
 
   return {
@@ -276,7 +316,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
     },
 
     async listMultipartUploads(prefix) {
-      const found: Array<{ key: string; uploadId: string }> = [];
+      const found: OpenMultipart[] = [];
       let keyMarker: string | undefined;
       let uploadIdMarker: string | undefined;
       for (;;) {
@@ -289,7 +329,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
           }),
         );
         for (const upload of res.Uploads ?? []) {
-          if (upload.Key && upload.UploadId) found.push({ key: upload.Key, uploadId: upload.UploadId });
+          if (upload.Key && upload.UploadId) found.push({ key: upload.Key, uploadId: upload.UploadId, initiated: upload.Initiated });
         }
         if (!res.IsTruncated) break;
         keyMarker = res.NextKeyMarker;
@@ -346,7 +386,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
 
     async presignGetObject(
       objectKey,
-      expiresInSeconds = 900,
+      life = MAX_PRESIGN_SECONDS,
       as,
     ) {
       return getSignedUrl(
@@ -360,7 +400,9 @@ export function createStorageClient(config: StorageConfig): StorageClient {
               ? { ResponseContentDisposition: contentDisposition(as) }
               : {}),
         }),
-        { expiresIn: Math.min(900, Math.max(60, expiresInSeconds)) },
+        typeof life === "number"
+          ? { expiresIn: Math.min(MAX_PRESIGN_SECONDS, Math.max(60, life)) }
+          : { expiresIn: Math.min(MAX_PRESIGN_SECONDS, life.expiresIn), signingDate: life.signingDate },
       );
     },
 
@@ -390,13 +432,14 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       await pipeline(res.Body as Readable, createWriteStream(destPath));
     },
 
-    async putObjectFromFile(objectKey, filePath, contentType) {
+    async putObjectFromFile(objectKey, filePath, contentType, cacheControl) {
       await s3.send(
         new PutObjectCommand({
           Bucket: config.bucket,
           Key: objectKey,
           Body: createReadStream(filePath),
           ContentType: contentType,
+          CacheControl: cacheControl,
         }),
       );
     },
@@ -444,7 +487,7 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       )) {
         for (const item of page.Contents ?? []) {
           if (item.Key) {
-            yield { key: item.Key, sizeBytes: item.Size ?? 0 };
+            yield { key: item.Key, sizeBytes: item.Size ?? 0, lastModified: item.LastModified };
           }
         }
       }
@@ -468,6 +511,30 @@ export function createStorageClient(config: StorageConfig): StorageClient {
           },
         }),
       );
+    },
+
+    async ensureAbortIncompleteMultipart(days = 2) {
+      let rules: LifecycleRule[] = [];
+      try {
+        rules = (await s3.send(new GetBucketLifecycleConfigurationCommand({ Bucket: config.bucket }))).Rules ?? [];
+      } catch (err) {
+        // Only "there are none": the put below replaces them all, so any other answer must stop it.
+        if ((err as { name?: string }).name !== "NoSuchLifecycleConfiguration") throw err;
+      }
+      const ours = rules.find((rule) => rule.ID === ABORT_RULE_ID);
+      if (ours?.Status === "Enabled" && ours.AbortIncompleteMultipartUpload?.DaysAfterInitiation === days) return false;
+      await s3.send(
+        new PutBucketLifecycleConfigurationCommand({
+          Bucket: config.bucket,
+          LifecycleConfiguration: {
+            Rules: [
+              ...rules.filter((rule) => rule !== ours),
+              { ID: ABORT_RULE_ID, Status: "Enabled", Filter: { Prefix: "" }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: days } },
+            ],
+          },
+        }),
+      );
+      return true;
     },
   };
 }

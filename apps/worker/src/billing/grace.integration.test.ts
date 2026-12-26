@@ -15,7 +15,26 @@ import {
   type DbClientHandle,
   type TestDatabase,
 } from "@repo/db/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+/** Workspaces whose billing throws, as one bad row would make it. */
+const broken = vi.hoisted(() => new Set<string>());
+vi.mock("@repo/commands", async (original) => {
+  const actual = await original<typeof import("@repo/commands")>();
+  const guard = <A extends [{ workspaceId: string }, ...never[]], R>(run: (...args: A) => Promise<R>) =>
+    async (...args: A) => {
+      if (broken.has(args[0].workspaceId)) throw new Error(`bad row in ${args[0].workspaceId}`);
+      return run(...args);
+    };
+  return {
+    ...actual,
+    runGraceCheck: guard(actual.runGraceCheck as never),
+    remindOfGrace: guard(actual.remindOfGrace as never),
+    voidStaleStorageInvoices: guard(actual.voidStaleStorageInvoices as never),
+  };
+});
+
+import { runGraceJob } from "./grace-worker.js";
 import { enforceOverdueGracePeriods, remindOfGracePeriods, voidStaleStorageInvoicesOf } from "./metering.js";
 
 let database: TestDatabase;
@@ -112,6 +131,27 @@ describe("the hourly void job", () => {
     expect(await invoiceStatus("i-open")).toBe("overdue");
     expect(await voidStaleStorageInvoicesOf(handle.db)).toEqual([]);
   });
+});
+
+it("one workspace that fails stops none of the others, nor the steps after it", async () => {
+  const { db } = database.migrator;
+  for (const id of ["w-0-broken", "w-9-late"]) await db.insert(workspaces).values({ id, name: id, slug: id, status: "active" });
+  await db.insert(workspaceInvoices).values([
+    { id: "i-late", workspaceId: "w-9-late", amountCents: 100, status: "open", dueAt: ago(8) },
+    { id: "i-late-storage", workspaceId: "w-9-late", amountCents: 500, storageGb: 1, status: "open", dueAt: ago(30), createdAt: ago(8) },
+  ]);
+  broken.add("w-0-broken");
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const result = await runGraceJob(handle.db);
+    expect(result).toMatchObject({ locked: ["w-9-late"], voided: ["i-late-storage"], failed: ["w-0-broken"] });
+    expect((await statusOf("w-9-late")).status).toBe("read_only");
+    // Once for each of the three steps.
+    expect(log.mock.calls.flat().filter((line) => /\[alert\].*w-0-broken.*bad row/.test(String(line)))).toHaveLength(3);
+  } finally {
+    log.mockRestore();
+    broken.clear();
+  }
 });
 
 it("every row written here for no user names who it was instead (B8)", async () => {

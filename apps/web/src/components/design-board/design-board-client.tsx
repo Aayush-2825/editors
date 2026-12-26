@@ -425,13 +425,14 @@ export function DesignBoardClient() {
               <div className="flex min-w-0 flex-col gap-4 rounded-lg border border-border bg-card p-6 lg:col-span-6">
                 <h3 className="text-heading text-foreground">Inputs (44px)</h3>
                 <div className="flex flex-col gap-3">
-                  <Input placeholder="editor@acme.studio" />
+                  <Input aria-label="Email" placeholder="editor@acme.studio" />
                   <Input
+                    aria-label="Email, invalid"
                     aria-invalid="true"
                     defaultValue="invalid@"
                     placeholder="Invalid state"
                   />
-                  <Input disabled defaultValue="Disabled input" />
+                  <Input aria-label="Email, disabled" disabled defaultValue="Disabled input" />
                 </div>
               </div>
             </div>

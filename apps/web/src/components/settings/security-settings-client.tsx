@@ -459,6 +459,7 @@ export function SecuritySettingsClient({
                     <div className="mt-2 flex items-center gap-2">
                       <Input
                         readOnly
+                        aria-label="Provisioning URI"
                         value={totpUri}
                         className="font-mono text-xs"
                       />

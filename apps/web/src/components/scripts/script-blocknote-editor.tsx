@@ -92,6 +92,7 @@ const ScriptSectionBlock = createReactBlockSpec(
             <span>Est.</span>
             <input
               type="text"
+              aria-label="Estimated seconds"
               value={props.block.props.durationSeconds}
               disabled={!props.editor.isEditable}
               onChange={(e) =>
@@ -99,13 +100,14 @@ const ScriptSectionBlock = createReactBlockSpec(
                   props: { durationSeconds: e.target.value },
                 })
               }
-              className="w-12 rounded border border-border bg-background/60 px-1.5 py-0.5 text-center font-mono text-xs text-foreground"
+              className="w-12 rounded border border-control bg-background/60 px-1.5 py-0.5 text-center font-mono text-xs text-foreground"
             />
             <span>sec</span>
           </div>
         </div>
         <input
           type="text"
+          aria-label="Section title"
           value={props.block.props.title}
           disabled={!props.editor.isEditable}
           onChange={(e) =>
@@ -114,10 +116,11 @@ const ScriptSectionBlock = createReactBlockSpec(
             })
           }
           placeholder="Section title (becomes a task on conversion)..."
-          className="mt-2 w-full rounded-lg border border-border/70 bg-background/60 px-2.5 py-1.5 text-sm font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-amber-400"
+          className="mt-2 w-full rounded-lg border border-control bg-background/60 px-2.5 py-1.5 text-sm font-medium text-foreground"
         />
         <input
           type="text"
+          aria-label="Section notes"
           value={props.block.props.notes}
           disabled={!props.editor.isEditable}
           onChange={(e) =>
@@ -126,7 +129,7 @@ const ScriptSectionBlock = createReactBlockSpec(
             })
           }
           placeholder="Visual / audio cues or editor notes..."
-          className="mt-2 w-full rounded-lg border border-border/50 bg-background/40 px-2.5 py-1 text-xs text-muted-foreground focus:outline-none"
+          className="mt-2 w-full rounded-lg border border-control bg-background/40 px-2.5 py-1 text-xs text-muted-foreground"
         />
       </div>
     ),
@@ -163,6 +166,7 @@ const VideoEmbedBlock = createReactBlockSpec(
         <div className="grid gap-2 sm:grid-cols-2">
           <input
             type="text"
+            aria-label="Video title"
             value={props.block.props.title}
             disabled={!props.editor.isEditable}
             onChange={(e) =>
@@ -171,10 +175,11 @@ const VideoEmbedBlock = createReactBlockSpec(
               })
             }
             placeholder="Video title..."
-            className="rounded-lg border border-border bg-background/60 px-2.5 py-1 text-xs text-foreground"
+            className="rounded-lg border border-control bg-background/60 px-2.5 py-1 text-xs text-foreground"
           />
           <input
             type="text"
+            aria-label="Video address"
             value={props.block.props.url}
             disabled={!props.editor.isEditable}
             onChange={(e) =>
@@ -183,7 +188,7 @@ const VideoEmbedBlock = createReactBlockSpec(
               })
             }
             placeholder="/projects/.../videos/..."
-            className="rounded-lg border border-border bg-background/60 px-2.5 py-1 font-mono text-xs text-muted-foreground"
+            className="rounded-lg border border-control bg-background/60 px-2.5 py-1 font-mono text-xs text-muted-foreground"
           />
         </div>
       </div>
@@ -211,6 +216,7 @@ const TaskReferenceBlock = createReactBlockSpec(
           <CheckSquareIcon className="size-4 shrink-0 text-emerald-400" />
           <input
             type="text"
+            aria-label="Task title"
             value={props.block.props.title}
             disabled={!props.editor.isEditable}
             onChange={(e) =>
@@ -218,11 +224,12 @@ const TaskReferenceBlock = createReactBlockSpec(
                 props: { title: e.target.value },
               })
             }
-            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-foreground focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-foreground"
           />
         </div>
         <input
           type="text"
+          aria-label="Task status"
           value={props.block.props.status}
           disabled={!props.editor.isEditable}
           onChange={(e) =>
@@ -230,7 +237,7 @@ const TaskReferenceBlock = createReactBlockSpec(
               props: { status: e.target.value },
             })
           }
-          className="w-24 rounded-full border border-border bg-background/60 px-2 py-0.5 text-center text-xs text-muted-foreground"
+          className="w-24 rounded-full border border-control bg-background/60 px-2 py-0.5 text-center text-xs text-muted-foreground"
         />
       </div>
     ),
@@ -257,6 +264,7 @@ const AssetBlock = createReactBlockSpec(
           <PaperclipIcon className="size-4 shrink-0 text-sky-400" />
           <input
             type="text"
+            aria-label="Asset title"
             value={props.block.props.title}
             disabled={!props.editor.isEditable}
             onChange={(e) =>
@@ -264,11 +272,12 @@ const AssetBlock = createReactBlockSpec(
                 props: { title: e.target.value },
               })
             }
-            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-foreground focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-foreground"
           />
         </div>
         <input
           type="text"
+          aria-label="Asset kind"
           value={props.block.props.kind}
           disabled={!props.editor.isEditable}
           onChange={(e) =>
@@ -276,7 +285,7 @@ const AssetBlock = createReactBlockSpec(
               props: { kind: e.target.value },
             })
           }
-          className="w-20 rounded-md border border-border bg-background/60 px-2 py-0.5 text-center text-xs text-muted-foreground"
+          className="w-20 rounded-md border border-control bg-background/60 px-2 py-0.5 text-center text-xs text-muted-foreground"
         />
       </div>
     ),
@@ -467,6 +476,7 @@ function ScriptSurface({
     // Without this wrapper BlockNote ignores `collaboration`, and what is typed stays in the tab.
     withCollaboration({
       schema: studioSchema,
+      domAttributes: { editor: { "aria-label": "Script" } },
       collaboration: {
         provider: { awareness: provider.awareness ?? undefined },
         fragment: ydoc.getXmlFragment("document-store"),

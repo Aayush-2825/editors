@@ -5,6 +5,7 @@ import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PortalFrame } from "@/components/portal/portal-frame";
 import { PortalHome } from "@/components/portal/portal-home";
+import { unnamed } from "./names";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
@@ -105,6 +106,11 @@ describe("what waits for the client", () => {
     expect(screen.getByRole("heading", { name: "You're all caught up" })).toBeDefined();
     expect(screen.queryByRole("link", { name: "Watch & review" })).toBeNull();
   });
+});
+
+it("gives every control of the page a name", async () => {
+  await mount([{ id: "a", waits: true }, { id: "b", waits: true }]);
+  expect(unnamed()).toEqual([]);
 });
 
 describe("folders and projects", () => {

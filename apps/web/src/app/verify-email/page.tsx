@@ -5,7 +5,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
-import { authAction, authLink, AuthNotice } from "@/components/auth/auth-parts";
+import { authAction, AuthFieldError, authFieldProps, authLink, AuthNotice } from "@/components/auth/auth-parts";
 import { Button, flatButtonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,6 +16,7 @@ import { authClient } from "@/lib/auth-client";
 import { formatAuthLinkError, authErrorMessage } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
 import { errorCopy } from "@/lib/reason-copy";
+import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
 
 type VerifyStatus =
   | "checking"
@@ -77,6 +78,7 @@ function VerifyEmailContent() {
     errorParam ? formatAuthLinkError(errorParam, "verification") : null,
   );
   const [email, setEmail] = React.useState(emailParam);
+  const { errors, check } = useFieldErrors({ email: emailProblem(email) });
   const [hasSession, setHasSession] = React.useState(false);
   const [sessionEmail, setSessionEmail] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState(false);
@@ -196,8 +198,9 @@ function VerifyEmailContent() {
     }
   };
 
-  const handleResendSubmit = async (e: React.FormEvent) => {
+  const handleResendSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!check(e.currentTarget)) return;
     await sendVerificationLink(email);
   };
 
@@ -306,7 +309,7 @@ function VerifyEmailContent() {
   }
 
   return (
-    <form onSubmit={handleResendSubmit} className="flex flex-col gap-4">
+    <form noValidate onSubmit={handleResendSubmit} className="flex flex-col gap-4">
       <div aria-live="polite">
         {errorMsg ? (
           <AuthNotice tone="urgent" title={status === "error" ? "Verification link failed" : "Verification needed"}>
@@ -326,11 +329,13 @@ function VerifyEmailContent() {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           readOnly={sending}
+          {...authFieldProps("verify-email", errors.email, "verify-email-hint")}
         />
-        <p className="text-caption text-fg-muted">Request a fresh verification link if your previous one expired.</p>
+        <AuthFieldError id="verify-email" error={errors.email} />
+        <p id="verify-email-hint" className="text-caption text-fg-muted">Request a fresh verification link if your previous one expired.</p>
       </div>
 
-      <Button flat type="submit" variant="primary" className={authAction} loading={sending} inert={!email.trim()}>
+      <Button flat type="submit" variant="primary" className={authAction} loading={sending}>
         {status === "error" ? "Send a new link" : "Resend verification email"}
       </Button>
     </form>

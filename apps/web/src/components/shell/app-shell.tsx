@@ -7,6 +7,7 @@ import { Rail } from "./rail";
 import { Sidebar, SidebarToggle, useSidebar, type SidebarContent } from "./sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { UploadTray } from "@/components/uploads/upload-tray";
+import { MAIN_ID, SkipLink } from "./skip-link";
 import { TopBar, type AvatarMenuProps } from "./top-bar";
 import type { ShellCrumb, ShellNavItem } from "./types";
 import { usePersistedFlag } from "./use-persisted-flag";
@@ -70,6 +71,7 @@ export function AppShell({
   return (
     <TooltipProvider>
     <div data-density={density} className="flex min-h-dvh bg-canvas text-fg-primary">
+      <SkipLink />
       <Rail
         items={items}
         newEntries={newEntries}
@@ -89,7 +91,7 @@ export function AppShell({
         {banner}
         <div className="flex min-h-0 flex-1">
           {sidebar ? <Sidebar {...sidebar} state={sidebarState} /> : null}
-          <main id="main" className="min-w-0 flex-1 px-gutter pb-6">
+          <main id={MAIN_ID} tabIndex={-1} className="min-w-0 flex-1 px-gutter pb-6 -outline-offset-2">
             {children}
           </main>
           {contextPanel}

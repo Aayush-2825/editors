@@ -6,10 +6,11 @@ import type { ShareLinkMode } from "@repo/shared";
 import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api-client";
-import { endOfDay, today } from "@/lib/hierarchy";
+import { endOfDay } from "@/lib/hierarchy";
 import { fetchAll, PICKER_CAP } from "@/lib/use-cursor-list";
+import { useFieldErrors } from "@/lib/use-field-errors";
 import { LinkDialog } from "./link-dialog";
-import { isPasscodeOk, LinkSettings, type LinkSettingsValue } from "./link-settings";
+import { linkProblems, LinkSettings, type LinkSettingsValue } from "./link-settings";
 
 export type ShareTarget =
   | { kind: "video"; projectId: string; assetId: string; name: string }
@@ -58,6 +59,15 @@ export function ShareDialog({
   }).data;
   const video = isPicked ? (chosenVideo ?? choices?.videos[0]?.id) : target.assetId;
   const isReview = mode === "review";
+  const { errors, check } = useFieldErrors({
+    video:
+      scope === "folder" || video !== undefined
+        ? null
+        : choices?.videos.length === 0
+          ? "This project has no videos yet. Share a group instead, or upload one first."
+          : "Choose a video.",
+    ...linkProblems(settings),
+  });
 
   if (url) {
     return <LinkDialog title="The link is ready" description="You can copy it again from the project's shares." url={url} onClose={onClose} />;
@@ -67,11 +77,7 @@ export function ShareDialog({
       title={isPicked ? "New share link" : `Share ${target.name}`}
       description="A link shows it to someone without an account."
       submitLabel="Create link"
-      ready={
-        (scope === "folder" || video !== undefined) &&
-        isPasscodeOk(settings.passcode) &&
-        (settings.expires === "" || settings.expires >= today())
-      }
+      check={check}
       failure="Could not create the link. Try again."
       // It closes itself after sending; by then there is an address to show.
       onClose={() => (created.current ? undefined : onClose())}
@@ -104,9 +110,9 @@ export function ShareDialog({
             )}
           </Field>
           {scope === "video" ? (
-            <Field label="Video">
-              {(id) => (
-                <Select id={id} value={video ?? ""} onChange={(event) => setVideo(event.target.value)}>
+            <Field label="Video" error={errors.video}>
+              {(id, invalid) => (
+                <Select id={id} {...invalid} value={video ?? ""} onChange={(event) => setVideo(event.target.value)}>
                   {choices?.videos.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.title}

@@ -24,7 +24,16 @@ const PERMISSIONS: Record<LinkPermission, string> = {
 };
 
 /** Four characters at least, as the server asks; none is no passcode. */
-export const isPasscodeOk = (passcode: string) => passcode.trim() === "" || passcode.trim().length >= 4;
+const isPasscodeOk = (passcode: string) => passcode.trim() === "" || passcode.trim().length >= 4;
+
+/** Why a day cannot be the last one, or null. */
+export const dayProblem = (day: string) => (day !== "" && day < today() ? "Choose today or a later day." : null);
+
+/** What is wrong with the settings, field by field. They are filled in already, so it is said at once. */
+export const linkProblems = ({ passcode, expires }: Pick<LinkSettingsValue, "passcode" | "expires">) => ({
+  passcode: isPasscodeOk(passcode) ? null : "Use at least 4 characters for the passcode.",
+  expires: dayProblem(expires),
+});
 
 /** A tick with its words, both of which can be pressed. */
 export function CheckField({
@@ -51,11 +60,14 @@ export function LinkSettings({
   onChange,
   permissions,
   passcodeLabel = "Passcode (optional)",
+  problems = linkProblems(value),
 }: {
   value: LinkSettingsValue;
   onChange: (change: Partial<LinkSettingsValue>) => void;
   permissions: readonly LinkPermission[];
   passcodeLabel?: string;
+  /** Where not every value is new: a link that has ended keeps its day. */
+  problems?: ReturnType<typeof linkProblems>;
 }) {
   return (
     <>
@@ -67,11 +79,12 @@ export function LinkSettings({
         ))}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={passcodeLabel}>
-          {(id) => (
+        <Field label={passcodeLabel} error={problems.passcode}>
+          {(id, invalid) => (
             <Input
               flat
               id={id}
+              {...invalid}
               type="password"
               autoComplete="new-password"
               maxLength={64}
@@ -80,13 +93,12 @@ export function LinkSettings({
             />
           )}
         </Field>
-        <Field label="Last day (optional)">
-          {(id) => (
-            <Input flat id={id} type="date" min={today()} value={value.expires} onChange={(event) => onChange({ expires: event.target.value })} />
+        <Field label="Last day (optional)" error={problems.expires}>
+          {(id, invalid) => (
+            <Input flat id={id} {...invalid} type="date" min={today()} value={value.expires} onChange={(event) => onChange({ expires: event.target.value })} />
           )}
         </Field>
       </div>
-      {isPasscodeOk(value.passcode) ? null : <p className="text-body-sm text-status-urgent-fg">Use at least 4 characters for the passcode.</p>}
     </>
   );
 }

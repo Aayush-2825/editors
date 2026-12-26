@@ -11,9 +11,9 @@ import { as, ids, json, startReviewsHarnessWith, stopHarness, world } from "../t
 
 const storage = createFakeStorage();
 /** How long each address signed since the last test lives. */
-const signed: number[] = [];
+const signed: Array<Parameters<typeof storage.presignGetObject>[1]> = [];
 const sign = storage.presignGetObject.bind(storage);
-storage.presignGetObject = async (key, ttl, name) => (signed.push(ttl!), sign(key, ttl, name));
+storage.presignGetObject = async (key, ttl, name) => (signed.push(ttl), sign(key, ttl, name));
 
 beforeAll(() => startReviewsHarnessWith(storage), 90_000);
 afterAll(stopHarness);

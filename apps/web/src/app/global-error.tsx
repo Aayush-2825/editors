@@ -8,6 +8,8 @@ export default function GlobalError({
 }) {
   return (
     <html lang="en" className="dark">
+      {/* It replaces the root layout, and the title with it. */}
+      <title>Something went wrong | Codec Studio</title>
       <body className="flex min-h-dvh w-full items-center justify-center bg-canvas px-6 font-sans text-fg-primary antialiased">
         <div className="flex max-w-md flex-col items-start gap-4">
           <h1 className="text-display tracking-heading">

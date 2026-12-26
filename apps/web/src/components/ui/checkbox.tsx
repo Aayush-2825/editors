@@ -8,7 +8,7 @@ import { cn } from "@/lib/cn";
 /**
  * Checked is the accent fill with a tick, and mixed the same with a line, so the state
  * never rests on colour.
- * The invisible `after` layer widens the hit area to 44px on touch.
+ * The invisible `after` layer widens the hit area to 24px, and to 44 on touch. It starts inside the edge.
  */
 export function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
   return (
@@ -18,7 +18,7 @@ export function Checkbox({ className, ...props }: React.ComponentProps<typeof Ch
         "data-[state=checked]:border-accent-bg data-[state=checked]:bg-accent-bg data-[state=checked]:text-accent-fg",
         "data-[state=indeterminate]:border-accent-bg data-[state=indeterminate]:bg-accent-bg data-[state=indeterminate]:text-accent-fg",
         "disabled:cursor-not-allowed disabled:opacity-60",
-        "pointer-coarse:after:absolute pointer-coarse:after:-inset-3.5",
+        "after:absolute after:-inset-1.25 pointer-coarse:after:-inset-3.75",
         className,
       )}
       {...props}

@@ -3,7 +3,8 @@
 import * as React from "react";
 import { FormDialog, useToast } from "@/components/ui";
 import { api, type WorkspaceMemberRow } from "@/lib/api-client";
-import { isComplete, membershipBody, MembershipFields, type Clients, type Membership } from "./membership-fields";
+import { useFieldErrors } from "@/lib/use-field-errors";
+import { clientProblem, membershipBody, MembershipFields, type Clients, type Membership } from "./membership-fields";
 import { ProjectPicker } from "./project-picker";
 import { teamErrorCopy, withCopy } from "./team-copy";
 
@@ -27,11 +28,12 @@ export function ChangeRoleDialog({
     clientId: member.clientId ?? "",
     projectIds: member.projectIds,
   });
+  const { errors, check } = useFieldErrors({ client: clientProblem(membership) });
   return (
     <FormDialog
       title={`Change the role of ${member.name}`}
       submitLabel="Change role"
-      ready={isComplete(membership)}
+      check={check}
       onClose={onClose}
       onSubmit={async () => {
         await withCopy(api.updateMemberRole(member.id, membershipBody(membership)), (error) =>
@@ -41,7 +43,7 @@ export function ChangeRoleDialog({
         onDone();
       }}
     >
-      <MembershipFields value={membership} onChange={setMembership} clients={clients} canGrantPrivileged={canGrantPrivileged} />
+      <MembershipFields value={membership} onChange={setMembership} clients={clients} canGrantPrivileged={canGrantPrivileged} problem={errors.client} />
     </FormDialog>
   );
 }

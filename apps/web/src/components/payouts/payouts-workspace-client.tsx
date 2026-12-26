@@ -40,6 +40,7 @@ const STATUS: Record<PayoutSummaryResponse["requests"][number]["status"], { labe
   rejected: { label: "Rejected", status: "urgent" },
   cancelled: { label: "Cancelled", status: "neutral" },
 };
+type ReviewStatus = "approved" | "paid" | "rejected";
 const METHODS = ["Wise", "UPI", "ACH / Wire", "PayPal"];
 
 const requestsOf = (page: PayoutSummaryResponse) => page.requests;
@@ -81,12 +82,14 @@ export function PayoutsWorkspaceClient() {
   const [reqMethod, setReqMethod] = React.useState("Wise");
   const [reqDetails, setReqDetails] = React.useState("");
   const [reqNote, setReqNote] = React.useState("");
+  const [reqError, setReqError] = React.useState<string | null>(null);
   const [submittingReq, setSubmittingReq] = React.useState(false);
 
   // Send tip / bonus form
   const [tipEditorId, setTipEditorId] = React.useState("");
   const [tipAmountDollars, setTipAmountDollars] = React.useState("");
   const [tipNote, setTipNote] = React.useState("");
+  const [tipError, setTipError] = React.useState<string | null>(null);
   const [sendingTip, setSendingTip] = React.useState(false);
 
   // Rate configuration
@@ -95,6 +98,10 @@ export function PayoutsWorkspaceClient() {
     React.useState<PayoutRateMode>("per_deliverable");
   const [rateDollars, setRateDollars] = React.useState("");
   const [savingRate, setSavingRate] = React.useState(false);
+
+  const [savingEnabled, setSavingEnabled] = React.useState(false);
+  /** The request being decided on, and how: until that is done it takes no other decision. */
+  const [reviewing, setReviewing] = React.useState<{ id: string; status: ReviewStatus } | null>(null);
 
   const { reload: reloadRequests } = requestList;
   const { reload: reloadLedger } = ledgerList;
@@ -137,7 +144,8 @@ export function PayoutsWorkspaceClient() {
       : null;
 
   const handleToggleEnabled = async () => {
-    if (!summary) return;
+    if (!summary || savingEnabled) return;
+    setSavingEnabled(true);
     try {
       await api.updatePayoutSettings(!summary.payoutsEnabled);
       push({ message: !summary.payoutsEnabled
@@ -146,6 +154,8 @@ export function PayoutsWorkspaceClient() {
       await loadData();
     } catch (err) {
       push({ message: errorCopy(err, "Could not update payout settings."), tone: "urgent" });
+    } finally {
+      setSavingEnabled(false);
     }
   };
 
@@ -155,6 +165,12 @@ export function PayoutsWorkspaceClient() {
     if (!Number.isFinite(amountCents) || amountCents <= 0 || submittingReq) {
       return;
     }
+    // The browser's own check lets spaces through.
+    if (!reqDetails.trim()) {
+      setReqError("Enter the handle or account to pay.");
+      return;
+    }
+    setReqError(null);
     setSubmittingReq(true);
     try {
       await api.createPayoutRequest({
@@ -181,11 +197,15 @@ export function PayoutsWorkspaceClient() {
       !tipTargetId ||
       !Number.isFinite(amountCents) ||
       amountCents <= 0 ||
-      !tipNote.trim() ||
       sendingTip
     ) {
       return;
     }
+    if (!tipNote.trim()) {
+      setTipError("Say what the tip is for.");
+      return;
+    }
+    setTipError(null);
     setSendingTip(true);
     try {
       await api.createLedgerAdjustment({
@@ -209,7 +229,8 @@ export function PayoutsWorkspaceClient() {
   const handleSaveRate = async (e: React.FormEvent) => {
     e.preventDefault();
     const rateCents = Math.round(Number(rateDollars) * 100);
-    if (!rateTargetId || !Number.isFinite(rateCents) || rateCents < 0 || savingRate) {
+    // An empty field reads as 0, which is a rate somebody can have.
+    if (!rateTargetId || !rateDollars.trim() || !Number.isFinite(rateCents) || rateCents < 0 || savingRate) {
       return;
     }
     setSavingRate(true);
@@ -232,25 +253,33 @@ export function PayoutsWorkspaceClient() {
   const handleReviewRequest = async (
     requestId: string,
     expectedRowVersion: number,
-    status: "approved" | "paid" | "rejected",
+    status: ReviewStatus,
   ) => {
+    if (reviewing) return;
+    let externalReference: string | undefined;
+    if (status === "paid") {
+      const typed = window.prompt("Optional external transfer reference (e.g. Wise/UPI ID):");
+      // Cancel gives null and stops here. An empty answer is a payment without a reference.
+      if (typed === null) return;
+      externalReference = typed.trim() || undefined;
+    }
+    setReviewing({ id: requestId, status });
     try {
-      const externalReference =
-        status === "paid"
-          ? window.prompt("Optional external transfer reference (e.g. Wise/UPI ID):") ??
-            undefined
-          : undefined;
       await api.reviewPayoutRequest(requestId, {
         status,
         expectedRowVersion,
-        externalReference,
+        ...(externalReference ? { externalReference } : {}),
       });
       push({ message: `Payout request marked ${status}.`, tone: "success" });
       await loadData();
     } catch (err) {
       push({ message: errorCopy(err, "Could not update payout request."), tone: "urgent" });
+    } finally {
+      setReviewing(null);
     }
   };
+
+  const isReviewing = (id: string, status: ReviewStatus) => reviewing?.id === id && reviewing.status === status;
 
   const editors = summary?.editors.map(({ userId, name }) => (
     <option key={userId} value={userId}>
@@ -285,6 +314,7 @@ export function PayoutsWorkspaceClient() {
                   {
                     label: summary.payoutsEnabled ? "Auto-Accrual: Enabled" : "Enable Auto-Accrual",
                     onClick: () => void handleToggleEnabled(),
+                    loading: savingEnabled,
                     disabledReason: manageLocked ? lockReason : undefined,
                   },
                 ]
@@ -342,9 +372,10 @@ export function PayoutsWorkspaceClient() {
                           )}
                         </Field>
                       </div>
-                      <Field label="Payout handle / account">
-                        {(id) => (
+                      <Field label="Payout handle / account" error={reqError}>
+                        {(id, invalid) => (
                           <Input
+                            {...invalid}
                             flat
                             id={id}
                             value={reqDetails}
@@ -406,9 +437,10 @@ export function PayoutsWorkspaceClient() {
                           )}
                         </Field>
                       </div>
-                      <Field label="Reason / Shoutout">
-                        {(id) => (
+                      <Field label="Reason / Shoutout" error={tipError}>
+                        {(id, invalid) => (
                           <Input
+                            {...invalid}
                             flat
                             id={id}
                             value={tipNote}
@@ -515,6 +547,8 @@ export function PayoutsWorkspaceClient() {
                               flat
                               size="sm"
                               disabledReason={locked(req._perm, "payout_settle") ? lockReason : undefined}
+                              loading={isReviewing(req.id, "approved")}
+                              inert={reviewing !== null}
                               onClick={() => void handleReviewRequest(req.id, req.rowVersion, "approved")}
                             >
                               Approve
@@ -526,6 +560,8 @@ export function PayoutsWorkspaceClient() {
                               flat
                               size="sm"
                               disabledReason={locked(req._perm, "payout_settle") ? lockReason : undefined}
+                              loading={isReviewing(req.id, "paid")}
+                              inert={reviewing !== null}
                               onClick={() => void handleReviewRequest(req.id, req.rowVersion, "paid")}
                             >
                               Mark Paid
@@ -537,6 +573,8 @@ export function PayoutsWorkspaceClient() {
                               size="sm"
                               variant="destructive"
                               disabledReason={locked(req._perm, "payout_reject") ? lockReason : undefined}
+                              loading={isReviewing(req.id, "rejected")}
+                              inert={reviewing !== null}
                               onClick={() => void handleReviewRequest(req.id, req.rowVersion, "rejected")}
                             >
                               Reject

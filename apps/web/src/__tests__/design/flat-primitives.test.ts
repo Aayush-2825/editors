@@ -11,6 +11,7 @@ const FLAT_FILES = [
   "action-menu",
   "breadcrumbs",
   "drawer",
+  "filter-bar",
   "hairline",
   "icon-button",
   "initial",

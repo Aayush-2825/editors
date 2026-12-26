@@ -61,6 +61,8 @@ export interface AppStudioFrameProps {
   headerActions?: React.ReactNode;
   sidebar?: SidebarContent;
   inspector?: React.ReactNode;
+  /** Lets go of what the inspector shows. Below 1280px closing the panel does that. */
+  onInspectorClose?: () => void;
   children: React.ReactNode;
 }
 
@@ -81,6 +83,7 @@ export function AppStudioFrame({
   headerActions,
   sidebar,
   inspector,
+  onInspectorClose,
   density,
   children,
 }: AppStudioFrameProps) {
@@ -264,7 +267,13 @@ export function AppStudioFrame({
       headerActions={headerActions}
       sidebar={sidebar}
       banner={resolvedBanner}
-      contextPanel={inspector ? <ContextPanel title="Details">{inspector}</ContextPanel> : undefined}
+      contextPanel={
+        inspector ? (
+          <ContextPanel title="Details" onDismiss={onInspectorClose}>
+            {inspector}
+          </ContextPanel>
+        ) : undefined
+      }
     >
       {children}
       <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
@@ -286,6 +295,7 @@ export function AppStudioFrame({
             }}
           >
             <Input
+              aria-label={`Search ${workspaceName}`}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search projects, tasks, videos, messages..."

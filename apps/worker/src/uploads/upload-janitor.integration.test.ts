@@ -13,7 +13,7 @@ import {
 import { buildUploadObjectKey } from "@repo/storage";
 import { createFakeStorage } from "@repo/storage/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { MAX_CLEANUP_ATTEMPTS, runUploadJanitor } from "./upload-janitor.js";
+import { CLEANUP_ALERT_ATTEMPTS, reviveUploadCleanups, runUploadJanitor } from "./upload-janitor.js";
 
 let database: TestDatabase;
 let handle: DbClientHandle;
@@ -86,7 +86,7 @@ describe("upload janitor", () => {
     const [still] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, fresh.id));
     expect(still!.status).toBe("open");
 
-    expect(await runUploadJanitor(handle.db, storage)).toEqual({ expired: 0, cleaned: 0, failed: 0, dead: 0 });
+    expect(await runUploadJanitor(handle.db, storage)).toEqual({ expired: 0, cleaned: 0, failed: 0, stuck: 0 });
     expect(storage.deleted).toEqual([objectKey]);
   });
 
@@ -99,7 +99,7 @@ describe("upload janitor", () => {
       throw new Error("storage down");
     };
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect(await runUploadJanitor(handle.db, storage)).toMatchObject({ failed: 1, cleaned: 0, dead: 0 });
+    expect(await runUploadJanitor(handle.db, storage)).toMatchObject({ failed: 1, cleaned: 0, stuck: 0 });
     errors.mockRestore();
     const [pending] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
     expect(pending).toMatchObject({ storageCleanedAt: null, cleanupAttempts: 1, cleanupDeadAt: null });
@@ -112,24 +112,47 @@ describe("upload janitor", () => {
     expect(storage.deleted).toEqual([objectKey]);
   });
 
-  it("gives up after the last attempt with an alert, and does not try again", async () => {
+  it("raises an alert after the tenth failure, and still tries once a day until it is done", async () => {
     const storage = createFakeStorage();
-    const { id, objectKey } = await session(6, { status: "aborted", cleanupAttempts: MAX_CLEANUP_ATTEMPTS - 1 });
+    const { id, objectKey } = await session(6, { status: "aborted", cleanupAttempts: CLEANUP_ALERT_ATTEMPTS - 1 });
     storage.finalize(objectKey, { contentLength: 10 });
+    const real = storage.deleteObjects;
     storage.deleteObjects = async () => {
       throw new Error("storage down");
     };
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let now = Date.now();
     try {
-      expect(await runUploadJanitor(handle.db, storage)).toMatchObject({ failed: 1, dead: 1 });
-      expect(errors.mock.calls.flat().join()).toMatch(/\[alert\].*gave up after 10 attempts/);
+      for (let attempts = CLEANUP_ALERT_ATTEMPTS; attempts < CLEANUP_ALERT_ATTEMPTS + 3; attempts++) {
+        errors.mockClear();
+        expect(await runUploadJanitor(handle.db, storage, new Date(now))).toMatchObject({ failed: 1, stuck: 1 });
+        expect(errors.mock.calls.flat().join()).toMatch(new RegExp(`\\[alert\\].*failed ${attempts} times`));
+        const [row] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
+        expect(row).toMatchObject({ cleanupAttempts: attempts, storageCleanedAt: null, cleanupDeadAt: null });
+        // Not before its time, and never more than a day away.
+        expect(await runUploadJanitor(handle.db, storage, new Date(now + HOUR))).toMatchObject({ failed: 0 });
+        now += 24 * HOUR;
+      }
     } finally {
       errors.mockRestore();
     }
-    const [row] = await handle.db.select().from(uploadSessions).where(eq(uploadSessions.id, id));
-    expect(row).toMatchObject({ cleanupAttempts: MAX_CLEANUP_ATTEMPTS, storageCleanedAt: null });
-    expect(row!.cleanupDeadAt).not.toBeNull();
-    expect(await runUploadJanitor(handle.db, storage, new Date(Date.now() + 7 * 24 * HOUR))).toMatchObject({ failed: 0, dead: 0 });
+    storage.deleteObjects = real;
+    expect(await runUploadJanitor(handle.db, storage, new Date(now))).toMatchObject({ cleaned: 1, failed: 0 });
+    expect(storage.deleted).toEqual([objectKey]);
+  });
+
+  it("takes up again what an earlier janitor had given up", async () => {
+    const storage = createFakeStorage();
+    const [ours, theirs] = [
+      await session(7, { status: "expired", cleanupAttempts: 10, cleanupDeadAt: new Date(), cleanupNextAttemptAt: new Date(Date.now() + 17 * HOUR) }),
+      await session(8, { status: "aborted", cleanupAttempts: 10, cleanupDeadAt: new Date() }, "b"),
+    ];
+    for (const { objectKey } of [ours, theirs]) storage.finalize(objectKey, { contentLength: 10 });
+    expect(await runUploadJanitor(handle.db, storage)).toMatchObject({ cleaned: 0 });
+    expect(await reviveUploadCleanups(handle.db)).toBe(2);
+    expect(await runUploadJanitor(handle.db, storage)).toMatchObject({ cleaned: 2 });
+    expect(storage.deleted.sort()).toEqual([ours.objectKey, theirs.objectKey].sort());
+    expect(await reviveUploadCleanups(handle.db)).toBe(0);
   });
 
   it("never touches a key outside the session's own prefix, even if the row holds one", async () => {

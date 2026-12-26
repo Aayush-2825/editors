@@ -4,21 +4,24 @@
  */
 import type { MultipartSignInput, ObjectStat, StorageClient, StoredPart } from "./client.js";
 
+type FakeObject = ObjectStat & { body?: string; lastModified?: Date | undefined };
+type FakeMultipart = { key: string; parts: Map<number, StoredPart>; initiated?: Date | undefined };
+
 export interface FakeStorage extends StorageClient {
-  readonly objects: Map<string, ObjectStat & { body?: string }>;
-  readonly multiparts: Map<string, { key: string; parts: Map<number, StoredPart> }>;
+  readonly objects: Map<string, FakeObject>;
+  readonly multiparts: Map<string, FakeMultipart>;
   readonly deleted: string[];
   readonly aborted: Array<{ key: string; uploadId: string }>;
   readonly signed: MultipartSignInput[];
   /** Simulates Uppy finishing the multipart upload: the object now exists. */
-  finalize(key: string, over?: Partial<ObjectStat>): void;
-  /** Starts a multipart upload the way Uppy's CreateMultipartUpload would. */
-  startMultipart(key: string, uploadId?: string): string;
+  finalize(key: string, over?: Partial<FakeObject>): void;
+  /** Starts a multipart upload the way Uppy's CreateMultipartUpload would; `null` for a storage that does not say when. */
+  startMultipart(key: string, uploadId?: string, initiated?: Date | null): string;
 }
 
 export function createFakeStorage(): FakeStorage {
-  const objects = new Map<string, ObjectStat & { body?: string }>();
-  const multiparts = new Map<string, { key: string; parts: Map<number, StoredPart> }>();
+  const objects = new Map<string, FakeObject>();
+  const multiparts = new Map<string, FakeMultipart>();
   const deleted: string[] = [];
   const aborted: Array<{ key: string; uploadId: string }> = [];
   const signed: MultipartSignInput[] = [];
@@ -35,10 +38,10 @@ export function createFakeStorage(): FakeStorage {
     aborted,
     signed,
     finalize(key, over = {}) {
-      objects.set(key, { contentLength: 0, contentType: "video/mp4", eTag: '"etag"', ...over });
+      objects.set(key, { contentLength: 0, contentType: "video/mp4", eTag: '"etag"', lastModified: new Date(), ...over });
     },
-    startMultipart(key, uploadId = `mpu-${++seq}`) {
-      multiparts.set(uploadId, { key, parts: new Map() });
+    startMultipart(key, uploadId = `mpu-${++seq}`, initiated = new Date()) {
+      multiparts.set(uploadId, { key, parts: new Map(), initiated: initiated ?? undefined });
       return uploadId;
     },
     async presignMultipartRequest(input) {
@@ -62,7 +65,7 @@ export function createFakeStorage(): FakeStorage {
       return objects.get(key) ?? null;
     },
     async listMultipartUploads(prefix) {
-      return [...multiparts].filter(([, v]) => v.key.startsWith(prefix)).map(([uploadId, v]) => ({ key: v.key, uploadId }));
+      return [...multiparts].filter(([, v]) => v.key.startsWith(prefix)).map(([uploadId, v]) => ({ key: v.key, uploadId, initiated: v.initiated }));
     },
     async createMultipartUpload(key) {
       return { uploadId: fake.startMultipart(key) };
@@ -93,9 +96,12 @@ export function createFakeStorage(): FakeStorage {
       objects.set(key, { contentLength: Buffer.byteLength(body), contentType, eTag: null, body: body.toString() });
     },
     async *listObjects(prefix) {
-      for (const [key, o] of objects) if (key.startsWith(prefix)) yield { key, sizeBytes: o.contentLength };
+      for (const [key, o] of objects) if (key.startsWith(prefix)) yield { key, sizeBytes: o.contentLength, lastModified: o.lastModified };
     },
     async ensureBucketCors() {},
+    async ensureAbortIncompleteMultipart() {
+      return true;
+    },
     presignUploadPart: unsupported("presignUploadPart") as never,
     completeMultipartUpload: unsupported("completeMultipartUpload") as never,
     getObjectToFile: unsupported("getObjectToFile") as never,

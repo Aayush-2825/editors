@@ -22,7 +22,8 @@ import { DelayedError } from "bullmq";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { MediaRejectedError } from "./media-policy.js";
 import type { Preview, RenderPreview } from "./preview.js";
-import { createPreviewProcessor, MAX_PREVIEW_ATTEMPTS, PREVIEW_LEASE_MS, PREVIEW_MAX_YIELD_MS } from "./preview-worker.js";
+import { createMediaSlot, type MediaSlot } from "./media-slot.js";
+import { createPreviewProcessor, MAX_PREVIEW_ATTEMPTS, PREVIEW_LEASE_MS } from "./preview-worker.js";
 
 let database: TestDatabase;
 let root: string;
@@ -61,9 +62,15 @@ const rendered: RenderPreview = async (_input, outDir) => {
   await writeFile(path.join(outDir, "proxy.mp4"), "v".repeat(700));
   return { poster: "poster.jpg", proxy: "proxy.mp4", width: 3840, height: 2160, durationMs: 4200 } satisfies Preview;
 };
+const stored = new Set<string>();
+beforeEach(() => stored.clear());
 const storage = () => ({
   getObjectToFile: vi.fn<(key: string, to: string) => Promise<undefined>>(async () => undefined),
-  putObjectFromFile: vi.fn<(key: string, from: string, type: string) => Promise<undefined>>(async () => undefined),
+  putObjectFromFile: vi.fn<(key: string, from: string, type: string, cache?: string) => Promise<undefined>>(async (key) => void stored.add(key)),
+  listObjects: async function* (prefix: string) {
+    for (const key of stored) if (key.startsWith(prefix)) yield { key, sizeBytes: 1 };
+  },
+  deleteObjects: async (keys: readonly string[]) => keys.forEach((key) => stored.delete(key)),
 });
 function job(over: Partial<{ workspaceId: string; projectFileId: string; timestamp: number }> = {}) {
   const { timestamp = Date.now(), ...data } = over;
@@ -74,13 +81,14 @@ function job(over: Partial<{ workspaceId: string; projectFileId: string; timesta
     moveToDelayed: vi.fn<(at: number, token?: string) => Promise<undefined>>(async () => undefined),
   };
 }
-const run = (options: { render?: RenderPreview; store?: ReturnType<typeof storage>; as?: ReturnType<typeof job>; isBusy?: () => Promise<boolean> } = {}) =>
+const run = (options: { render?: RenderPreview; store?: ReturnType<typeof storage>; as?: ReturnType<typeof job>; isBusy?: () => Promise<boolean>; slot?: MediaSlot } = {}) =>
   createPreviewProcessor({
     db: db(),
     storage: (options.store ?? storage()) as never,
     tmpRootDir: root,
     render: options.render ?? rendered,
     isBusy: options.isBusy ?? (async () => false),
+    slot: options.slot,
   })(options.as ?? job());
 
 describe("a preview", () => {
@@ -89,12 +97,13 @@ describe("a preview", () => {
     const before = await usage();
     const store = storage();
     await run({ store });
-    const folder = `workspaces/a/derived/${fileId}/p1`;
+    const folder = `workspaces/a/derived/${fileId}/p2`;
     expect(store.getObjectToFile).toHaveBeenCalledWith(KEY(), expect.any(String));
     expect(store.putObjectFromFile.mock.calls.map(([key, , type]) => [key, type])).toEqual([
       [`${folder}/poster.jpg`, "image/jpeg"],
       [`${folder}/proxy.mp4`, "video/mp4"],
     ]);
+    expect(new Set(store.putObjectFromFile.mock.calls.map((call) => call[3]))).toEqual(new Set(["private, max-age=31536000, immutable"]));
     expect(await media()).toEqual({
       projectFileId: fileId,
       workspaceId: "a",
@@ -143,11 +152,63 @@ describe("a preview", () => {
     expect(await media()).toMatchObject({ status: "ready", error: null, attempts: 0 });
   });
 
+  it("that fails half way leaves nothing in storage", async () => {
+    const store = storage();
+    store.putObjectFromFile.mockImplementation(async (key) => {
+      if (key.endsWith(".mp4")) throw new Error("the line dropped");
+      stored.add(key);
+      return undefined;
+    });
+    await expect(run({ store })).rejects.toThrow("the line dropped");
+    expect([...stored]).toEqual([]);
+    expect(await media()).toMatchObject({ status: "failed", posterKey: null });
+  });
+
+  it("of a file deleted meanwhile leaves nothing in storage", async () => {
+    const render: RenderPreview = async (input, outDir) => {
+      await db().delete(projectFiles).where(eq(projectFiles.id, fileId));
+      return rendered(input, outDir);
+    };
+    await run({ render });
+    expect([...stored]).toEqual([]);
+  });
+
+  it("whose lease another start took over leaves that one's work alone", async () => {
+    const store = storage();
+    store.putObjectFromFile.mockImplementation(async (key) => {
+      stored.add(key);
+      await setMedia({ attempts: 2 });
+      throw new Error("the line dropped");
+    });
+    await expect(run({ store })).rejects.toThrow("the line dropped");
+    expect([...stored].sort()).toEqual(["poster.jpg", "proxy.mp4"].map((name) => `workspaces/a/derived/${fileId}/p2/${name}`));
+    expect(await media()).toMatchObject({ status: "processing", attempts: 2 });
+  });
+
   it("does nothing for a file that is gone", async () => {
     await db().delete(projectFiles).where(eq(projectFiles.id, fileId));
     const store = storage();
     expect(await run({ store })).toMatchObject({ skipped: true });
     expect(store.getObjectToFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("a worker that is told to stop", () => {
+  it("gives the preview back, with nothing left and nothing counted", async () => {
+    const stop = new AbortController();
+    const as = job();
+    const render: RenderPreview = (_input, _outDir, signal) =>
+      new Promise((_, reject) => {
+        signal!.addEventListener("abort", () => reject(new Error("killed")));
+        stop.abort();
+      });
+    const processor = createPreviewProcessor({ db: db(), storage: storage() as never, tmpRootDir: root, render, isBusy: async () => false, stopping: stop.signal });
+    await expect(processor(as, "token")).rejects.toBeInstanceOf(DelayedError);
+    expect(as.moveToDelayed).toHaveBeenCalledWith(expect.any(Number), "token");
+    expect(await media()).toMatchObject({ status: "processing", attempts: 0, claimedUntil: null, error: null });
+    // Nor is another one begun.
+    await expect(processor(job(), "token")).rejects.toBeInstanceOf(DelayedError);
+    expect(await media()).toMatchObject({ attempts: 0 });
   });
 });
 
@@ -246,8 +307,37 @@ describe("priority", () => {
     expect(await media()).toMatchObject({ status: "pending", attempts: 0 });
   });
 
-  it("but not for ever", async () => {
-    await run({ as: job({ timestamp: Date.now() - PREVIEW_MAX_YIELD_MS - 1 }), isBusy: async () => true });
+  it("however long it has waited: two encodes do not fit in the container", async () => {
+    const waiting = job({ timestamp: Date.now() - 24 * 60 * 60_000 });
+    await expect(run({ as: waiting, isBusy: async () => true })).rejects.toBeInstanceOf(DelayedError);
+    expect(waiting.moveToDelayed).toHaveBeenCalledOnce();
+    expect(await media()).toMatchObject({ status: "pending", attempts: 0 });
+  });
+
+  it("steps aside for a transcode that began after it looked at the queue", async () => {
+    const slot = createMediaSlot();
+    let finish!: () => void;
+    const transcode = slot.run(() => new Promise<void>((resolve) => (finish = resolve)));
+    await expect(run({ slot })).rejects.toBeInstanceOf(DelayedError);
+    expect(await media()).toMatchObject({ status: "pending", attempts: 0 });
+    finish();
+    await transcode;
+    await run({ slot });
     expect(await media()).toMatchObject({ status: "ready" });
+  });
+
+  it("holds a transcode back until it is done", async () => {
+    const slot = createMediaSlot();
+    const order: string[] = [];
+    const render: RenderPreview = async (input, outDir) => {
+      order.push("preview starts");
+      void slot.run(async () => void order.push("transcode"));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      order.push("preview ends");
+      return rendered(input, outDir);
+    };
+    await run({ slot, render });
+    await slot.run(async () => undefined);
+    expect(order).toEqual(["preview starts", "preview ends", "transcode"]);
   });
 });

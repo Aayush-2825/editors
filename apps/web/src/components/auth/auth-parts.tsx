@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { STATUS_DOT, STATUS_TINT, type StatusName } from "@/components/ui/status";
+import { FieldError } from "@/components/ui/form-dialog";
 import { cn } from "@/lib/cn";
 
 /** Links inside auth copy and footers. */
@@ -28,6 +29,17 @@ export function AuthNotice({ tone, title, children, className }: AuthNoticeProps
       </div>
     </div>
   );
+}
+
+/** What an auth field says about itself: its hint, and why it was refused. `AuthFieldError` has the words. */
+export const authFieldProps = (id: string, error?: string | null, hintId?: string) => ({
+  "aria-invalid": error ? (true as const) : undefined,
+  "aria-describedby": [error ? `${id}-error` : null, hintId].filter(Boolean).join(" ") || undefined,
+});
+
+/** Why a value was refused, under the field with this id. */
+export function AuthFieldError({ id, error }: { id: string; error?: string | null }) {
+  return error ? <FieldError id={`${id}-error`}>{error}</FieldError> : null;
 }
 
 /**

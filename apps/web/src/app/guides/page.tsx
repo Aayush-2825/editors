@@ -127,7 +127,7 @@ export default function GuidesPage() {
     >
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left SOP sidebar inspired by ref-8 */}
-        <aside className="space-y-3 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
+        <aside aria-label="Guides" className="space-y-3 rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
           <div className="flex items-center justify-between rounded-xl border border-border bg-background/50 px-3 py-2 text-xs">
             <span className="text-muted-foreground">Required unread</span>
             <Badge variant={unreadRequiredCount > 0 ? "warning" : "success"}>
@@ -147,6 +147,7 @@ export default function GuidesPage() {
                   <button
                     key={g.id}
                     type="button"
+                    aria-current={g.id === activeId ? "true" : undefined}
                     onClick={() => setActiveId(g.id)}
                     className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-colors ${
                       g.id === activeId
@@ -156,9 +157,11 @@ export default function GuidesPage() {
                   >
                     <span className="truncate">{g.title}</span>
                     {g.isRead ? (
-                      <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-400" />
+                      <CheckCircle2Icon role="img" aria-label="Read" className="size-3.5 shrink-0 text-emerald-400" />
                     ) : g.isRequired ? (
-                      <span className="size-2 shrink-0 rounded-full bg-amber-400" />
+                      <span className="size-2 shrink-0 rounded-full bg-amber-400">
+                        <span className="sr-only">Required, not read yet</span>
+                      </span>
                     ) : null}
                   </button>
                 ))}
@@ -218,18 +221,25 @@ export default function GuidesPage() {
             <DialogTitle>Publish studio guide</DialogTitle>
           </DialogHeader>
           <form onSubmit={(e) => void handleCreate(e)} className="space-y-4">
-            <Input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Guide title (e.g. Studio Editing SOP)"
-            />
+            <div className="space-y-1.5">
+              <label htmlFor="guide-title" className="text-xs font-medium text-muted-foreground">
+                Title
+              </label>
+              <Input
+                id="guide-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Studio Editing SOP"
+              />
+            </div>
             <div className="flex items-center justify-between gap-3">
               <select
+                aria-label="Category"
                 value={category}
                 onChange={(e) =>
                   setCategory(e.target.value as "editing" | "compliance" | "onboarding")
                 }
-                className="flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground"
+                className="flex-1 rounded-lg border border-control bg-background px-3 py-2 text-xs text-foreground"
               >
                 <option value="editing">Editing</option>
                 <option value="compliance">Compliance</option>
@@ -244,12 +254,18 @@ export default function GuidesPage() {
                 Required reading
               </label>
             </div>
-            <textarea
-              value={bodyMarkdown}
-              onChange={(e) => setBodyMarkdown(e.target.value)}
-              placeholder="Write SOP steps, export settings, naming rules..."
-              className="min-h-45 w-full rounded-xl border border-border bg-background p-3 text-sm text-foreground"
-            />
+            <div className="space-y-1.5">
+              <label htmlFor="guide-body" className="text-xs font-medium text-muted-foreground">
+                Text
+              </label>
+              <textarea
+                id="guide-body"
+                value={bodyMarkdown}
+                onChange={(e) => setBodyMarkdown(e.target.value)}
+                placeholder="Write SOP steps, export settings, naming rules..."
+                className="min-h-45 w-full rounded-xl border border-control bg-background p-3 text-sm text-foreground"
+              />
+            </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
                 Cancel

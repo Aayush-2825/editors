@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Terms of Service | Codec Studio",
+  title: "Terms of Service",
   description: "Codec Studio Terms of Service.",
 };
 

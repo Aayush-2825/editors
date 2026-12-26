@@ -186,6 +186,28 @@ describe("CommentComposer", () => {
     expect((box() as HTMLTextAreaElement).value).toBe("Keep me");
   });
 
+  it("says that there is nothing to post, at the box, and stops saying so with the first letter", async () => {
+    const onPost = vi.fn().mockResolvedValue(true);
+    renderWithTooltips(<CommentComposer {...props({ onPost })} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    type("   ");
+    await submit("Post note");
+    expect(onPost).not.toHaveBeenCalled();
+    const said = screen.getByRole("alert");
+    expect(said.textContent).toBe("Write a note first.");
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(box().getAttribute("aria-describedby")).toBe(said.id);
+    expect(document.activeElement).toBe(box());
+    type("Trim the end");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(box().hasAttribute("aria-invalid")).toBe(false);
+    await submit("Post note");
+    expect(onPost).toHaveBeenCalledTimes(1);
+    // Empty again because it was posted, which is nothing to complain about.
+    expect((box() as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("explains why it is disabled", () => {
     const onPost = vi.fn();
     renderWithTooltips(<CommentComposer {...props({ onPost, disabledReason: "This workspace is read-only." })} />);

@@ -1,6 +1,6 @@
 /** SV1b: the script page sends no content anywhere, and offers no restore. */
 import * as React from "react";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ScriptEditorPage from "@/app/scripts/[scriptId]/page";
 import { renderWithTooltips } from "./render";
@@ -35,7 +35,7 @@ vi.mock("next/dynamic", () => ({
 vi.mock("@/components/studio/app-studio-frame", () => ({
   AppStudioFrame: ({ children, headerActions }: { children: React.ReactNode; headerActions: React.ReactNode }) => (
     <div>
-      {headerActions}
+      <header>{headerActions}</header>
       {children}
     </div>
   ),
@@ -77,9 +77,22 @@ describe("ScriptEditorPage", () => {
     expect((editor.props as EditorProps).realtimeWsOrigin).toBe(`ws://${window.location.hostname}:4005`);
   });
 
+  it("puts its buttons in the top bar, and on a phone above the script, where they fit", async () => {
+    await open();
+    const bar = () => screen.getByRole("banner");
+    expect(bar().contains(screen.getByRole("button", { name: "Save" }))).toBe(true);
+    cleanup();
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    await open();
+    expect(bar().textContent).toBe("");
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Script details" })).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
   it("lists versions without a way to restore one", async () => {
     await open();
-    fireEvent.click(screen.getByRole("button", { name: /versions/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^versions/i }));
     expect(await screen.findByText(/Approved cut/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /restore/i })).toBeNull();
   });

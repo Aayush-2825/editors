@@ -38,6 +38,30 @@ describe("flat tokens: contrast on every surface (DESIGN_SYSTEM 8 and 12.2)", ()
   );
 });
 
+describe("the two layers that stand on an upper step (DESIGN_SYSTEM 2.1)", () => {
+  const set = (name: string, token: string) =>
+    hex(rule(`@utility ${name}`).match(new RegExp(`(?:^|[;\\s])${token}:\\s*var\\((--[\\w-]+)\\);`))?.[1] ?? "");
+
+  it.each([
+    ["layer-floating", "--surface-3", "--bg-selected", "--surface-1"],
+    ["layer-drawer", "--surface-2", "--bg-raised", "--surface-3"],
+  ])("%s stands on %s, and moves %s to %s so that it still shows", (name, ground, token, moved) => {
+    expect(set(name, "background-color")).toEqual(hex(ground));
+    expect(set(name, token)).toEqual(hex(moved));
+    expect(set(name, token)).not.toEqual(set(name, "background-color"));
+  });
+
+  it.each([
+    ["layer-floating", "--bg-selected"],
+    ["layer-drawer", "--bg-raised"],
+  ])("%s: words and control edges can be read on its %s", (name, token) => {
+    for (const fg of ["--fg-strong", "--fg-primary", "--fg-secondary", "--fg-muted"]) {
+      expect(contrast(hex(fg), set(name, token)), fg).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(hex("--border-control"), set(name, token))).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe("focus ring", () => {
   it("is a 2px solid outline in --focus-ring, 2px away, on everything focusable", () => {
     expect(rule(":focus-visible")).toMatch(/outline:\s*2px solid var\(--focus-ring\);/);
