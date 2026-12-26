@@ -437,6 +437,7 @@ export async function buildApiServer(
       domainConfig: deps.domainConfig,
       storage: deps.storage,
       videoQueue: deps.videoQueue,
+      redis: deps.redis,
     }),
   );
 
