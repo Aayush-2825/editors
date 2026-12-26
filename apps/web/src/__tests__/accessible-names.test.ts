@@ -26,7 +26,8 @@ const TREES: Record<string, RegExp> = {
 const treeOf = (file: string) => Object.keys(TREES).find((tree) => TREES[tree]!.test(file)) ?? "staff";
 
 const FIELD = /^(input|select|textarea|Input|Select|Textarea|Switch|Checkbox|SelectTrigger|InputOTP|InputGroupInput|video|audio|iframe)$/;
-const PRESSED = /^(button|Button|FlatButton|MenuTrigger|InputGroupButton)$/;
+/** Links too, and whatever opens something. A `TooltipTrigger` is always the control inside it. */
+const PRESSED = /^(a|Link|button|Button|FlatButton|InputGroupButton|(?!Select|Tooltip)\w*Trigger)$/;
 /** They put their `label` on the control inside them, or are named by whoever uses them. */
 const LABELS = /^(label|Label|Field|Labelled|FieldLabel)$/;
 /** Primitives: the name comes in with the props. */
@@ -42,13 +43,39 @@ const attributesOf = (open: ts.JsxOpeningLikeElement) => {
   return found;
 };
 
-/** Whether words may come out of it: a text, or an expression, which is given the benefit of the doubt. */
+/** An attribute that says something: `aria-label=""` names nothing. */
+const says = (attributes: Map<string, string>, name: string) => !/^(|''|``|null|undefined|true)$/.test(attributes.get(name) ?? "");
+
+/** Whether words may come out of an expression. One that is not plain to see gets the benefit of the doubt. */
+const mayBeWords = (node: ts.Expression): boolean => {
+  if (ts.isParenthesizedExpression(node)) return mayBeWords(node.expression);
+  // In both cases, or it has no name in one of them.
+  if (ts.isConditionalExpression(node)) return mayBeWords(node.whenTrue) && mayBeWords(node.whenFalse);
+  if (ts.isBinaryExpression(node)) {
+    if (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return mayBeWords(node.right);
+    if (node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+      return mayBeWords(node.left) && mayBeWords(node.right);
+    }
+    return true;
+  }
+  if (ts.isStringLiteralLike(node)) return node.text.trim() !== "";
+  if (ts.isJsxElement(node) || ts.isJsxFragment(node) || ts.isJsxSelfClosingElement(node)) return hasWords(node);
+  if (/^(null|undefined|true|false)$/.test(node.getText())) return false;
+  // `icon`, `item.icon`, `renderIcon()`.
+  if (ts.isCallExpression(node)) return !/icon$/i.test(node.expression.getText());
+  return !((ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) && /icon$/i.test(node.getText()));
+};
+
+/** Whether words may come out of it, to be read out: not what is `aria-hidden`. */
 const hasWords = (node: ts.JsxChild): boolean => {
   if (ts.isJsxText(node)) return node.text.trim() !== "";
-  if (ts.isJsxExpression(node)) return node.expression !== undefined && !/^[\w.?\s:]*<\w+Icon\b[^"]*$/.test(node.expression.getText());
-  if (ts.isJsxSelfClosingElement(node)) return attributesOf(node).has("label");
-  if (ts.isJsxElement(node) || ts.isJsxFragment(node)) return node.children.some(hasWords);
-  return false;
+  if (ts.isJsxExpression(node)) return node.expression !== undefined && mayBeWords(node.expression);
+  if (ts.isJsxFragment(node)) return node.children.some(hasWords);
+  if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return false;
+  const at = attributesOf(ts.isJsxElement(node) ? node.openingElement : node);
+  if (at.get("aria-hidden") === "true") return false;
+  if (says(at, "aria-label") || says(at, "alt")) return true;
+  return ts.isJsxElement(node) ? node.children.some(hasWords) : says(at, "label");
 };
 
 export function unnamedIn(file: string, text: string): string[] {
@@ -63,11 +90,12 @@ export function unnamedIn(file: string, text: string): string[] {
       const at = attributesOf(open);
       if (LABELS.test(tag)) inside = true;
       const isField = FIELD.test(tag);
-      if (isField || PRESSED.test(tag)) {
+      // With `asChild` the control is the one inside it, which is looked at by itself.
+      if (isField || ((PRESSED.test(tag) || at.get("role") === "button") && !at.has("asChild"))) {
         const spreads = open.attributes.properties.some(ts.isJsxSpreadAttribute);
         const isNamed =
-          at.has("aria-label") ||
-          at.has("aria-labelledby") ||
+          says(at, "aria-label") ||
+          says(at, "aria-labelledby") ||
           at.get("type") === "hidden" ||
           (isField && inside) ||
           (isField && at.has("id") && labelled.has(at.get("id")!)) ||
@@ -103,6 +131,29 @@ describe("what counts as a name", () => {
     ["<button><XIcon /></button>", 1],
     ["<button>{open ? <XIcon /> : <MenuIcon />}</button>", 1],
     ["<video src={url} />", 1],
+    ['<a href="/"><HomeIcon /></a>', 1],
+    ['<Link href="/"><HomeIcon /></Link>', 1],
+    ['<Link href="/"><Image src={logo} alt="" /></Link>', 1],
+    ['<button aria-label=""><XIcon /></button>', 1],
+    ['<button aria-label={""}><XIcon /></button>', 1],
+    ['<input aria-label="" />', 1],
+    ["<button>{open && <XIcon />}</button>", 1],
+    ["<button>{icon}</button>", 1],
+    ["<button>{item.icon}</button>", 1],
+    ['<button>{open ? "Close" : <MenuIcon />}</button>', 1],
+    ['<button><span aria-hidden="true">x</span></button>', 1],
+    ['<div role="button" tabIndex={0}><XIcon /></div>', 1],
+    ["<SheetTrigger><MenuIcon /></SheetTrigger>", 1],
+    ["<DialogTrigger><MenuIcon /></DialogTrigger>", 1],
+    ["<SheetTrigger asChild><button><MenuIcon /></button></SheetTrigger>", 1],
+    ['<a href="/">Home</a>', 0],
+    ['<Link href="/" aria-label="Home"><HomeIcon /></Link>', 0],
+    ['<Link href="/"><Image src={logo} alt="Studio" /></Link>', 0],
+    ['<button>{open && "Close"}</button>', 0],
+    ["<button>{icon}{label}</button>", 0],
+    ['<div role="button" tabIndex={0}>Open</div>', 0],
+    ['<SheetTrigger aria-label="Open navigation"><MenuIcon /></SheetTrigger>', 0],
+    ['<SheetTrigger asChild><button aria-label="Open navigation"><MenuIcon /></button></SheetTrigger>', 0],
     ['<input aria-label="Search" />', 0],
     ['<div><label htmlFor="a">Name</label><Input id="a" /></div>', 0],
     ["<label>Name <input /></label>", 0],
