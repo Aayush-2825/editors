@@ -9,11 +9,13 @@
 
 **The board of §2 (2,000 items, 400 of them with posters) does not pan at a steady rate when it is zoomed far out.** At 10 % zoom about 1,260 cards are on screen at once. On this laptop that gives **27 fps on battery** and 48 to 56 fps plugged in. The limit is 45. With the processor slowed to two thirds it gives 37.
 
-Everything else passed:
+The rest of the stop rule passed:
 
-- The same board at 25 % zoom and above: 50 fps or more on battery, 60 plugged in.
+- The same board at 27 % zoom and closer: 50 fps or more on battery, 60 plugged in.
 - The board of 300 items and 400 arrows: 55 fps or more at every zoom, on battery too.
-- One video at most, no media request before a click, keyboard, touch, target size and memory.
+- One video at most, no media request before a click, keyboard, touch, and memory growth.
+
+Two things are open: whether all memory returns after panning (§1), and the size of Play when far out (§4).
 
 So this is a limit on how much may be on screen at once, not a failure of the library or of the cards. No remedy was built. §6 lists them; choosing one is a person's decision.
 
@@ -96,7 +98,8 @@ The minute ends at 50 % zoom and starts at a closer one, so part of the growth i
 
 - Tab, Shift+Tab, the arrows, Home and End land on the expected item. The focus ring is solid and in view. Escape stops a video, and a second Escape leaves to the toolbar.
 - At 390px the list comes first and the board is one press away, to look at only. One finger pans, also when it starts on a card, and starts no video. Two fingers zoom the board and not the page. A tap on Play starts one video.
-- No button or link is under 44px on the board, on the list or on the phone.
+- No button or link is under 44px on the board at 100 % zoom, on the list or on the phone as it opens.
+- **Play gets smaller with its card.** The whole picture is the target, 135 units high, so it is under 44px below about 33 % zoom, down to 34px at 25 %, where the cards go flat and it disappears. Enter on the card works at every zoom.
 - A video stops when its card leaves the screen.
 - The page asked the server for itself, its scripts and `/api/auth/get-session`. The last comes from the providers of the root layout, on every page, not from the canvas.
 
@@ -110,12 +113,15 @@ Each was fixed after a test that failed.
 4. Cards that were a few pixels out of line were read in the wrong order.
 5. Play could not be pressed on a board that is only to look at. The library turns the pointer off in every card that cannot be moved.
 6. The attribution was a target of 15px.
+7. After a card was dragged by its picture, the focus was on its Play button, where the arrows did nothing.
+
+The review at the end, by reading, found four more, fixed the same way: Escape did nothing in the controls of a playing video; a card that had left the screen with the focus took it back later from another card; the switch between board and list lost the focus; a video that failed could not be tried again with the pointer.
 
 ## 6. Ways on (none was built)
 
 | | What | For | Against |
 |---|---|---|---|
-| A | **Do not zoom out so far:** a higher minimum zoom, about 25 %, on large boards | smallest change; everything at 25 % and above passed on battery | "Show everything" cannot show 2,000 items at once |
+| A | **Do not zoom out so far:** a higher minimum zoom, about 25 %, on large boards | smallest change; everything at 27 % and closer passed on battery | "Show everything" cannot show 2,000 items at once. It limits the zoom and not the number of cards: a larger window shows more of them, by estimate 600 at 2560x1440, which is between what passed (188) and what failed (1,260) |
 | B | **Fewer items on a board:** lower the limit of 2,000 in plan §4 | simple and honest; 300 passed in every state | the limit between 300 and 2,000 has still to be measured |
 | C | **One drawing instead of cards** below 25 %: all blocks on a single `<canvas>` | takes the cause away | a second way of drawing, and focus and names for screen readers must be kept beside it |
 | D | **Groups when far out:** one block per group of items | useful to read as well | needs a rule for what belongs together |
@@ -123,7 +129,7 @@ Each was fixed after a test that failed.
 
 Culling off when far out is not one of them: 41.9 fps on battery is still under the limit, and it is far worse at every other zoom.
 
-**Recommended:** A, and B if a real project ever comes near the limit. Under A, `P5-B` can use what is here as it stands. A needs one more run of the 10 % row, at the new minimum.
+**Recommended:** A, and B if a real project ever comes near the limit. Under A, `P5-B` can use what is here as it stands. A needs one more run on battery at the new minimum, in a large window. The new minimum could be 33 %, which settles the size of Play as well.
 
 ## 7. For `P5-B`, once a way on is chosen
 
@@ -137,7 +143,8 @@ Culling off when far out is not one of them: 41.9 fps on battery is still under 
 
 - Safari, Firefox, a real phone, a real trackpad and a screen reader.
 - Real videos over HLS and real posters from storage. The clip is 1.7 KB and in memory.
-- Dragging a card on the large board.
+- The frame rate while a card is dragged. That a drag moves the card and is told once was checked, on 300 items.
+- Boards on a screen larger than 1920x1080.
 - Boards between 300 and 2,000 items.
 - `62e62ae` and later on battery. Between it and `f5b6434` the board changed in styles, one class and one button.
-- The last code commit, `1d74828`, changes how "Show everything" asks for the bounds. It was checked in the browser on the development server with 300 items; the large passes were not repeated.
+- The commits after `62e62ae` change how "Show everything" asks for the bounds, where the focus goes, and the player. They were checked in the browser on the development server with 300 items. The large passes were not repeated: nothing that is drawn while the board moves was changed.
