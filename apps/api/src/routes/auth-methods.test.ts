@@ -1,4 +1,5 @@
 import { getConfiguredAuthMethods } from "@repo/auth";
+import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { describe, expect, it } from "vitest";
@@ -22,6 +23,7 @@ describe("auth methods discovery & email job mapping", () => {
     const app = Fastify();
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
+    await app.register(rateLimit);
 
     await app.register(
       createHealthRoutes({

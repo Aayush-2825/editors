@@ -73,6 +73,15 @@ describe("the API's own guard", () => {
     expect(response.json()).toEqual({ allowed: false, domain: "", reason });
   });
 
+  it("answers so many questions a minute about one name, and still answers for the others", async () => {
+    const answers = [];
+    for (let i = 0; i < 40; i += 1) answers.push(await ask("asked-again.localhost", { remoteAddress: "10.8.8.8" }));
+    expect(answers.map((response) => response.statusCode)).toEqual([...Array(30).fill(403), ...Array(10).fill(429)]);
+    expect(answers.at(-1)!.json()).toMatchObject({ code: "RATE_LIMITED" });
+    expect(Number(answers.at(-1)!.headers["retry-after"])).toBeGreaterThan(0);
+    expect((await ask("studio-a.localhost", { remoteAddress: "10.8.8.8" })).statusCode).toBe(200);
+  });
+
   it("answers so many questions a minute and no more", async () => {
     const answers = [];
     for (let i = 0; i < 310; i += 1) answers.push((await ask(`guess-${i}.localhost`, { remoteAddress: "10.9.9.9" })).statusCode);
