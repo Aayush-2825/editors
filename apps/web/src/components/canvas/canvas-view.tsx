@@ -1,0 +1,50 @@
+"use client";
+
+import * as React from "react";
+import dynamic from "next/dynamic";
+import { Button, Toolbar, ToolbarItem } from "@/components/ui";
+import { useMinWidth } from "@/lib/use-min-width";
+import type { CanvasBoardProps } from "./canvas-board";
+import { CanvasList } from "./canvas-list";
+import { PlayerProvider, type RequestPlayback } from "./player";
+
+/** With its library, only where a board is shown and never on the server. */
+const CanvasBoard = dynamic(() => import("./canvas-board"), {
+  ssr: false,
+  loading: () => <p className="p-4 text-body-sm text-fg-secondary">Loading the canvas</p>,
+});
+
+export interface CanvasViewProps extends Omit<CanvasBoardProps, "tools"> {
+  requestPlayback: RequestPlayback;
+}
+
+/**
+ * The items of a project as a board or as a list, with one player for both. Below 768px the
+ * list comes first, and the board is only to look at (CANVAS-MODE-PLAN section 12).
+ */
+export function CanvasView({ items, edges, onMove, onlyVisible, requestPlayback }: CanvasViewProps) {
+  const isWide = useMinWidth(768);
+  const [choice, setChoice] = React.useState<"board" | "list" | null>(null);
+  const view = choice ?? (isWide ? "board" : "list");
+  const change = (
+    <ToolbarItem>
+      <Button flat variant="ghost" onClick={() => setChoice(view === "board" ? "list" : "board")} className="min-h-11 min-w-11">
+        {view === "board" ? "Show as list" : "Show as board"}
+      </Button>
+    </ToolbarItem>
+  );
+  return (
+    <PlayerProvider requestPlayback={requestPlayback}>
+      {view === "board" ? (
+        <CanvasBoard items={items} edges={edges} onMove={isWide ? onMove : undefined} onlyVisible={onlyVisible} tools={change} />
+      ) : (
+        <>
+          <Toolbar aria-label="Canvas" className="border-b border-subtle px-4 py-1">
+            {change}
+          </Toolbar>
+          <CanvasList items={items} edges={edges} />
+        </>
+      )}
+    </PlayerProvider>
+  );
+}
