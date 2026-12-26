@@ -74,11 +74,11 @@
   --status-neutral-on: #050505;
 
   /* Quantity ramp for charts; status colours never encode quantity */
-  --viz-1: #1b2a3d;
-  --viz-2: #24476b;
-  --viz-3: #2f6aa3;
-  --viz-4: #4a8ad0;
-  --viz-5: #60a5fa;
+  --viz-1: #262633;
+  --viz-2: #333a73;
+  --viz-3: #4a55ae;
+  --viz-4: #5e6ad2;
+  --viz-5: #8b95f2;
 
   /* The empty part of a bar, meter or chart column: diagonal stripes. */
   --track-hatch: repeating-linear-gradient(-45deg, var(--border-subtle) 0 4px, transparent 4px 8px);
@@ -497,6 +497,34 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   font-weight: 700;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * The script (2.4: 15/22). BlockNote draws a first heading at 48px, more than twice the
+ * title of the page; here every heading stays below it. Unlayered, as BlockNote's own is.
+ */
+.script-column .bn-editor {
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.script-column [data-content-type="heading"] {
+  --level: 18px;
+  padding-top: 16px;
+}
+
+.script-column [data-content-type="heading"][data-level="2"] {
+  --level: 16px;
+}
+
+.script-column [data-content-type="heading"]:not([data-level="1"], [data-level="2"]) {
+  --level: 15px;
+}
+
+@media (max-width: 639px) {
+  .script-column .bn-editor {
+    padding-inline: 4px;
+  }
 }
 
 /* Mono is for timecodes, version labels and audit values only */

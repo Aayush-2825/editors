@@ -90,7 +90,7 @@ Tint is the solid colour at 14% alpha composited over the surface it sits on. Te
 Rules:
 - Default chip is **tinted** (tint background, `-fg` text, leading dot). Solid chips only for the single hero status on a page (portal hero, review status bar).
 - Vermilion is never used as a decorative or "danger-looking" accent on a normal action (no red dot on "Request changes").
-- Status colours never encode quantity. Charts use the `--viz-1` to `--viz-5` single-hue ramp: `#1B2A3D`, `#24476B`, `#2F6AA3`, `#4A8AD0`, `#60A5FA`.
+- Status colours never encode quantity. Charts use the `--viz-1` to `--viz-5` ramp from graphite to indigo: `#262633`, `#333A73`, `#4A55AE`, `#5E6AD2`, `#8B95F2`.
 - Do not put white text on solid vermilion: white on `#FA4A1D` is about 3.5:1, which fails AA for body text. Use `--status-urgent-on`.
 - Role badges are neutral; Client uses info tint, never status colours.
 
@@ -186,7 +186,7 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 - Order by usefulness: Needs your action, Studio Snapshot, Waiting on Review, Editors and Workload, then Pipeline, Storage and Plan, Upload Cadence.
 - **Needs your action**: solid `--status-urgent-solid` fill with `--status-urgent-on` text only when at least one item has severity `critical` (client-facing overdue, payment failure). Otherwise a flat section with a vermilion count. With zero items it shrinks to a single "All clear" row. Show at most 3 rows and "View all N". "Inactive editor" is not urgent; it lives as a status in the Workload table.
 - Money actions (payout "Approve") open a confirm step that names payee and amount.
-- Charts: cadence heatmap uses the viz ramp with a legend and a numeric tooltip; every chart has an `aria-label` summary and a text/table fallback. Pipeline bars show count and percent as text.
+- Charts: cadence heatmap is a calendar of 18px squares in the viz ramp, with a legend and a numeric tooltip on hover and focus; every chart has an `aria-label` summary and a text/table fallback. Pipeline bars show count and percent as text.
 - Heights: the first two sections are visible without scrolling at 1280x800. Sections, not cards (section 12).
 
 ### 6.2 Home (editor)

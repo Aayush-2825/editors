@@ -2,6 +2,8 @@
  * SV1b: the editor shows and writes the live document, and nothing else. The real
  * BlockNote editor runs here; only the network side of the provider is replaced.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -102,6 +104,19 @@ const surface = (container: HTMLElement) =>
 const write = (container: HTMLElement, text: string) => act(() => void surface(container).commands.insertContent(text));
 
 describe("ScriptBlockNoteEditor", () => {
+  it("stands in a column that can be read, with every heading below the title of the page", async () => {
+    open();
+    await sync(live()[0]!, FILLED);
+    const column = document.querySelector(".script-column")!;
+    expect(column.className.split(" ")).toEqual(expect.arrayContaining(["max-w-3xl", "w-full"]));
+    expect(column.className).not.toMatch(/\brounded-|\bborder\b/);
+    const css = readFileSync(path.resolve(import.meta.dirname, "../styles/theme.css"), "utf8");
+    const title = Number(css.match(/--text-h1:\s*(\d+)px/)![1]);
+    const levels = [...css.matchAll(/--level:\s*(\d+)px/g)].map((match) => Number(match[1]));
+    expect(levels).toHaveLength(3);
+    for (const level of levels) expect(level).toBeLessThan(title);
+  });
+
   it("keeps one live provider, also when React mounts it twice", async () => {
     open();
     await settle();
