@@ -1,0 +1,395 @@
+/** The canvas of a project, what is published of it, and what outsiders are shown (CANVAS-MODE-PLAN §5–§10, §13). */
+import { randomUUID } from "node:crypto";
+import {
+  asc,
+  auditLogs,
+  canvasEdges,
+  canvasItems,
+  canvasPublicationEdges,
+  canvasPublicationItems,
+  canvases,
+  comments,
+  deliverables,
+  eq,
+  scripts,
+  scriptVersions,
+  shareLinks,
+  versions,
+} from "@repo/db/testing";
+import { CANVAS_ITEM_LIMIT } from "@repo/shared";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { app, handle } from "../test/fixtures.js";
+import { Browser } from "../test/guest-browser.js";
+import { inOrder } from "../test/in-order.js";
+import { queriesOf } from "../test/queries.js";
+import { as, decide, decisionsOf, HEADERS, ids, json, open, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
+
+beforeAll(startReviewsHarness, 60_000);
+afterAll(stopHarness);
+
+const ORDERS = [true, false] as const;
+type Answer = { statusCode: number; json: () => unknown; body: string };
+const ok = (answer: Answer, status = 200) => {
+  expect(answer.statusCode, answer.body).toBe(status);
+  return json(answer as never);
+};
+const outcome = (answer: Answer) => [answer.statusCode, (answer.json() as { code?: string }).code];
+
+const PROJECT = "project-a";
+const at = "/projects/project-a";
+const box = { x: 0, y: 0, width: 320, height: 180 };
+type Card = { kind: string; ref?: { id: string; versionId?: string; blockId?: string }; noteText?: string; x?: number; y?: number };
+const add = (items: Card[], who: Who = "pm", key?: string) =>
+  as(who, "POST", `${at}/canvas/items`, { items: items.map((item) => ({ ...box, ...item })) }, key ?? randomUUID());
+const added = async (items: Card[], who: Who = "pm") => ok(await add(items, who), 201).items as { id: string; rowVersion: number }[];
+const note = (noteText = "team secret", x = 0): Card => ({ kind: "note", noteText, x });
+const read = async (who: Who = "pm") => ok(await as(who, "GET", `${at}/canvas`));
+/** A canvas goes with its project alone, so a test that wants a bare one removes what hangs on it first. */
+const clear = async () => {
+  await handle.db.delete(comments).where(eq(comments.workspaceId, "a"));
+  await handle.db.delete(canvases).where(eq(canvases.projectId, PROJECT));
+};
+const arrow = async (fromItemId: string, toItemId: string, label = "because") =>
+  ok(await as("pm", "POST", `${at}/canvas/edges`, { fromItemId, toItemId, label }), 201).edge as { id: string; rowVersion: number };
+
+/** A video of the project the client can see, and one they cannot. */
+async function videos() {
+  const shown = await world();
+  const hidden = await world();
+  await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, hidden.versionId));
+  return { shown, hidden };
+}
+/** A published script version with one block for the client. */
+async function script() {
+  const scriptId = randomUUID();
+  const versionId = randomUUID();
+  await handle.db.insert(scripts).values({ id: scriptId, workspaceId: "a", projectId: PROJECT, title: "Script", createdByUserId: ids.writer });
+  await handle.db.insert(scriptVersions).values({
+    id: versionId,
+    workspaceId: "a",
+    scriptId,
+    versionNumber: 1,
+    title: "Script",
+    content: [{ id: "block-1", type: "paragraph", props: {}, children: [], content: [{ type: "text", text: "Hello there", styles: {} }] }],
+    createdByUserId: ids.pm,
+    label: "v1",
+    reason: "manual",
+    reviewStatus: "draft",
+    isClientVisible: true,
+  });
+  return { scriptId, versionId };
+}
+const videoCard = (w: { deliverableId: string }, x = 0): Card => ({ kind: "deliverable", ref: { id: w.deliverableId }, x });
+const publish = (who: Who = "pm") => as(who, "POST", `${at}/canvas/publications`, {});
+const published = async () => ok(await publish(), 201).publication as { id: string; number: number };
+const portal = () => as("client", "GET", `/portal${at}/canvas`);
+
+describe("the live board", () => {
+  it("is empty until the first card, and a read writes nothing", async () => {
+    await clear();
+    const empty = await read();
+    expect(empty).toMatchObject({ canvas: null, items: [], edges: [] });
+    expect(empty._perm.actions).toContain("update");
+    expect(await handle.db.select().from(canvases).where(eq(canvases.projectId, PROJECT))).toEqual([]);
+  });
+
+  it("holds ids and nothing of what they point at, once for one key", async () => {
+    await clear();
+    const { shown } = await videos();
+    const key = randomUUID();
+    const cards: Card[] = [videoCard(shown), { kind: "task", ref: { id: shown.taskId } }, note()];
+    const first = ok(await add(cards, "editor", key), 201);
+    expect(ok(await add(cards, "editor", key), 201)).toEqual(first);
+    const board = await read("editor");
+    expect(board.items.map((item: { kind: string }) => item.kind)).toEqual(["deliverable", "task", "note"]);
+    expect(board.items[0]).toMatchObject({ ref: { id: shown.deliverableId }, ...box, rowVersion: 0 });
+    expect(board.items[2]).toMatchObject({ ref: null, noteText: "team secret" });
+    expect(JSON.stringify(board)).not.toContain("Hero");
+  });
+
+  it("takes only what is of the project and the caller sees, with one answer for the rest", async () => {
+    await clear();
+    const foreign = await handle.db.select().from(deliverables).where(eq(deliverables.workspaceId, "b")).limit(1);
+    const gone = await world();
+    await handle.db.update(deliverables).set({ deletedAt: new Date(), purgeAfter: new Date() }).where(eq(deliverables.id, gone.deliverableId));
+    const other = await world();
+    const refused: Card[] = [
+      { kind: "deliverable", ref: { id: randomUUID() } },
+      { kind: "deliverable", ref: { id: foreign[0]?.id ?? randomUUID() } },
+      { kind: "deliverable", ref: { id: gone.deliverableId } },
+      { kind: "deliverable", ref: { id: other.deliverableId, versionId: gone.versionId } },
+      { kind: "task", ref: { id: randomUUID() } },
+      { kind: "comment", ref: { id: randomUUID() } },
+    ];
+    const bodies = new Set<string>();
+    for (const card of refused) {
+      const answer = await add([card]);
+      expect(outcome(answer), JSON.stringify(card)).toEqual([404, "CANVAS_TARGET_NOT_FOUND"]);
+      bodies.add((answer.json() as { message: string }).message);
+    }
+    expect(bodies.size).toBe(1);
+    expect((await read()).items).toEqual([]);
+  });
+
+  it("answers 404 to staff who only hold a task there, and nobody outside reads it", async () => {
+    await clear();
+    const [card] = await added([note()]);
+    const calls = [
+      ["GET", `${at}/canvas`],
+      ["POST", `${at}/canvas/items`, { items: [{ ...box, ...note() }] }],
+      ["PATCH", `${at}/canvas/items`, { items: [{ id: card!.id, expectedRowVersion: 0, x: 1 }] }],
+      ["DELETE", `${at}/canvas/items`, { ids: [card!.id] }],
+      ["POST", `${at}/canvas/edges`, { fromItemId: card!.id, toItemId: randomUUID() }],
+      ["GET", `${at}/canvas/publications/preview`],
+      ["POST", `${at}/canvas/publications`, {}],
+      ["GET", `${at}/canvas/comments`],
+      ["POST", `${at}/canvas/comments`, { body: "hi" }],
+    ] as const;
+    for (const [method, url, body] of calls) {
+      expect((await as("writer", method, url, body)).statusCode, `writer ${method} ${url}`).toBe(404);
+      expect((await as("client", method, url, body)).statusCode, `client ${method} ${url}`).toBeGreaterThanOrEqual(403);
+    }
+    expect((await publish("editor")).statusCode).toBe(403);
+    expect((await read()).items).toHaveLength(1);
+  });
+
+  it("moves many cards in one write, each answered for itself", async () => {
+    await clear();
+    const [a, b, c] = await added([note("a"), note("b"), note("c")]);
+    const move = (items: object[]) => as("editor", "PATCH", `${at}/canvas/items`, { items });
+    const gone = randomUUID();
+    const first = ok(await move([{ id: a!.id, expectedRowVersion: 0, x: 10 }, { id: b!.id, expectedRowVersion: 4, x: 20 }, { id: gone, expectedRowVersion: 0, x: 1 }]));
+    expect(first.items).toMatchObject([
+      { id: a!.id, status: "ok", item: { x: 10, rowVersion: 1 } },
+      { id: b!.id, status: "stale", item: { x: 0, rowVersion: 0 } },
+      { id: gone, status: "gone" },
+    ]);
+    ok(await move([{ id: c!.id, expectedRowVersion: 0, before: a!.id }, { id: b!.id, expectedRowVersion: 0, noteText: "bee", tone: "two" }]));
+    const board = await read();
+    expect(board.items.map((item: { noteText: string }) => item.noteText)).toEqual(["c", "a", "bee"]);
+    expect(board.items[2]).toMatchObject({ tone: "two" });
+
+    const two = () => move([{ id: a!.id, expectedRowVersion: 1, x: 1 }]);
+    const [one, other] = await inOrder({ table: "canvases", id: board.canvas.id, lock: "FOR UPDATE" }, two, two);
+    expect([ok(one).items[0].status, ok(other).items[0].status].sort()).toEqual(["ok", "stale"]);
+    expect(await queriesOf(() => move([{ id: a!.id, expectedRowVersion: 9, x: 1 }]))).toBe(
+      await queriesOf(() => move([a, b, c].map((card) => ({ id: card!.id, expectedRowVersion: 9, x: 1 })))),
+    );
+  });
+
+  it("takes arrows with a card, and counts what was removed", async () => {
+    await clear();
+    const [a, b] = await added([note("a"), note("b")]);
+    await arrow(a!.id, b!.id);
+    const removed = ok(await as("editor", "DELETE", `${at}/canvas/items`, { ids: [a!.id, randomUUID()] }));
+    expect(removed.removed).toEqual([a!.id]);
+    expect(await handle.db.select().from(canvasEdges).where(eq(canvasEdges.fromItemId, a!.id))).toEqual([]);
+    const [logged] = await handle.db.select().from(auditLogs).where(eq(auditLogs.action, "canvas.items_deleted")).orderBy(asc(auditLogs.createdAt));
+    expect(logged!.metadata).toMatchObject({ count: 1 });
+  });
+
+  it("changes and removes an arrow by its row version", async () => {
+    await clear();
+    const [a, b] = await added([note("a"), note("b")]);
+    const edge = await arrow(a!.id, b!.id);
+    expect(outcome(await as("pm", "PATCH", `${at}/canvas/edges/${edge.id}`, { expectedRowVersion: 3, label: "x" }))).toEqual([409, "STALE_RESOURCE"]);
+    expect(ok(await as("pm", "PATCH", `${at}/canvas/edges/${edge.id}`, { expectedRowVersion: 0, style: "line" })).edge).toMatchObject({ style: "line", rowVersion: 1 });
+    ok(await as("pm", "DELETE", `${at}/canvas/edges/${edge.id}?expectedRowVersion=1`));
+    expect((await read()).edges).toEqual([]);
+    expect(outcome(await as("pm", "POST", `${at}/canvas/edges`, { fromItemId: a!.id, toItemId: randomUUID() }))).toEqual([404, "CANVAS_ITEM_NOT_FOUND"]);
+  });
+
+  it("holds 2,000 cards, however two adds arrive", async () => {
+    await clear();
+    const [first] = await added([note()]);
+    const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, PROJECT));
+    const [row] = await handle.db.select().from(canvasItems).where(eq(canvasItems.id, first!.id));
+    await handle.db.insert(canvasItems).values(Array.from({ length: CANVAS_ITEM_LIMIT - 2 }, () => ({ ...row!, id: randomUUID() })));
+    for (const firstLeads of ORDERS) {
+      const one = () => add([note("one")]);
+      const two = () => add([note("two")], "editor");
+      const results = await inOrder({ table: "canvases", id: canvas!.id }, firstLeads ? one : two, firstLeads ? two : one);
+      expect(results.map((answer) => answer.statusCode)).toEqual([201, 409]);
+      expect(outcome(results[1])).toEqual([409, "CANVAS_LIMIT"]);
+      expect((await read()).items).toHaveLength(CANVAS_ITEM_LIMIT);
+      await handle.db.delete(canvasItems).where(eq(canvasItems.id, (json(results[0]).items[0] as { id: string }).id));
+    }
+  }, 60_000);
+
+  it("takes a video while it is being decided on, in either order, without a deadlock", async () => {
+    await clear();
+    await added([note()]);
+    const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, PROJECT));
+    for (let round = 0; round < 3; round++) {
+      for (const addLeads of ORDERS) {
+        const w = await world({ uploader: "editor" });
+        const other = await world({ uploader: "editor" });
+        const requestId = await open(w, "editor", { reviewers: [{ userId: ids.pm }] });
+        // The batch names its targets in the reverse of the order they are locked in.
+        const batch = () => add([{ kind: "task", ref: { id: w.taskId } }, videoCard(other), videoCard(w)]);
+        const decision = () => decide("pm", requestId);
+        const [a, b] = await inOrder(
+          { table: "deliverables", id: w.deliverableId, lock: "FOR UPDATE" },
+          addLeads ? batch : decision,
+          addLeads ? decision : batch,
+        );
+        expect([a.statusCode, b.statusCode].sort(), a.body + b.body).toEqual([201, 201]);
+        expect(await decisionsOf(requestId)).toHaveLength(1);
+      }
+    }
+    expect(canvas).toBeDefined();
+  }, 120_000);
+});
+
+describe("publishing", () => {
+  it("keeps only what the client can see, with the arrows that have both ends, from the origin", async () => {
+    await clear();
+    const { shown, hidden } = await videos();
+    const s = await script();
+    const [v, b, h, n] = await added([
+      { ...videoCard(shown, 500), y: 40 },
+      { kind: "script_block", ref: { id: s.scriptId, blockId: "block-1" }, x: 900, y: 100 },
+      videoCard(hidden, 1300),
+      note("client must not read this", 1700),
+    ]);
+    await arrow(v!.id, b!.id, "secret label");
+    await arrow(v!.id, h!.id);
+    await arrow(n!.id, b!.id);
+
+    const preview = ok(await as("pm", "GET", `${at}/canvas/publications/preview`));
+    expect([preview.items.length, preview.hidden]).toEqual([2, 2]);
+    expect((await portal()).statusCode).toBe(404);
+    const publication = await published();
+    expect(publication.number).toBe(1);
+
+    const stored = await handle.db.select().from(canvasPublicationItems).where(eq(canvasPublicationItems.publicationId, publication.id));
+    expect(stored.map((row) => [row.ordinal, row.kind, row.x, row.y, row.versionId ?? row.scriptVersionId])).toEqual([
+      [0, "deliverable", 0, 0, shown.versionId],
+      [1, "script_block", 400, 60, s.versionId],
+    ]);
+    const edges = await handle.db.select().from(canvasPublicationEdges).where(eq(canvasPublicationEdges.publicationId, publication.id));
+    expect(edges.map((edge) => [edge.fromOrdinal, edge.toOrdinal])).toEqual([[0, 1]]);
+
+    const answer = await portal();
+    const seen = ok(answer);
+    expect(seen).toMatchObject({ number: 1, edges: [{ from: 0, to: 1, style: "arrow" }] });
+    expect(seen.items).toMatchObject([
+      { ordinal: 0, kind: "deliverable", view: { deliverableId: shown.deliverableId, versionId: shown.versionId, name: "Hero" } },
+      { ordinal: 1, kind: "script_block", view: { versionId: s.versionId, type: "paragraph", text: "Hello there" } },
+    ]);
+    const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, PROJECT));
+    for (const secret of ["client must not read", "secret label", "team secret", hidden.deliverableId, canvas!.id, v!.id, b!.id, "createdBy", "rowVersion", "noteText"]) {
+      expect(answer.body, secret).not.toContain(secret);
+    }
+    expect((await read()).canvas.publication).toMatchObject({ number: 1 });
+  });
+
+  it("drops a card, with its arrows, the moment the client may no longer see it", async () => {
+    await clear();
+    const { shown } = await videos();
+    const s = await script();
+    const [v, b] = await added([videoCard(shown), { kind: "script_block", ref: { id: s.scriptId, blockId: "block-1" }, x: 400 }]);
+    await arrow(v!.id, b!.id);
+    await published();
+    const kinds = async () => {
+      const seen = ok(await portal());
+      return [seen.items.map((item: { kind: string }) => item.kind), seen.edges.length];
+    };
+    expect(await kinds()).toEqual([["deliverable", "script_block"], 1]);
+
+    for (const [hide, restore] of [
+      [{ isClientVisible: false }, { isClientVisible: true }],
+      [{ deletedAt: new Date(), purgeAfter: new Date() }, { deletedAt: null, purgeAfter: null }],
+    ]) {
+      await handle.db.update(versions).set(hide!).where(eq(versions.id, shown.versionId));
+      expect(await kinds()).toEqual([["script_block"], 0]);
+      await handle.db.update(versions).set(restore!).where(eq(versions.id, shown.versionId));
+    }
+    for (const [hide, restore] of [
+      [{ isArchived: true }, { isArchived: false }],
+      [{ deletedAt: new Date(), purgeAfter: new Date() }, { deletedAt: null, purgeAfter: null }],
+    ]) {
+      await handle.db.update(deliverables).set(hide!).where(eq(deliverables.id, shown.deliverableId));
+      expect(await kinds()).toEqual([["script_block"], 0]);
+      await handle.db.update(deliverables).set(restore!).where(eq(deliverables.id, shown.deliverableId));
+    }
+    for (const [hide, restore] of [
+      [{ archivedAt: new Date() }, { archivedAt: null }],
+      [{ deletedAt: new Date() }, { deletedAt: null }],
+    ]) {
+      await handle.db.update(scripts).set(hide as object).where(eq(scripts.id, s.scriptId));
+      expect(await kinds()).toEqual([["deliverable"], 0]);
+      await handle.db.update(scripts).set(restore as object).where(eq(scripts.id, s.scriptId));
+    }
+    await handle.db.update(scriptVersions).set({ isClientVisible: false }).where(eq(scriptVersions.id, s.versionId));
+    expect(await kinds()).toEqual([["deliverable"], 0]);
+  });
+
+  it("is refused when nothing can be shown", async () => {
+    await clear();
+    await added([note()]);
+    expect(outcome(await publish())).toEqual([422, "CANVAS_NOTHING_VISIBLE"]);
+  });
+
+  it("shows the newest publication only, and none once withdrawn", async () => {
+    await clear();
+    const { shown } = await videos();
+    await added([videoCard(shown)]);
+    const first = await published();
+    const talk = ok(await as("client", "POST", `/canvas-publications/${first.id}/comments`, { body: "about the first", ordinal: 0 }), 201);
+    expect(talk.comment).toMatchObject({ ordinal: 0, plainText: "about the first" });
+    const second = await published();
+    expect(ok(await portal()).number).toBe(2);
+    expect((await as("client", "GET", `/canvas-publications/${first.id}/comments`)).statusCode).toBe(404);
+    expect((await as("pm", "GET", `/canvas-publications/${first.id}/comments`)).statusCode).toBe(200);
+    expect((await as("editor", "POST", `${at}/canvas/publications/${second.id}/withdraw`, {})).statusCode).toBe(403);
+    ok(await as("pm", "POST", `${at}/canvas/publications/${second.id}/withdraw`, {}));
+    expect((await portal()).statusCode).toBe(404);
+    expect((await as("client", "POST", `/canvas-publications/${second.id}/comments`, { body: "late" })).statusCode).toBe(404);
+  });
+
+  it("opens to a guest of the canvas link exactly what is published, and its videos", async () => {
+    await clear();
+    const { shown } = await videos();
+    const beside = await world();
+    await added([videoCard(shown), note("never for a guest")]);
+    const share = () => as("pm", "POST", "/share-links", { scope: "canvas", projectId: PROJECT, mode: "review", canApprove: true });
+    expect(outcome(await share())).toEqual([422, "EMPTY_SCOPE"]);
+    await published();
+    const made = ok(await share(), 201);
+    const opened = await app.inject({ method: "GET", url: `/api/v1/share/${made.token}`, headers: HEADERS });
+    const body = ok(opened);
+    expect(body.canvas.items.map((item: { view: { versionId: string } }) => item.view.versionId)).toEqual([shown.versionId]);
+    for (const hidden of ["never for a guest", beside.deliverableId, beside.versionId]) expect(opened.body).not.toContain(hidden);
+
+    const browser = new Browser();
+    expect((await browser.enter(made.token, { name: "Gina", email: "gina@client.test" })).statusCode).toBe(200);
+    expect((await browser.comment(made.token, shown.versionId)).statusCode).toBe(201);
+    expect((await browser.comment(made.token, beside.versionId)).statusCode).toBe(404);
+    const [link] = await handle.db.select().from(shareLinks).where(eq(shareLinks.id, made.shareLink.id));
+    expect(link).toMatchObject({ scopeType: "canvas", deliverableId: null, projectId: null });
+    await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, shown.versionId));
+    expect((await browser.comment(made.token, shown.versionId)).statusCode).toBe(404);
+  });
+
+  it("keeps the team's notes on the board from the client, and theirs from nobody", async () => {
+    await clear();
+    const { shown } = await videos();
+    const [card] = await added([videoCard(shown)]);
+    ok(await as("editor", "POST", `${at}/canvas/comments`, { body: "team talk", itemId: card!.id, pin: { x: 0.5, y: 0.5, space: "item" } }), 201);
+    const publication = await published();
+    ok(await as("pm", "POST", `/canvas-publications/${publication.id}/comments`, { body: "internal on the publication" }), 201);
+    ok(await as("pm", "POST", `/canvas-publications/${publication.id}/comments`, { body: "for you", visibility: "client" }), 201);
+    const theirs = ok(await as("client", "GET", `/canvas-publications/${publication.id}/comments`));
+    expect(theirs.comments.map((comment: { plainText: string }) => comment.plainText)).toEqual(["for you"]);
+    const live = ok(await as("pm", "GET", `${at}/canvas/comments`));
+    expect(live.comments.map((comment: { plainText: string }) => comment.plainText)).toEqual(["team talk"]);
+    expect(await handle.db.select({ canvasItemId: comments.canvasItemId }).from(comments).where(eq(comments.plainText, "team talk"))).toEqual([{ canvasItemId: card!.id }]);
+  });
+
+  it("is named in the project's tabs for staff of the project", async () => {
+    const tabs = async (who: Who) => ok(await as(who, "GET", `${at}/workspace`)).tabs as string[];
+    expect(await tabs("editor")).toContain("canvas");
+    expect(await tabs("pm")).toContain("canvas");
+  });
+});

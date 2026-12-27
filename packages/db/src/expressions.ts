@@ -7,7 +7,7 @@ import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { GRACE_PERIOD_DAYS, TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import { storyboards, storyboardVersions,
+import { canvases, storyboards, storyboardVersions,
   auditLogs,
   clients,
   comments,
@@ -206,7 +206,9 @@ export function linkTargetIsLive(): SQL {
     and not exists (select 1 from ${scripts} where ${scripts.id} = ${shareLinks.scriptId}
     and (${scripts.deletedAt} is not null or not (${inLiveProject(scripts.projectId)})))
     and not exists (select 1 from ${storyboards} where ${storyboards.id} = ${shareLinks.storyboardId}
-    and (${storyboards.deletedAt} is not null or not (${inLiveProject(storyboards.projectId)})))`;
+    and (${storyboards.deletedAt} is not null or not (${inLiveProject(storyboards.projectId)})))
+    and not exists (select 1 from ${canvases} where ${canvases.id} = ${shareLinks.canvasId}
+    and not (${inLiveProject(canvases.projectId)}))`;
 }
 
 /**
@@ -325,4 +327,15 @@ export const deliveryCredit: SQL<string | null> = sql<string | null>`coalesce(${
 /** The JSON object in `column` has a value under `key`. */
 export function hasField(column: AnyColumn, key: string): SQL {
   return sql`${column} ->> ${key} is not null`;
+}
+
+/** For one update of many rows: each named row's own value, every other row what it holds. */
+export function valuePerRow<T>(id: AnyColumn, column: AnyColumn, values: ReadonlyArray<readonly [string, T]>): SQL<T> {
+  const branches = values.map(([key, value]) => sql`when ${key} then ${value}`);
+  return sql<T>`case ${id} ${sql.join(branches, sql` `)} else ${column} end`;
+}
+
+/** The next `row_version` of every row an update touches. */
+export function oneMore(column: AnyColumn): SQL<number> {
+  return sql<number>`${column} + 1`;
 }

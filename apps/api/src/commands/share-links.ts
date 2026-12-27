@@ -12,6 +12,8 @@ import {
   scripts,
   scriptVersions,
   storyboards,
+  canvases,
+  canvasPublications,
   storyboardVersions,
   generateId,
   guestSessions,
@@ -46,6 +48,7 @@ export function toShareLinkView(row: ShareLinkRow) {
     // Named only where there is one, so that every other link reads as it always did.
     ...(row.scriptId === null ? {} : { scriptId: row.scriptId }),
     ...(row.storyboardId === null ? {} : { storyboardId: row.storyboardId }),
+    ...(row.canvasId === null ? {} : { canvasId: row.canvasId }),
     folderName: row.folderName,
     canComment: row.canComment,
     canApprove: row.canApprove,
@@ -116,6 +119,7 @@ export async function lockLinksOf(tx: ScopedRepository, of: { deliverableId: str
             eq(shareLinksTable.projectId, of.projectId),
             inArray(shareLinksTable.scriptId, tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.projectId, of.projectId))),
             inArray(shareLinksTable.storyboardId, tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.projectId, of.projectId))),
+            inArray(shareLinksTable.canvasId, tx.select({ id: canvases.id }).from(canvases).where(eq(canvases.projectId, of.projectId))),
             inArray(shareLinksTable.deliverableId, tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, of.projectId))),
           )
         : eq(shareLinksTable.deliverableId, of.deliverableId),
@@ -276,7 +280,14 @@ export async function insertLink(tx: ScopedRepository, input: CreateShareLinkInp
 
 /** Someone who opens the link would find something: a version the client may see. */
 async function assertSomethingToShow(tx: ScopedRepository, scope: CreateShareLinkInput["values"]): Promise<void> {
-  const [shown] = scope.storyboardId
+  const [shown] = scope.canvasId
+    ? await tx
+        .select({ id: canvases.id })
+        .from(canvases)
+        .innerJoin(canvasPublications, eq(canvasPublications.id, canvases.currentPublicationId))
+        .where(and(eq(canvases.id, scope.canvasId), isNull(canvasPublications.withdrawnAt)))
+        .limit(1)
+    : scope.storyboardId
     ? await tx
         .select({ id: storyboards.id })
         .from(storyboards)
@@ -314,7 +325,12 @@ async function assertSomethingToShow(tx: ScopedRepository, scope: CreateShareLin
  */
 export async function create(repo: ScopedRepository, input: CreateShareLinkInput) {
   return repo.transaction(async (tx) => {
-    const { projectId, deliverableId, scriptId, storyboardId } = input.values;
+    const { projectId, deliverableId, scriptId, storyboardId, canvasId } = input.values;
+    if (canvasId) {
+      const [canvas] = await tx.select({ projectId: canvases.projectId }).from(canvases).where(eq(canvases.id, canvasId)).limit(1);
+      if (!canvas || (await lockProjectsOf(tx, { projectId: canvas.projectId })).length === 0) throw scopeGone();
+      await tx.select({ id: canvases.id }).from(canvases).where(eq(canvases.id, canvasId)).for("key share");
+    }
     if (projectId && (await lockProjectsOf(tx, { projectId })).length === 0) throw scopeGone();
     if (deliverableId) {
       const [video] = await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).for("key share");

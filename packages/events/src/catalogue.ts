@@ -147,6 +147,15 @@ export const EVENT_CATALOGUE = {
     aggregateType: "storyboard",
     payload: z.strictObject({ workspaceId: id, exportId: id }),
   },
+  /** Cards or arrows of a board changed; ids only. */
+  "canvas.changed": {
+    aggregateType: "project",
+    payload: z.strictObject({ projectId: id, canvasId: id }),
+  },
+  "canvas.published": {
+    aggregateType: "project",
+    payload: z.strictObject({ projectId: id, canvasId: id, publicationId: id, number: z.number().int().positive() }),
+  },
   "version.ready": {
     aggregateType: "version",
     payload: z.strictObject({

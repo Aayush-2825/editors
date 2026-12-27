@@ -37,7 +37,7 @@ export const COMMENT_VISIBILITIES = ["internal", "client"] as const;
 export type CommentVisibility = (typeof COMMENT_VISIBILITIES)[number];
 export const commentVisibilitySchema = z.enum(COMMENT_VISIBILITIES);
 
-export const SHARE_LINK_SCOPES = ["video", "folder", "script", "storyboard"] as const;
+export const SHARE_LINK_SCOPES = ["video", "folder", "script", "storyboard", "canvas"] as const;
 export type ShareLinkScope = (typeof SHARE_LINK_SCOPES)[number];
 export const shareLinkScopeSchema = z.enum(SHARE_LINK_SCOPES);
 

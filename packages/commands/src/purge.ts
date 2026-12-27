@@ -30,6 +30,7 @@ import {
   storyboardFrames,
   storyboardImages,
   storyboards,
+  canvases,
   versions,
   writeAuditLog,
   type ScopedRepository,
@@ -105,7 +106,13 @@ async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteM
   await tx
     .select({ id: shareLinks.id })
     .from(shareLinks)
-    .where(or(eq(shareLinks.projectId, id), inArray(shareLinks.deliverableId, deliverableIds)))
+    .where(
+      or(
+        eq(shareLinks.projectId, id),
+        inArray(shareLinks.deliverableId, deliverableIds),
+        inArray(shareLinks.canvasId, tx.select({ id: canvases.id }).from(canvases).where(eq(canvases.projectId, id))),
+      ),
+    )
     .orderBy(asc(shareLinks.id))
     .for("update");
   await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, id)).orderBy(asc(deliverables.id)).for("update");

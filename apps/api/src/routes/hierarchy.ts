@@ -305,7 +305,8 @@ export function createHierarchyRoutes(deps: HierarchyRoutesDeps): FastifyPluginA
             ? [clientCrumb(clientId, nameOfClient)]
             : await containerPath(repo, containerId);
         const people = placed ? await peopleOf(repo, projectId) : [];
-        const tabs: ProjectTab[] = ["normal"];
+        // The canvas is the project's: a task there does not open it.
+        const tabs: ProjectTab[] = placed ? ["normal", "canvas"] : ["normal"];
         const sections: ProjectSection[] = placed
           ? ["edited", "raw", "script"]
           : (await repo.raw.any(projectId, visibleRawCondition(policy, projectId)))

@@ -128,7 +128,7 @@ export function toCommentWire(
  * `folder` with no folder name.
  */
 export function shareScopeWire(scopeType: StoredLinkScope): ShareLinkScope {
-  if (scopeType === "script") return "script";
+  if (scopeType === "script" || scopeType === "canvas") return scopeType;
   return scopeType === "deliverable" ? "video" : "folder";
 }
 

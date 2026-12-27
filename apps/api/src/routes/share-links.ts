@@ -26,6 +26,7 @@ import {
   scriptVersions,
   storyboardExports,
   storyboards,
+  canvases,
   storyboardVersions,
   shareLinks,
   versions,
@@ -69,6 +70,7 @@ import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { versionGone } from "../commands/scripts.js";
 import { storyboardCommands, storyboardVersionGone } from "../commands/storyboards.js";
+import { currentPublication, readPublication } from "../lib/canvas-external.js";
 import { outsideStoryboardComments, outsideStoryboardVersion, storyboardExportWire } from "../lib/outside-storyboards.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
 import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
@@ -183,6 +185,20 @@ export function createShareLinkRoutes(
       .where(and(eq(comments.storyboardVersionId, version.id), eq(comments.audience, "client")))
       .orderBy(asc(comments.createdAt), asc(comments.id));
     return { version, comments: await outsideStoryboardComments(authz, said.map((row) => row.id), version.frames) };
+  }
+
+  /** The publication a canvas link's canvas shows now, with the notes to whoever reads there. */
+  async function sharedCanvas(repo: ScopedRepository, canvasId: string) {
+    const [canvas] = await repo.select({ projectId: canvases.projectId }).from(canvases).where(eq(canvases.id, canvasId));
+    const publication = canvas && (await currentPublication(repo, canvas.projectId));
+    if (!canvas || !publication) return null;
+    const shown = await readPublication(repo, canvas.projectId, publication, deps.storage);
+    const said = await repo
+      .select({ id: comments.id, parentId: comments.parentId, plainText: comments.plainText, ordinal: comments.canvasOrdinal, createdAt: comments.createdAt })
+      .from(comments)
+      .where(and(eq(comments.canvasPublicationId, publication.id), eq(comments.audience, "client"), isNull(comments.deletedAt)))
+      .orderBy(asc(comments.createdAt), asc(comments.id));
+    return { ...shown, comments: said };
   }
 
   /**
@@ -502,7 +518,10 @@ export function createShareLinkRoutes(
 
         // A folder link without a folder name is a link to the whole project.
         const scopeType =
-          body.scope === "script" ? "script" : body.scope === "storyboard" ? "storyboard" : body.scope === "video" ? "deliverable" : body.folderName ? "folder" : "project";
+          body.scope === "canvas" ? "canvas" : body.scope === "script" ? "script" : body.scope === "storyboard" ? "storyboard" : body.scope === "video" ? "deliverable" : body.folderName ? "folder" : "project";
+        if (scopeType === "canvas" && !body.projectId) {
+          throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the project whose canvas to share.");
+        }
         if (scopeType === "script" && !body.scriptId) {
           throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the script to share.");
         }
@@ -516,7 +535,9 @@ export function createShareLinkRoutes(
           throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the project to share.");
         }
         const policy = await authz.authorize(
-          scopeType === "script"
+          scopeType === "canvas"
+            ? { kind: "canvas", id: body.projectId! }
+            : scopeType === "script"
             ? { kind: "script", id: body.scriptId! }
             : scopeType === "storyboard"
               ? { kind: "storyboard", id: body.storyboardId! }
@@ -530,7 +551,10 @@ export function createShareLinkRoutes(
 
         // A link to a script or a board names it alone (`share_links_scope_check`): its project is that one's to say.
         const projectId =
-          scopeType === "script" || scopeType === "storyboard" ? null : scopeType === "deliverable" ? policy.deliverables.get(body.assetId!)!.projectId : body.projectId!;
+          scopeType === "script" || scopeType === "storyboard" || scopeType === "canvas" ? null : scopeType === "deliverable" ? policy.deliverables.get(body.assetId!)!.projectId : body.projectId!;
+        // A canvas with nothing on it yet has no row: there is nothing a link to it would show.
+        const [canvas] = scopeType === "canvas" ? await repo.select({ id: canvases.id }).from(canvases).where(eq(canvases.projectId, body.projectId!)) : [];
+        if (scopeType === "canvas" && !canvas) throw new ApiHttpError(422, "EMPTY_SCOPE", "There is nothing here the client can see yet.");
         const passcode = body.passcode
           ? await hashPasscode(body.passcode)
           : { passcodeHash: null, passcodeAlgo: null };
@@ -545,10 +569,12 @@ export function createShareLinkRoutes(
             scriptId: scopeType === "script" ? body.scriptId! : null,
             storyboardId: scopeType === "storyboard" ? body.storyboardId! : null,
             folderName: scopeType === "folder" ? body.folderName! : null,
+            canvasId: canvas?.id ?? null,
             ...passcode,
             expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
             canComment: body.canComment,
-            canApprove: body.canApprove,
+            // A canvas link shows videos; it is never where one is approved.
+            canApprove: scopeType === "canvas" ? false : body.canApprove,
             canDownload: body.canDownload,
             createdById: userId,
           },
@@ -635,6 +661,7 @@ export function createShareLinkRoutes(
             comments: [],
             ...(link.scriptId ? { script: null } : {}),
             ...(link.storyboardId ? { storyboard: null } : {}),
+            ...(link.canvasId ? { canvas: null } : {}),
             nextCursor: null,
             canComment: false,
             canDecide: false,
@@ -651,6 +678,20 @@ export function createShareLinkRoutes(
           // About the caller's own session alone (B6-PLAN §5.2).
           ...(guest ? { verification: { email: guest.email, verified: guest.verified } } : {}),
         };
+        if (link.canvasId) {
+          const canvas = await sharedCanvas(repo, link.canvasId);
+          return {
+            ...entered,
+            deliverables: [],
+            versions: [],
+            comments: [],
+            canvas,
+            nextCursor: null,
+            ...visitorRights(link, workspace, canvas !== null),
+            canDecide: false,
+            workspaceStatus: outsideStatus(workspace),
+          };
+        }
         if (link.storyboardId) {
           const storyboard = await sharedStoryboard(await shareAuthz(request, link, repo), link.storyboardId);
           return {

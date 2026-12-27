@@ -10,6 +10,10 @@ import {
   and,
   auditLogs,
   comments,
+  canvases,
+  canvasItems,
+  canvasPublicationItems,
+  canvasPublications,
   deliverables,
   eq,
   generateId,
@@ -36,6 +40,8 @@ import {
 import { appendEvent } from "@repo/commands";
 import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
+import { canvasGone, cardGone, publicationGone } from "./canvas.js";
+import type { CanvasPinInput } from "@repo/shared";
 import { guestIdentityFor } from "./guests.js";
 import { scriptArchived, versionGone } from "./scripts.js";
 import { frameGone, storyboardGone, storyboardVersionGone } from "./storyboards.js";
@@ -102,17 +108,31 @@ export interface StoryboardVersionComment extends CommentText {
   readonly requestedAudience?: CommentAudience;
 }
 
-export type CreateCommentInput = VersionComment | TaskComment | ScriptComment | ScriptVersionComment | StoryboardComment | StoryboardVersionComment;
-const SUBJECT_COLUMN = { version: comments.versionId, task: comments.taskId, script: comments.scriptId, script_version: comments.scriptVersionId, storyboard: comments.storyboardId, storyboard_version: comments.storyboardVersionId };
+/** On the live canvas of a project: the team's own, beside a card or anywhere on the board. */
+export interface CanvasComment extends CommentText {
+  readonly subject: { readonly kind: "canvas"; readonly id: string; readonly itemId: string | null; readonly pin: CanvasPinInput | null };
+  readonly author: Extract<CommentAuthor, { kind: "staff" }>;
+}
+
+/** On a publication of one, beside the card of that ordinal or none. */
+export interface CanvasPublicationComment extends CommentText {
+  readonly subject: { readonly kind: "canvas_publication"; readonly id: string; readonly canvasId: string; readonly ordinal: number | null; readonly pin: CanvasPinInput | null };
+  readonly author: CommentAuthor;
+  readonly requestedAudience?: CommentAudience;
+}
+
+export type CreateCommentInput = CanvasComment | CanvasPublicationComment | VersionComment | TaskComment | ScriptComment | ScriptVersionComment | StoryboardComment | StoryboardVersionComment;
+const SUBJECT_COLUMN = { version: comments.versionId, task: comments.taskId, script: comments.scriptId, script_version: comments.scriptVersionId, storyboard: comments.storyboardId, storyboard_version: comments.storyboardVersionId, canvas: comments.canvasId, canvas_publication: comments.canvasPublicationId };
 
 /** Who reads a new thread on a version (D9). */
-const audienceOf = ({ author, requestedAudience }: VersionComment | ScriptVersionComment | StoryboardVersionComment): CommentAudience =>
+const audienceOf = ({ author, requestedAudience }: VersionComment | ScriptVersionComment | StoryboardVersionComment | CanvasPublicationComment): CommentAudience =>
   author.kind !== "staff" ? "client" : ((author.mayChooseAudience ? requestedAudience : undefined) ?? "internal");
 
 /** What only a comment on a version has: a frame of a video, and an audience to choose. */
 function placeOf(input: CreateCommentInput): { frame: number | null; audience: CommentAudience } {
   if (input.subject.kind === "script_version") return { frame: null, audience: audienceOf(input as ScriptVersionComment) };
   if (input.subject.kind === "storyboard_version") return { frame: null, audience: audienceOf(input as StoryboardVersionComment) };
+  if (input.subject.kind === "canvas_publication") return { frame: null, audience: audienceOf(input as CanvasPublicationComment) };
   if (input.subject.kind !== "version") return { frame: null, audience: "internal" };
   const { subject, frame } = input as VersionComment;
   const last = subject.durationFrames;
@@ -161,6 +181,27 @@ async function holdStoryboard(tx: ScopedRepository, { subject, author }: Storybo
   if (!frame) throw frameGone();
 }
 
+/**
+ * Holds the canvas, so that the card stays and the publication stays the current one until the
+ * note commits, and looks again at what they are by now.
+ */
+async function holdCanvas(tx: ScopedRepository, { subject, author }: CanvasComment | CanvasPublicationComment): Promise<void> {
+  const canvasId = subject.kind === "canvas" ? subject.id : subject.canvasId;
+  const [canvas] = await tx.select({ current: canvases.currentPublicationId }).from(canvases).where(eq(canvases.id, canvasId)).for("share");
+  if (!canvas) throw canvasGone();
+  if (subject.kind === "canvas") {
+    if (!subject.itemId) return;
+    const [item] = await tx.select({ id: canvasItems.id }).from(canvasItems).where(and(eq(canvasItems.id, subject.itemId), eq(canvasItems.canvasId, canvasId))).for("key share");
+    if (!item) throw cardGone();
+    return;
+  }
+  const [publication] = await tx.select({ withdrawnAt: canvasPublications.withdrawnAt }).from(canvasPublications).where(and(eq(canvasPublications.id, subject.id), eq(canvasPublications.canvasId, canvasId)));
+  if (!publication || (author.kind !== "staff" && (publication.withdrawnAt !== null || canvas.current !== subject.id))) throw publicationGone();
+  if (subject.ordinal === null) return;
+  const [card] = await tx.select({ ordinal: canvasPublicationItems.ordinal }).from(canvasPublicationItems).where(and(eq(canvasPublicationItems.publicationId, subject.id), eq(canvasPublicationItems.ordinal, subject.ordinal)));
+  if (!card) throw cardGone();
+}
+
 /** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
 export function refuseAnnotation(body: { annotation?: unknown }): void {
   if (body.annotation !== undefined) {
@@ -193,6 +234,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
     }
     if (subject.kind === "script_version") await holdScriptVersion(tx, input as ScriptVersionComment);
     if (subject.kind === "storyboard" || subject.kind === "storyboard_version") await holdStoryboard(tx, input as StoryboardComment | StoryboardVersionComment);
+    if (subject.kind === "canvas" || subject.kind === "canvas_publication") await holdCanvas(tx, input as CanvasComment | CanvasPublicationComment);
     if (input.parentId) {
       if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
@@ -204,6 +246,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
             eq(SUBJECT_COLUMN[subject.kind], subject.id),
             // A note on a version names its board too: a draft's thread is the draft's alone.
             subject.kind === "storyboard" ? isNull(comments.storyboardVersionId) : undefined,
+            subject.kind === "canvas" ? isNull(comments.canvasPublicationId) : undefined,
             isNull(comments.deletedAt),
           ),
         )
@@ -232,6 +275,13 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         storyboardId: subject.kind === "storyboard" ? subject.id : subject.kind === "storyboard_version" ? subject.storyboardId : null,
         storyboardVersionId: subject.kind === "storyboard_version" ? subject.id : null,
         storyboardFrameId: subject.kind === "storyboard" || subject.kind === "storyboard_version" ? subject.frameId : null,
+        canvasId: subject.kind === "canvas" ? subject.id : subject.kind === "canvas_publication" ? subject.canvasId : null,
+        canvasPublicationId: subject.kind === "canvas_publication" ? subject.id : null,
+        canvasItemId: subject.kind === "canvas" ? subject.itemId : null,
+        canvasOrdinal: subject.kind === "canvas_publication" ? subject.ordinal : null,
+        pinX: subject.kind === "canvas" || subject.kind === "canvas_publication" ? (subject.pin?.x ?? null) : null,
+        pinY: subject.kind === "canvas" || subject.kind === "canvas_publication" ? (subject.pin?.y ?? null) : null,
+        pinSpace: subject.kind === "canvas" || subject.kind === "canvas_publication" ? (subject.pin?.space ?? null) : null,
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
@@ -398,7 +448,7 @@ export async function setCommentResolved(
           isNull(comments.deletedAt),
         ),
       )
-      .returning({ versionId: comments.versionId, taskId: comments.taskId, scriptId: comments.scriptId, storyboardId: comments.storyboardId });
+      .returning({ versionId: comments.versionId, taskId: comments.taskId, scriptId: comments.scriptId, storyboardId: comments.storyboardId, canvasId: comments.canvasId });
     if (!changed) return;
     await tx.insert(auditLogs).values({
       id: generateId(),
@@ -409,7 +459,7 @@ export async function setCommentResolved(
       action: resolved ? "comment.resolved" : "comment.reopened",
       targetType: "comment",
       targetId: commentId,
-      metadata: changed.versionId !== null ? { versionId: changed.versionId } : changed.taskId !== null ? { taskId: changed.taskId } : changed.scriptId !== null ? { scriptId: changed.scriptId } : { storyboardId: changed.storyboardId },
+      metadata: changed.versionId !== null ? { versionId: changed.versionId } : changed.taskId !== null ? { taskId: changed.taskId } : changed.scriptId !== null ? { scriptId: changed.scriptId } : changed.storyboardId !== null ? { storyboardId: changed.storyboardId } : { canvasId: changed.canvasId },
     });
   });
 }

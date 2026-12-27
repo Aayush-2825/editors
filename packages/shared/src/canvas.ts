@@ -1,0 +1,141 @@
+/** Requests and answers of the canvas routes (CANVAS-MODE-PLAN §10). Items hold ids and nothing of what they point at. */
+import { z } from "zod";
+import {
+  CANVAS_COORDINATE_MAX,
+  CANVAS_EDGE_LABEL_LENGTH,
+  CANVAS_EDGE_STYLES,
+  CANVAS_ITEM_KINDS,
+  CANVAS_NOTE_LENGTH,
+  CANVAS_PIN_SPACES,
+  CANVAS_SIZE_MAX,
+  CANVAS_SIZE_MIN,
+  CANVAS_TONES,
+  type CanvasEdgeStyle,
+  type CanvasItemKind,
+  type CanvasTone,
+} from "./canvas-limits.js";
+import { id, text } from "./input.js";
+import { commentVisibilitySchema, createVideoCommentSchema } from "./videos.js";
+import { SCRIPT_BLOCK_ID_LENGTH } from "./script-limits.js";
+
+const coordinate = z.number().finite().min(-CANVAS_COORDINATE_MAX).max(CANVAS_COORDINATE_MAX);
+const size = z.number().finite().min(CANVAS_SIZE_MIN).max(CANVAS_SIZE_MAX);
+const rowVersion = z.number().int().min(0);
+const noteText = text(CANVAS_NOTE_LENGTH);
+
+/** Which of `ref`'s fields each kind takes; `versionId` is a video's alone, `blockId` a script block's. */
+const newItemSchema = z
+  .strictObject({
+    kind: z.enum(CANVAS_ITEM_KINDS),
+    ref: z.strictObject({ id, versionId: id.optional(), blockId: id.max(SCRIPT_BLOCK_ID_LENGTH).optional() }).optional(),
+    x: coordinate,
+    y: coordinate,
+    width: size,
+    height: size,
+    noteText: noteText.optional(),
+    tone: z.enum(CANVAS_TONES).optional(),
+  })
+  .refine((item) => (item.kind === "note") === (item.ref === undefined), { path: ["ref"], message: "Every card but a note points at something." })
+  .refine((item) => (item.kind === "note") === (item.noteText !== undefined), { path: ["noteText"], message: "Only a note has text." })
+  .refine((item) => item.ref?.versionId === undefined || item.kind === "deliverable", { path: ["ref", "versionId"], message: "Only a video's card names a version." })
+  .refine((item) => (item.kind === "script_block") === (item.ref?.blockId !== undefined), { path: ["ref", "blockId"], message: "A block card names one block." });
+
+export const CANVAS_ADD_LIMIT = 100;
+export const CANVAS_BATCH_LIMIT = 200;
+const unique = (ids: readonly string[]) => new Set(ids).size === ids.length;
+
+export const addCanvasItemsSchema = z.strictObject({ items: z.array(newItemSchema).min(1).max(CANVAS_ADD_LIMIT) });
+export const updateCanvasItemsSchema = z.strictObject({
+  items: z
+    .array(
+      z.strictObject({
+        id,
+        expectedRowVersion: rowVersion,
+        x: coordinate.optional(),
+        y: coordinate.optional(),
+        width: size.optional(),
+        height: size.optional(),
+        /** Stack it just under this card; `null` puts it on top. */
+        before: id.nullable().optional(),
+        noteText: noteText.optional(),
+        tone: z.enum(CANVAS_TONES).optional(),
+      }),
+    )
+    .min(1)
+    .max(CANVAS_BATCH_LIMIT)
+    .refine((items) => unique(items.map((item) => item.id)), "Each card once."),
+});
+export const removeCanvasItemsSchema = z.strictObject({ ids: z.array(id).min(1).max(CANVAS_BATCH_LIMIT).refine(unique, "Each card once.") });
+
+const label = z.string().trim().max(CANVAS_EDGE_LABEL_LENGTH).refine((value) => !value.includes("\0")).nullable();
+export const addCanvasEdgeSchema = z
+  .strictObject({ fromItemId: id, toItemId: id, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional() })
+  .refine((edge) => edge.fromItemId !== edge.toItemId, { path: ["toItemId"], message: "An arrow joins two cards." });
+export const updateCanvasEdgeSchema = z.strictObject({ expectedRowVersion: rowVersion, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional() });
+export const canvasRowVersionQuerySchema = z.strictObject({ expectedRowVersion: z.coerce.number().int().min(0) });
+
+const pin = z.strictObject({ x: coordinate, y: coordinate, space: z.enum(CANVAS_PIN_SPACES) });
+/** On the live board: the team's own. */
+export const createCanvasCommentSchema = z.strictObject({
+  body: createVideoCommentSchema.shape.body,
+  parentId: createVideoCommentSchema.shape.parentId,
+  itemId: id.nullable().optional(),
+  pin: pin.nullable().optional(),
+});
+/** On a publication: a card is named by its number there, never by the board's id for it. */
+export const createCanvasPublicationCommentSchema = z.strictObject({
+  body: createVideoCommentSchema.shape.body,
+  parentId: createVideoCommentSchema.shape.parentId,
+  ordinal: z.number().int().min(0).nullable().optional(),
+  pin: pin.nullable().optional(),
+  visibility: commentVisibilitySchema.optional(),
+});
+
+export type AddCanvasItemsInput = z.infer<typeof addCanvasItemsSchema>;
+export type NewCanvasItem = AddCanvasItemsInput["items"][number];
+export type UpdateCanvasItemsInput = z.infer<typeof updateCanvasItemsSchema>;
+export type AddCanvasEdgeInput = z.infer<typeof addCanvasEdgeSchema>;
+export type UpdateCanvasEdgeInput = z.infer<typeof updateCanvasEdgeSchema>;
+export type CanvasPinInput = z.infer<typeof pin>;
+
+export interface CanvasItemWire {
+  readonly id: string;
+  readonly kind: CanvasItemKind;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly stackKey: string;
+  readonly ref: { readonly id: string; readonly versionId?: string; readonly blockId?: string } | null;
+  readonly noteText?: string;
+  readonly tone: CanvasTone;
+  readonly rowVersion: number;
+}
+export interface CanvasEdgeWire {
+  readonly id: string;
+  readonly from: string;
+  readonly to: string;
+  readonly label: string | null;
+  readonly style: CanvasEdgeStyle;
+  readonly rowVersion: number;
+}
+
+/** A card of a publication as anyone outside is shown it. */
+export type CanvasExternalView =
+  | { readonly deliverableId: string; readonly versionId: string; readonly name: string; readonly versionNumber: number; readonly posterUrl: string | null }
+  | { readonly versionId: string; readonly shotNumber: string | null; readonly caption: string | null; readonly imageUrl: string | null }
+  | { readonly versionId: string; readonly type: string; readonly text: string };
+export interface CanvasExternalItem {
+  readonly ordinal: number;
+  readonly kind: "deliverable" | "storyboard_frame" | "script_block";
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly view: CanvasExternalView;
+}
+export interface CanvasExternalEdge {
+  readonly from: number;
+  readonly to: number;
+  readonly style: CanvasEdgeStyle;
+}

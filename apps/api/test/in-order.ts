@@ -10,6 +10,7 @@ export async function inOrder<A, B>(
   held: {
     table:
       | "clients"
+      | "canvases"
       | "comments"
       | "deliverables"
       | "guest_identities"
