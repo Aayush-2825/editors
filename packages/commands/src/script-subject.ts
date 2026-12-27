@@ -14,7 +14,6 @@ import type { SubjectAdapter } from "./subject.js";
 export const reviewedScriptColumns = {
   id: scripts.id,
   projectId: scripts.projectId,
-  title: scripts.title,
   approvalStatus: scripts.approvalStatus,
   productionStatus: scripts.productionStatus,
   archivedAt: scripts.archivedAt,
