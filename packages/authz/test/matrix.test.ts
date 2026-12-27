@@ -37,6 +37,12 @@ import {
   SCRIPT_RULES,
   SCRIPT_VERSION_RULES,
   SCRIPT_VERSION_SITUATIONS,
+  STORYBOARD_ACCESS,
+  STORYBOARD_RULES,
+  expectedStoryboard,
+  expectedStoryboardVersion,
+  type StoryboardAccess,
+  type StoryboardVersionState,
   TASK_RULES,
   VERSION_RULES,
   WORKSPACE_RULES,
@@ -199,6 +205,52 @@ const SCRIPT_VERSION_ACTIONS: ScriptVersionAction[] = [
   "approve",
   "request_changes",
 ];
+const BOARD = { kind: "storyboard", id: "b-1" } as const;
+const BOARD_VERSION = { kind: "storyboard_version", id: "bv-1" } as const;
+const boardLink = (w: World) =>
+  Object.assign(w.shareLinks[0]!, { scopeType: "storyboard", storyboardId: "b-1", deliverableId: null, projectId: null });
+const boardAccess = (actor: Actor, access: StoryboardAccess) => (w: World) => {
+  if (actor.kind !== "member" || w.memberProjectIds === null) return;
+  w.memberProjectIds = access === "assigned" ? ["p-1"] : [];
+  w.tasks.forEach((task, n) => (task.assigneeId = access === "task" && n === 0 ? actor.userId : SOMEONE));
+};
+const boardWorld =
+  (access: StoryboardAccess, s: Partial<ScriptState> = {}) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    base(w, s.workspace ?? "active");
+    boardLink(w);
+    Object.assign(w.storyboards[0]!, { isArchived: s.archived ?? false, hasHistory: s.history ?? false });
+    boardAccess(actor, access)(w);
+  };
+const boardVersionWorld =
+  (s: StoryboardVersionState) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    base(w, s.workspace, s.link);
+    boardLink(w);
+    const uid = userIdOf(actor);
+    w.storyboards[0]!.isArchived = s.archived;
+    boardAccess(actor, s.access)(w);
+    if (actor.kind === "client") w.memberProjectIds = s.project === "granted" ? ["p-1"] : ["p-2"];
+    Object.assign(w.storyboardVersions[0]!, {
+      reviewStatus: s.review,
+      isClientVisible: s.clientVisible,
+      clientDownloadEnabled: s.clientDownload,
+      publishedById: s.publisher && uid ? uid : SOMEONE,
+    });
+    const r = w.requests.find((request) => request.storyboardVersionId === "bv-1")!;
+    if (s.request === null) {
+      w.requests = [];
+      return;
+    }
+    r.stage = s.request;
+    r.requestedBy = s.requester && uid ? uid : SOMEONE;
+    r.reviewers =
+      s.seat === "none"
+        ? [{ id: "s-other", userId: SOMEONE, guestEmail: null, state: "pending" }]
+        : [{ id: "s-actor", userId: uid, guestEmail: uid ? null : IDS.guestEmail, state: s.seat }];
+  };
 /** A comment `c-x` on the version, or on the live draft. */
 const scriptCommentWorld =
   (s: Partial<ScriptCommentState>) =>
@@ -872,6 +924,60 @@ const deliverableWith =
     Object.assign(w.deliverables[0]!, patch);
   };
 
+describe("generated permission matrix: storyboards", () => {
+  it("the live board and the right to make one", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const access of STORYBOARD_ACCESS)
+        for (const archived of BOOLS)
+          for (const history of BOOLS)
+            for (const workspace of WORKSPACES)
+              for (const action of Object.keys(STORYBOARD_RULES) as (keyof typeof STORYBOARD_RULES)[]) {
+                const actor = actorFor(profile);
+                const s = { archived, history, workspace };
+                check(mismatches, actor, boardWorld(access, s)(actor), BOARD, action, expectedStoryboard(profile, action, access, s), () => `${access} ${JSON.stringify(s)}`);
+                checked++;
+              }
+    report(mismatches, checked, 2500);
+
+    for (const profile of PROFILES)
+      for (const access of STORYBOARD_ACCESS) {
+        const actor = actorFor(profile);
+        const decision = authorize(ctxFor(actor, boardWorld(access)(actor)), PROJECT, "create_storyboard");
+        const staff = profile === "owner" || profile === "pm" || ((profile === "editor" || profile === "scriptwriter") && access === "assigned");
+        expect([profile, access, decision.allow]).toEqual([profile, access, staff]);
+      }
+  });
+
+  it("a published version of a board", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const sit of SCRIPT_VERSION_SITUATIONS.filter((s) => s.published))
+        for (const access of profile === "editor" || profile === "scriptwriter" ? STORYBOARD_ACCESS : (["assigned"] as const))
+          for (const clientVisible of BOOLS)
+            for (const archived of BOOLS)
+              for (const project of profile === "client" ? (["granted", "other"] as const) : (["granted"] as const))
+                for (const seat of sit.request ? SEATS : (["none"] as const))
+                  for (const publisher of isMember(profile) ? BOOLS : [false])
+                    for (const requester of isMember(profile) && sit.request ? BOOLS : [false])
+                      for (const workspace of WORKSPACES)
+                        for (const link of profile === "guest" ? LINKS : [DEFAULT_LINK])
+                          for (const verified of profile === "guest" ? BOOLS : [true])
+                            for (const clientDownload of BOOLS) {
+                              const s: StoryboardVersionState = { review: sit.review, request: sit.request, access, clientVisible, archived, project, seat, publisher, requester, workspace, link, verified, clientDownload };
+                              const actor = actorFor(profile, verified);
+                              const edit = boardVersionWorld(s)(actor);
+                              for (const action of SCRIPT_VERSION_ACTIONS) {
+                                check(mismatches, actor, edit, BOARD_VERSION, action, expectedStoryboardVersion(profile, action, s), () => JSON.stringify(s));
+                                checked++;
+                              }
+                            }
+    report(mismatches, checked, 50_000);
+  });
+});
+
 describe("named cases, as HTTP answers", () => {
   const version: ResourceRef = { kind: "version", id: "v-1" };
 
@@ -1477,6 +1583,44 @@ it("permission-matrix.md matches the rules", async () => {
           ["change its audience, live draft", "change_audience", { on: "draft", audience: "internal" }],
         ] as const
       ).map(([label, action, s]) => ({ label, ref: { kind: "comment", id: "c-x" } as const, action, edit: scriptCommentWorld(s) })),
+    ),
+    ...(
+      [
+        ["Storyboard: in an assigned project", "assigned", {}],
+        ["Storyboard: reviewed", "assigned", { history: true }],
+        ["Storyboard: archived", "assigned", { archived: true }],
+        ["Storyboard: only a task in its project", "task", {}],
+      ] as const
+    ).map(([title, access, s]) =>
+      table(`${title} (STORYBOARDS-PLAN §3)`, "What each role may do with the live board.", Object.keys(STORYBOARD_RULES) as (keyof typeof STORYBOARD_RULES)[], BOARD, boardWorld(access, s)),
+    ),
+    ...(
+      [
+        ["Storyboard version: internal review open", "The actor holds a pending seat and did not publish it.", {}],
+        ["Storyboard version: client review open", "The actor holds a pending seat on the open client-stage request.", { request: "client" }],
+        ["Storyboard version: its publisher, internal review open", "Staff published it, asked for the review and hold a pending seat.", { publisher: true, requester: true }],
+        ["Storyboard version: published, no request", "Staff published it. No internal review has to come first.", { review: "draft", request: null, seat: "none", publisher: true }],
+        ["Storyboard version: not shown to the client", "Another version may be; this one is not.", { clientVisible: false }],
+      ] as const
+    ).map(([title, note, s]) =>
+      table(`${title} (STORYBOARDS-PLAN §3)`, note, SCRIPT_VERSION_ACTIONS, BOARD_VERSION, (actor) =>
+        boardVersionWorld({
+          review: "in_review",
+          request: "internal",
+          clientVisible: true,
+          clientDownload: false,
+          archived: false,
+          project: "granted",
+          access: "assigned",
+          seat: "pending",
+          workspace: "active",
+          link: DEFAULT_LINK,
+          verified: true,
+          ...s,
+          publisher: "publisher" in s && actor.kind === "member",
+          requester: "requester" in s && actor.kind === "member",
+        })(actor),
+      ),
     ),
     stateTable("Share links and what they do not open (SCRIPTS-V2 §3)", "The guest holds the link named first.", [
       { label: "a video link, on a published version of a script", ref: SCRIPT_VERSION, action: "view", edit: () => () => {} },

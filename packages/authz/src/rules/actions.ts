@@ -97,12 +97,12 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
     case "archive":
       if (target.ref.kind === "task") return taskCommand(actor, target, "archive");
       if (!isManager(actor)) return deny("role");
-      return (target.deliverable ?? target.script)?.isArchived ? deny("state") : ALLOW;
+      return (target.deliverable ?? target.script ?? target.storyboard)?.isArchived ? deny("state") : ALLOW;
     // A `state` denial of archive or unarchive on a deliverable is not the HTTP answer: the
     // route falls through to the command, which answers 409 INVALID_TRANSITION under its locks.
     case "unarchive":
       if (!isManager(actor)) return deny("role");
-      return (target.deliverable ?? target.script)?.isArchived ? ALLOW : deny("state");
+      return (target.deliverable ?? target.script ?? target.storyboard)?.isArchived ? ALLOW : deny("state");
     case "delete_deliverable":
       return deleteDeliverable(actor, target);
     case "set_payable_editor":
@@ -126,6 +126,7 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
       return allowRoles(actor, OWNER);
     case "update":
       if (target.script) return writeScript(actor, target, SCRIPT_WRITERS);
+      if (target.storyboard) return writeBoard(ctx, target);
       if (target.raw) return ownRaw(ctx, target);
       if (target.ref.kind === "project" || target.ref.kind === "project_container") return allowRoles(actor, MANAGERS);
       // Content edits of a task or deliverable; status changes are domain commands.
@@ -133,10 +134,16 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
       if (actor.kind !== "member") return deny("role");
       return target.ref.kind === "deliverable" && target.deliverable?.isArchived ? deny("state") : ALLOW;
     case "publish_version":
-      return writeScript(actor, target, SCRIPT_WRITERS);
+      return target.storyboard ? writeBoard(ctx, target) : writeScript(actor, target, SCRIPT_WRITERS);
+    case "create_storyboard":
+      return inProject(ctx, target) ? allowRoles(actor, STAFF) : deny("role");
     case "convert":
       return writeScript(actor, target, MANAGERS);
     case "delete":
+      if (target.storyboard) {
+        const may = allowRoles(actor, MANAGERS);
+        return may.allow && target.storyboard.hasHistory ? deny("state", "HAS_REVIEW_HISTORY") : may;
+      }
       if (target.script) {
         const may = ownScript(actor, target);
         return may.allow && target.script.hasHistory ? deny("state", "SCRIPT_HAS_REVIEW_HISTORY") : may;
@@ -238,14 +245,21 @@ function writeScript(actor: Actor, target: Target, roles: readonly MemberRole[])
   return may.allow && target.script?.isArchived ? deny("state") : may;
 }
 
+/** The live board, for the people of its project: an archived one is put back before it changes. */
+function writeBoard(ctx: PolicyContext, target: Target): Decision {
+  const may = inProject(ctx, target) ? allowRoles(ctx.actor, STAFF) : deny("role");
+  return may.allow && target.storyboard?.isArchived ? deny("state") : may;
+}
+
 /** Managers, or the scriptwriter who created it. */
 function ownScript(actor: Actor, target: Target): Decision {
   const own = actor.kind === "member" && actor.role === "scriptwriter" && target.script?.createdById === actor.userId;
   return isManager(actor) || own ? ALLOW : deny("role");
 }
 
-/** A comment on a version, of a video or of a script: the only kind that can be shown outside. */
-const isOnVersion = (comment: CommentFacts): boolean => comment.versionId !== null || Boolean(comment.scriptVersionId);
+/** A comment on a version, of a video, script or board: the only kind that can be shown outside. */
+const isOnVersion = (comment: CommentFacts): boolean =>
+  comment.versionId !== null || Boolean(comment.scriptVersionId) || Boolean(comment.storyboardVersionId);
 
 /** What the review rules ask of a version, whatever it is a version of (STORYBOARDS-PLAN §3, SCRIPTS-V2 §3). */
 interface Reviewed extends Pick<VersionFacts, "processingStatus" | "reviewStatus" | "clientDownloadEnabled"> {
@@ -259,7 +273,7 @@ interface Reviewed extends Pick<VersionFacts, "processingStatus" | "reviewStatus
 }
 
 function reviewed(ctx: PolicyContext, target: Target): Reviewed | null {
-  const { version, scriptVersion } = target;
+  const { version, scriptVersion, storyboardVersion } = target;
   if (version) {
     const { processingStatus, reviewStatus, clientDownloadEnabled, uploadedBy } = version;
     return {
@@ -284,6 +298,18 @@ function reviewed(ctx: PolicyContext, target: Target): Reviewed | null {
       mayAskTeam: (userId, role) => role === "scriptwriter" && publishedById === userId,
       requireInternalReview: false,
       isArchived: target.script?.isArchived ?? false,
+    };
+  }
+  if (storyboardVersion) {
+    const { reviewStatus, clientDownloadEnabled, publishedById } = storyboardVersion;
+    return {
+      processingStatus: "ready",
+      reviewStatus,
+      clientDownloadEnabled,
+      madeBy: publishedById,
+      mayAskTeam: (userId, role) => (role === "editor" || role === "scriptwriter") && publishedById === userId,
+      requireInternalReview: false,
+      isArchived: target.storyboard?.isArchived ?? false,
     };
   }
   return null;
@@ -374,7 +400,7 @@ function comment(ctx: PolicyContext, target: Target): Decision {
 
 function resolve(actor: Actor, target: Target): Decision {
   // Everyone on the team resolves on a script; on a video a scriptwriter does not.
-  let allowed = actor.kind === "member" && (actor.role !== "scriptwriter" || target.script !== undefined);
+  let allowed = actor.kind === "member" && (actor.role !== "scriptwriter" || (target.script ?? target.storyboard) !== undefined);
   // Clients resolve their own comments only; at version level they have no blanket resolve.
   if (actor.kind === "client" && target.comment) allowed = target.comment.authorUserId === actor.userId;
   if (!allowed) return deny("role");

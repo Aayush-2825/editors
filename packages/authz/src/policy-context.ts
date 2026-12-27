@@ -46,11 +46,14 @@ export interface PolicyContext {
   /** Live scripts asked about, or above something asked about. */
   readonly scripts: ReadonlyMap<string, ScriptFacts>;
   readonly scriptVersions: ReadonlyMap<string, ScriptVersionFacts>;
+  /** Boards asked about, or above something asked about. */
+  readonly storyboards: ReadonlyMap<string, StoryboardFacts>;
+  readonly storyboardVersions: ReadonlyMap<string, StoryboardVersionFacts>;
   /** Every loaded review request, open or closed, by id. */
   readonly reviewRequests: ReadonlyMap<string, ReviewRequestFacts>;
   /**
-   * The open request of a version, by the id of the video or script version (at most one,
-   * `rr_one_open_per_version` and `rr_one_open_per_script_version`).
+   * The open request of a version, by the id of the video, script or storyboard version
+   * (at most one, the `rr_one_open_per_*` indexes).
    */
   readonly openRequestByVersion: ReadonlyMap<string, ReviewRequestFacts>;
   readonly comments: ReadonlyMap<string, CommentFacts>;
@@ -169,6 +172,25 @@ export interface ScriptVersionFacts {
   readonly clientDownloadEnabled: boolean;
 }
 
+export interface StoryboardFacts {
+  readonly id: string;
+  readonly projectId: string;
+  readonly createdById: string | null;
+  readonly isArchived: boolean;
+  /** A review request points at one of its versions: it is kept, not deleted. */
+  readonly hasHistory: boolean;
+}
+
+export interface StoryboardVersionFacts {
+  readonly id: string;
+  readonly storyboardId: string;
+  /** Who published it, and so never decides on it. */
+  readonly publishedById: string;
+  readonly reviewStatus: ReviewStatus;
+  readonly isClientVisible: boolean;
+  readonly clientDownloadEnabled: boolean;
+}
+
 export interface ReviewerSeat {
   readonly id: string;
   /** A member or client user; null for a guest seat. */
@@ -180,9 +202,10 @@ export interface ReviewerSeat {
 
 export interface ReviewRequestFacts {
   readonly id: string;
-  /** What it is about: a video version, or else a published script version. */
+  /** What it is about: a video version, or else a published version of a script or of a board. */
   readonly versionId: string | null;
   readonly scriptVersionId?: string | null;
+  readonly storyboardVersionId?: string | null;
   readonly stage: ReviewStageValue;
   readonly status: ReviewRequestStatus;
   readonly requestedBy: string;
@@ -191,11 +214,13 @@ export interface ReviewRequestFacts {
 
 export interface CommentFacts {
   readonly id: string;
-  /** What it is about: a version, a task, or a script (a version of it, or its live draft). On a task or a draft it is the team's own. */
+  /** What it is about: a version, a task, or a script or board (a version of it, or its live draft). On a task or a draft it is the team's own. */
   readonly versionId: string | null;
   readonly taskId?: string | null;
   readonly scriptId?: string | null;
   readonly scriptVersionId?: string | null;
+  readonly storyboardId?: string | null;
+  readonly storyboardVersionId?: string | null;
   readonly audience: CommentAudience;
   readonly authorUserId: string | null;
   readonly guestIdentityId: string | null;
@@ -205,12 +230,14 @@ export interface CommentFacts {
 
 export interface ShareLinkFacts {
   readonly id: string;
-  readonly scopeType: ShareLinkScopeType | "script";
+  readonly scopeType: ShareLinkScopeType | "script" | "storyboard";
   readonly deliverableId: string | null;
   readonly projectId: string | null;
   readonly folderName: string | null;
   /** Set for the scope `script`, which names nothing else. */
   readonly scriptId?: string | null;
+  /** Set for the scope `storyboard`, which names nothing else. */
+  readonly storyboardId?: string | null;
   readonly mode: ShareLinkMode;
   readonly canComment: boolean;
   readonly canApprove: boolean;

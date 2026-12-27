@@ -20,6 +20,8 @@ import {
   scripts,
   scriptVersions,
   shareLinks,
+  storyboards,
+  storyboardVersions,
   tasks,
   users,
   versions,
@@ -43,6 +45,11 @@ export const UUID = {
   scriptSeatOwner: "00000000-0000-4000-8000-000000000008",
   scriptGuest: "00000000-0000-4000-8000-000000000009",
   scriptGuestSession: "00000000-0000-4000-8000-00000000000a",
+  board: "00000000-0000-4000-8000-00000000000b",
+  boardVersion: "00000000-0000-4000-8000-00000000000c",
+  boardRequest: "00000000-0000-4000-8000-00000000000d",
+  boardSeatPm: "00000000-0000-4000-8000-00000000000e",
+  boardSeatOwner: "00000000-0000-4000-8000-00000000000f",
 } as const;
 
 const STAFF: [string, MemberRole, string][] = [
@@ -64,6 +71,14 @@ export function seededWorld(): World {
   scriptRequest.id = UUID.scriptRequest;
   scriptRequest.reviewers[0]!.id = UUID.scriptSeatPm;
   scriptRequest.reviewers[1]!.id = UUID.scriptSeatOwner;
+  const boardRequest = w.requests[2]!;
+  boardRequest.id = UUID.boardRequest;
+  boardRequest.reviewers[0]!.id = UUID.boardSeatPm;
+  boardRequest.reviewers[1]!.id = UUID.boardSeatOwner;
+  boardRequest.storyboardVersionId = UUID.boardVersion;
+  w.storyboards[0]!.id = UUID.board;
+  w.storyboardVersions[0]!.id = UUID.boardVersion;
+  w.storyboardVersions[0]!.storyboardId = UUID.board;
   w.members[0]!.id = `m-${IDS.editor}`;
   return w;
 }
@@ -154,13 +169,32 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
       clientDownloadEnabled: v.clientDownloadEnabled,
     })),
   );
+  await repo.insert(storyboards).values(
+    w.storyboards.map((b) => ({ id: b.id, projectId: b.projectId, title: `Board ${b.id}`, createdById: b.createdById })),
+  );
+  await repo.insert(storyboardVersions).values(
+    w.storyboardVersions.map((v) => ({
+      id: v.id,
+      storyboardId: v.storyboardId,
+      versionNumber: 1,
+      title: `Board ${v.storyboardId}`,
+      aspectRatio: "16:9" as const,
+      label: "v1",
+      publishedById: v.publishedById,
+      reviewStatus: v.reviewStatus,
+      isClientVisible: v.isClientVisible,
+      clientDownloadEnabled: v.clientDownloadEnabled,
+    })),
+  );
   for (const request of w.requests) {
     await repo.insert(reviewRequests).values({
       id: request.id,
       projectId: "p-1",
       ...(request.versionId !== null
         ? { deliverableId: "d-1", versionId: request.versionId }
-        : { subjectKind: "script_version" as const, scriptId: "s-1", scriptVersionId: request.scriptVersionId }),
+        : request.scriptVersionId
+          ? { subjectKind: "script_version" as const, scriptId: "s-1", scriptVersionId: request.scriptVersionId }
+          : { subjectKind: "storyboard_version" as const, storyboardId: UUID.board, storyboardVersionId: request.storyboardVersionId }),
       stage: request.stage,
       status: request.status,
       statusBefore: "draft",

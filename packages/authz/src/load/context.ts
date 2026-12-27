@@ -49,6 +49,7 @@ import { loadDeleted } from "./deleted.js";
 import { addComment, addLink, commentColumns, linkColumns } from "./rows.js";
 import { placedProjectCondition } from "./scope.js";
 import { loadScripts } from "./scripts.js";
+import { loadStoryboards } from "./storyboards.js";
 
 /** The resources a request or list page is about. */
 export interface PolicyRefs {
@@ -63,6 +64,8 @@ export interface PolicyRefs {
   readonly commentVersionIds?: readonly string[];
   readonly scriptIds?: readonly string[];
   readonly scriptVersionIds?: readonly string[];
+  readonly storyboardIds?: readonly string[];
+  readonly storyboardVersionIds?: readonly string[];
   readonly payoutRequestIds?: readonly string[];
   /** `workspace_members.id`. */
   readonly memberIds?: readonly string[];
@@ -99,6 +102,8 @@ function emptyContext(actor: Actor, workspaceId: string): PolicyContext {
     versions: new Map(),
     scripts: new Map(),
     scriptVersions: new Map(),
+    storyboards: new Map(),
+    storyboardVersions: new Map(),
     reviewRequests: new Map(),
     openRequestByVersion: new Map(),
     comments: new Map(),
@@ -138,6 +143,7 @@ export async function loadPolicyContext(
   const commentIds = unique(refs.commentIds);
   const commentVersionIds = unique(refs.commentVersionIds);
   const scriptVersionIds = unique(refs.scriptVersionIds);
+  const storyboardVersionIds = unique(refs.storyboardVersionIds);
   const payoutIds = unique(refs.payoutRequestIds);
   const memberIds = unique(refs.memberIds);
   const linkIds = unique([...(refs.shareLinkIds ?? []), actor.kind === "guest" ? actor.shareLinkId : null]);
@@ -334,6 +340,13 @@ export async function loadPolicyContext(
   const openOn = anyOf(
     requestedVersion(reviewRequests.versionId),
     among(reviewRequests.scriptVersionId, scriptVersionIds),
+    among(reviewRequests.storyboardVersionId, storyboardVersionIds),
+    requestIds.length > 0
+      ? inArray(
+          reviewRequests.storyboardVersionId,
+          repo.select({ id: reviewRequests.storyboardVersionId }).from(reviewRequests).where(inArray(reviewRequests.id, requestIds)),
+        )
+      : undefined,
     requestIds.length > 0
       ? inArray(
           reviewRequests.scriptVersionId,
@@ -351,6 +364,7 @@ export async function loadPolicyContext(
           id: reviewRequests.id,
           versionId: reviewRequests.versionId,
           scriptVersionId: reviewRequests.scriptVersionId,
+          storyboardVersionId: reviewRequests.storyboardVersionId,
           stage: reviewRequests.stage,
           status: reviewRequests.status,
           requestedBy: reviewRequests.requestedBy,
@@ -419,6 +433,7 @@ export async function loadPolicyContext(
         id: row.id,
         versionId: row.versionId,
         scriptVersionId: row.scriptVersionId,
+        storyboardVersionId: row.storyboardVersionId,
         stage: row.stage,
         status: row.status,
         requestedBy: row.requestedBy,
@@ -502,6 +517,19 @@ export async function loadPolicyContext(
     now,
   );
 
+  // 9. The same for boards.
+  const board = await loadStoryboards(
+    repo,
+    {
+      storyboardIds: unique(refs.storyboardIds),
+      versionIds: unique([...storyboardVersionIds, ...[...reviewRequestFacts.values()].map((r) => r.storyboardVersionId)]),
+      commentIds: commentIds.filter((id) => !commentFacts.has(id)),
+      linkIds: linkIds.filter((id) => !linkFacts.has(id)),
+    },
+    { projects: projectFacts, comments: commentFacts, links: linkFacts },
+    now,
+  );
+
   const payoutFacts = new Map<string, PayoutRequestFacts>();
   for (const row of workspaceRows) {
     if (row.payoutId === null) continue;
@@ -534,9 +562,11 @@ export async function loadPolicyContext(
     versions: versionFacts,
     scripts: script.scripts,
     scriptVersions: script.versions,
+    storyboards: board.storyboards,
+    storyboardVersions: board.versions,
     reviewRequests: reviewRequestFacts,
     openRequestByVersion: new Map(
-      [...reviewRequestFacts.values()].filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId)!, r]),
+      [...reviewRequestFacts.values()].filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId)!, r]),
     ),
     comments: commentFacts,
     shareLinks: linkFacts,
