@@ -40,6 +40,7 @@ import type {
   ScriptVersionFacts,
   StoryboardFacts,
   StoryboardVersionFacts,
+  CanvasPublicationFacts,
   ShareLinkFacts,
   TaskFacts,
   VersionFacts,
@@ -103,6 +104,7 @@ export interface World {
   scriptVersions: Mutable<ScriptVersionFacts>[];
   storyboards: Mutable<StoryboardFacts>[];
   storyboardVersions: Mutable<StoryboardVersionFacts>[];
+  canvasPublications: Mutable<CanvasPublicationFacts>[];
   requests: (Mutable<Omit<ReviewRequestFacts, "reviewers">> & { reviewers: Mutable<ReviewerSeat>[] })[];
   comments: Mutable<CommentFacts>[];
   shareLinks: Mutable<ShareLinkFacts>[];
@@ -214,6 +216,7 @@ export function world(): World {
     storyboardVersions: [
       { id: "bv-1", storyboardId: "b-1", publishedById: IDS.editor, reviewStatus: "in_review", isClientVisible: true, clientDownloadEnabled: false },
     ],
+    canvasPublications: [{ id: "cp-1", projectId: "p-1", isCurrent: true }],
     scriptVersions: [
       {
         id: "sv-1",
@@ -334,6 +337,7 @@ export function toContext(actor: PolicyContext["actor"], w: World = world()): Po
     scriptVersions: byId(w.scriptVersions),
     storyboards: byId(w.storyboards),
     storyboardVersions: byId(w.storyboardVersions),
+    canvasPublications: byId(w.canvasPublications),
     reviewRequests: byId(requests),
     openRequestByVersion: new Map(
       requests.filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId)!, r]),

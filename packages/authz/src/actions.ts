@@ -133,6 +133,8 @@ export const RESOURCE_KINDS = [
   "script_version",
   "storyboard",
   "storyboard_version",
+  "canvas",
+  "canvas_publication",
   "own_view",
   "workspace",
 ] as const;
@@ -272,6 +274,10 @@ export const RESOURCE_ACTIONS = {
     "approve",
     "request_changes",
   ],
+  /** The live board of a project (`id` is the project's: there is one a project, or none yet). */
+  canvas: ["view", "update", "publish_version", "comment_internal", "share_link_create"],
+  /** What was published of it: all a client or guest is shown. */
+  canvas_publication: ["view", "comment", "comment_internal", "comment_client", "resolve"],
   /**
    * The caller's own saved view of the lists (`id` is the workspace id). A kind
    * of its own, so that no `_perm` of the workspace grows by it.

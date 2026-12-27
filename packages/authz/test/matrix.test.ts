@@ -38,6 +38,10 @@ import {
   SCRIPT_VERSION_RULES,
   SCRIPT_VERSION_SITUATIONS,
   STORYBOARD_ACCESS,
+  CANVAS_PUBLICATION_ACTIONS,
+  CANVAS_RULES,
+  expectedCanvas,
+  expectedCanvasPublication,
   STORYBOARD_RULES,
   expectedStoryboard,
   expectedStoryboardVersion,
@@ -251,6 +255,19 @@ const boardVersionWorld =
         ? [{ id: "s-other", userId: SOMEONE, guestEmail: null, state: "pending" }]
         : [{ id: "s-actor", userId: uid, guestEmail: uid ? null : IDS.guestEmail, state: s.seat }];
   };
+const CANVAS = { kind: "canvas", id: "p-1" } as const;
+const PUBLICATION = { kind: "canvas_publication", id: "cp-1" } as const;
+const canvasWorld =
+  (access: StoryboardAccess, workspace: VersionState["workspace"] = "active", link: VersionState["link"] = DEFAULT_LINK, current = true, project: "granted" | "other" = "granted") =>
+  (actor: Actor) =>
+  (w: World): void => {
+    base(w, workspace, link);
+    Object.assign(w.shareLinks[0]!, { scopeType: "canvas", canvasProjectId: "p-1", canvasItems: new Set(["d-1", "v-1"]), deliverableId: null, projectId: null });
+    boardAccess(actor, access)(w);
+    if (actor.kind === "client") w.memberProjectIds = project === "granted" ? ["p-1"] : ["p-2"];
+    w.canvasPublications[0]!.isCurrent = current;
+  };
+
 /** A comment `c-x` on the version, or on the live draft. */
 const scriptCommentWorld =
   (s: Partial<ScriptCommentState>) =>
@@ -975,6 +992,57 @@ describe("generated permission matrix: storyboards", () => {
                               }
                             }
     report(mismatches, checked, 50_000);
+  });
+});
+
+describe("generated permission matrix: canvases", () => {
+  it("the live board", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const access of STORYBOARD_ACCESS)
+        for (const workspace of WORKSPACES)
+          for (const action of Object.keys(CANVAS_RULES) as (keyof typeof CANVAS_RULES)[]) {
+            const actor = actorFor(profile);
+            check(mismatches, actor, canvasWorld(access, workspace)(actor), CANVAS, action, expectedCanvas(profile, action, access, workspace), () => `${access} ${workspace}`);
+            checked++;
+          }
+    report(mismatches, checked, 300);
+  });
+
+  it("a publication of one", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const access of profile === "editor" || profile === "scriptwriter" ? STORYBOARD_ACCESS : (["assigned"] as const))
+        for (const project of profile === "client" ? (["granted", "other"] as const) : (["granted"] as const))
+          for (const current of BOOLS)
+            for (const workspace of WORKSPACES)
+              for (const link of profile === "guest" ? LINKS : [DEFAULT_LINK]) {
+                const actor = actorFor(profile);
+                const s = { access, project, current, workspace, link };
+                for (const action of CANVAS_PUBLICATION_ACTIONS) {
+                  check(mismatches, actor, canvasWorld(access, workspace, link, current, project)(actor), PUBLICATION, action, expectedCanvasPublication(profile, action, s), () => JSON.stringify(s));
+                  checked++;
+                }
+              }
+    report(mismatches, checked, 500);
+  });
+
+  it("a canvas link opens the published versions of its videos, and approves nothing", () => {
+    const actor = actorFor("guest");
+    const published = (ids: string[]) => (w: World) => {
+      canvasWorld("assigned")(actor)(w);
+      scenario({ review: "in_review", request: "client", seat: "pending", clientVisible: true })(actor)(w);
+      Object.assign(w.shareLinks[0]!, { scopeType: "canvas", canvasProjectId: "p-1", canvasItems: new Set(ids), deliverableId: null, projectId: null });
+    };
+    const may = (ids: string[], ref: ResourceRef, action: Action) => authorize(ctxFor(actor, published(ids)), ref, action).allow;
+    const version = { kind: "version", id: "v-1" } as const;
+    expect(may(["d-1", "v-1"], version, "view")).toBe(true);
+    expect(may(["d-1", "v-2"], version, "view")).toBe(false);
+    expect(may(["d-2", "v-9"], DELIVERABLE, "view")).toBe(false);
+    expect(may(["d-1", "v-1"], version, "approve")).toBe(false);
+    expect(may(["d-1", "v-1"], PROJECT, "view")).toBe(false);
   });
 });
 
@@ -1752,6 +1820,14 @@ it("permission-matrix.md matches the rules", async () => {
       { label: "archived", ref: DELIVERABLE, action: "upload", edit: deliverableWith({ isArchived: true }) },
       { label: "delivered, read_only", ref: DELIVERABLE, action: "upload", edit: deliverableWith({ delivered: true }, "read_only") },
     ]),
+    ...(
+      [
+        ["Canvas: in an assigned project", "assigned"],
+        ["Canvas: only a task in its project", "task"],
+      ] as const
+    ).map(([title, access]) => table(`${title} (CANVAS-MODE-PLAN §5)`, "What each role may do with the live board.", Object.keys(CANVAS_RULES) as (keyof typeof CANVAS_RULES)[], CANVAS, canvasWorld(access))),
+    table("Canvas publication: current (CANVAS-MODE-PLAN §5)", "The one the canvas shows now.", CANVAS_PUBLICATION_ACTIONS, PUBLICATION, canvasWorld("assigned")),
+    table("Canvas publication: replaced or withdrawn (CANVAS-MODE-PLAN §5)", "The team's history; nobody outside opens it.", CANVAS_PUBLICATION_ACTIONS, PUBLICATION, canvasWorld("assigned", "active", DEFAULT_LINK, false)),
     ...actionTables(),
     table(
       "Version: read-only workspace",

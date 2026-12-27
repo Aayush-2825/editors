@@ -10,6 +10,7 @@ export const linkColumns = {
   linkFolderName: shareLinks.folderName,
   linkScriptId: shareLinks.scriptId,
   linkStoryboardId: shareLinks.storyboardId,
+  linkCanvasId: shareLinks.canvasId,
   linkMode: shareLinks.mode,
   linkCanComment: shareLinks.canComment,
   linkCanApprove: shareLinks.canApprove,
@@ -25,6 +26,8 @@ export const commentColumns = {
   commentScriptVersionId: comments.scriptVersionId,
   commentStoryboardId: comments.storyboardId,
   commentStoryboardVersionId: comments.storyboardVersionId,
+  commentCanvasId: comments.canvasId,
+  commentCanvasPublicationId: comments.canvasPublicationId,
   audience: comments.audience,
   authorUserId: comments.authorUserId,
   guestIdentityId: comments.guestIdentityId,
@@ -35,7 +38,7 @@ type CommentRow = {
   [K in keyof typeof commentColumns]: (typeof commentColumns)[K]["_"]["data"] | null;
 };
 
-export function addComment(into: Map<string, CommentFacts>, row: CommentRow, versionId: string | null): void {
+export function addComment(into: Map<string, CommentFacts>, row: CommentRow, versionId: string | null, canvasProjectId: string | null = null): void {
   if (row.commentId === null) return;
   into.set(row.commentId, {
     id: row.commentId,
@@ -45,6 +48,8 @@ export function addComment(into: Map<string, CommentFacts>, row: CommentRow, ver
     scriptVersionId: row.commentScriptVersionId,
     storyboardId: row.commentStoryboardId,
     storyboardVersionId: row.commentStoryboardVersionId,
+    canvasProjectId,
+    canvasPublicationId: row.commentCanvasPublicationId,
     audience: row.audience!,
     authorUserId: row.authorUserId,
     guestIdentityId: row.guestIdentityId,
@@ -56,7 +61,7 @@ type LinkRow = {
   [K in keyof typeof linkColumns]: (typeof linkColumns)[K]["_"]["data"] | null;
 };
 
-export function addLink(into: Map<string, ShareLinkFacts>, row: LinkRow, now: number): void {
+export function addLink(into: Map<string, ShareLinkFacts>, row: LinkRow, now: number, canvas?: Pick<ShareLinkFacts, "canvasProjectId" | "canvasItems">): void {
   if (row.linkId === null) return;
   const expired = row.linkExpiresAt !== null && row.linkExpiresAt.getTime() <= now;
   into.set(row.linkId, {
@@ -67,6 +72,7 @@ export function addLink(into: Map<string, ShareLinkFacts>, row: LinkRow, now: nu
     folderName: row.linkFolderName,
     scriptId: row.linkScriptId,
     storyboardId: row.linkStoryboardId,
+    ...canvas,
     mode: row.linkMode!,
     canComment: row.linkCanComment!,
     canApprove: row.linkCanApprove!,

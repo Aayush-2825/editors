@@ -68,6 +68,8 @@ const REF_KEYS = {
   script_version: "scriptVersionIds",
   storyboard: "storyboardIds",
   storyboard_version: "storyboardVersionIds",
+  canvas: "canvasIds",
+  canvas_publication: "canvasPublicationIds",
   comment: "commentIds",
   review_request: "requestIds",
   share_link: "shareLinkIds",

@@ -1,5 +1,6 @@
 import type { ResourceRef } from "../actions.js";
 import type {
+  CanvasPublicationFacts,
   CommentFacts,
   ContainerFacts,
   DeletedFacts,
@@ -36,6 +37,9 @@ export interface Target {
   readonly scriptVersion?: ScriptVersionFacts;
   readonly storyboard?: StoryboardFacts;
   readonly storyboardVersion?: StoryboardVersionFacts;
+  /** Set for the live canvas and for its publications, with the project. */
+  readonly canvas?: true;
+  readonly canvasPublication?: CanvasPublicationFacts;
   readonly request?: ReviewRequestFacts;
   readonly comment?: CommentFacts;
   readonly shareLink?: ShareLinkFacts;
@@ -91,6 +95,10 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
         const chain = storyboardChain(ctx, ref, shareLink.storyboardId);
         return chain ? { ...chain, shareLink } : null;
       }
+      if (shareLink.canvasProjectId) {
+        const chain = canvasChain(ctx, ref, shareLink.canvasProjectId);
+        return chain ? { ...chain, shareLink } : null;
+      }
       const project = shareLink.projectId !== null ? ctx.projects.get(shareLink.projectId) : undefined;
       return project ? { ref, project, shareLink } : null;
     }
@@ -119,6 +127,10 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       return storyboardChain(ctx, ref, ref.id);
     case "storyboard_version":
       return storyboardVersionChain(ctx, ref, ref.id);
+    case "canvas":
+      return canvasChain(ctx, ref, ref.id);
+    case "canvas_publication":
+      return publicationChain(ctx, ref, ref.id);
     case "own_view":
     case "workspace":
       return ref.id === ctx.workspace.id ? { ref } : null;
@@ -135,6 +147,8 @@ function commentChain(ctx: PolicyContext, ref: ResourceRef, comment: CommentFact
   if (comment.scriptId) return scriptChain(ctx, ref, comment.scriptId);
   if (comment.storyboardVersionId) return storyboardVersionChain(ctx, ref, comment.storyboardVersionId);
   if (comment.storyboardId) return storyboardChain(ctx, ref, comment.storyboardId);
+  if (comment.canvasPublicationId) return publicationChain(ctx, ref, comment.canvasPublicationId);
+  if (comment.canvasProjectId) return canvasChain(ctx, ref, comment.canvasProjectId);
   return taskChain(ctx, ref, comment.taskId ?? "");
 }
 
@@ -167,6 +181,17 @@ function storyboardVersionChain(ctx: PolicyContext, ref: ResourceRef, versionId:
   if (!storyboardVersion || !chain) return null;
   const request = ctx.openRequestByVersion.get(storyboardVersion.id);
   return request ? { ...chain, storyboardVersion, request } : { ...chain, storyboardVersion };
+}
+
+function canvasChain(ctx: PolicyContext, ref: ResourceRef, projectId: string): Target | null {
+  const project = ctx.projects.get(projectId);
+  return project ? { ref, project, canvas: true } : null;
+}
+
+function publicationChain(ctx: PolicyContext, ref: ResourceRef, publicationId: string): Target | null {
+  const canvasPublication = ctx.canvasPublications.get(publicationId);
+  const chain = canvasPublication && canvasChain(ctx, ref, canvasPublication.projectId);
+  return canvasPublication && chain ? { ...chain, canvasPublication } : null;
 }
 
 function taskChain(ctx: PolicyContext, ref: ResourceRef, taskId: string): Target | null {

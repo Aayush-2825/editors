@@ -127,6 +127,7 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
     case "update":
       if (target.script) return writeScript(actor, target, SCRIPT_WRITERS);
       if (target.storyboard) return writeBoard(ctx, target);
+      if (target.canvas) return inProject(ctx, target) ? allowRoles(actor, STAFF) : deny("role");
       if (target.raw) return ownRaw(ctx, target);
       if (target.ref.kind === "project" || target.ref.kind === "project_container") return allowRoles(actor, MANAGERS);
       // Content edits of a task or deliverable; status changes are domain commands.
@@ -134,6 +135,7 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
       if (actor.kind !== "member") return deny("role");
       return target.ref.kind === "deliverable" && target.deliverable?.isArchived ? deny("state") : ALLOW;
     case "publish_version":
+      if (target.canvas) return allowRoles(actor, MANAGERS);
       return target.storyboard ? writeBoard(ctx, target) : writeScript(actor, target, SCRIPT_WRITERS);
     case "create_storyboard":
       return inProject(ctx, target) ? allowRoles(actor, STAFF) : deny("role");
@@ -259,7 +261,7 @@ function ownScript(actor: Actor, target: Target): Decision {
 
 /** A comment on a version, of a video, script or board: the only kind that can be shown outside. */
 const isOnVersion = (comment: CommentFacts): boolean =>
-  comment.versionId !== null || Boolean(comment.scriptVersionId) || Boolean(comment.storyboardVersionId);
+  comment.versionId !== null || Boolean(comment.scriptVersionId) || Boolean(comment.storyboardVersionId) || Boolean(comment.canvasPublicationId);
 
 /** What the review rules ask of a version, whatever it is a version of (STORYBOARDS-PLAN §3, SCRIPTS-V2 §3). */
 interface Reviewed extends Pick<VersionFacts, "processingStatus" | "reviewStatus" | "clientDownloadEnabled"> {
@@ -400,7 +402,7 @@ function comment(ctx: PolicyContext, target: Target): Decision {
 
 function resolve(actor: Actor, target: Target): Decision {
   // Everyone on the team resolves on a script; on a video a scriptwriter does not.
-  let allowed = actor.kind === "member" && (actor.role !== "scriptwriter" || (target.script ?? target.storyboard) !== undefined);
+  let allowed = actor.kind === "member" && (actor.role !== "scriptwriter" || (target.script ?? target.storyboard ?? target.canvas) !== undefined);
   // Clients resolve their own comments only; at version level they have no blanket resolve.
   if (actor.kind === "client" && target.comment) allowed = target.comment.authorUserId === actor.userId;
   if (!allowed) return deny("role");
@@ -459,7 +461,8 @@ function decide(ctx: PolicyContext, target: Target): Decision {
   if (actor.kind === "guest") {
     const link = ctx.shareLinks.get(actor.shareLinkId);
     // The link is a ceiling: it never grants more than the assignment (§5.6).
-    if (!link || !linkPermits(link, "decide")) return deny("link_permission");
+    // A canvas link shows videos; it is never where one is approved.
+    if (!link || link.scopeType === "canvas" || !linkPermits(link, "decide")) return deny("link_permission");
     // Before the seat: whoever only typed an address must not learn that it has one.
     if (!actor.emailVerified) return deny("email_unverified");
   } else if (version.madeBy === actor.userId) {

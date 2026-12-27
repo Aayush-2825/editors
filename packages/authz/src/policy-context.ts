@@ -49,6 +49,8 @@ export interface PolicyContext {
   /** Boards asked about, or above something asked about. */
   readonly storyboards: ReadonlyMap<string, StoryboardFacts>;
   readonly storyboardVersions: ReadonlyMap<string, StoryboardVersionFacts>;
+  /** Publications of canvases asked about, or above something asked about. */
+  readonly canvasPublications: ReadonlyMap<string, CanvasPublicationFacts>;
   /** Every loaded review request, open or closed, by id. */
   readonly reviewRequests: ReadonlyMap<string, ReviewRequestFacts>;
   /**
@@ -191,6 +193,13 @@ export interface StoryboardVersionFacts {
   readonly clientDownloadEnabled: boolean;
 }
 
+export interface CanvasPublicationFacts {
+  readonly id: string;
+  readonly projectId: string;
+  /** The one the canvas shows now: neither replaced nor withdrawn. */
+  readonly isCurrent: boolean;
+}
+
 export interface ReviewerSeat {
   readonly id: string;
   /** A member or client user; null for a guest seat. */
@@ -221,6 +230,9 @@ export interface CommentFacts {
   readonly scriptVersionId?: string | null;
   readonly storyboardId?: string | null;
   readonly storyboardVersionId?: string | null;
+  /** For a comment on a canvas: its project, and the publication it is about, if any. */
+  readonly canvasProjectId?: string | null;
+  readonly canvasPublicationId?: string | null;
   readonly audience: CommentAudience;
   readonly authorUserId: string | null;
   readonly guestIdentityId: string | null;
@@ -230,7 +242,7 @@ export interface CommentFacts {
 
 export interface ShareLinkFacts {
   readonly id: string;
-  readonly scopeType: ShareLinkScopeType | "script" | "storyboard";
+  readonly scopeType: ShareLinkScopeType | "script" | "storyboard" | "canvas";
   readonly deliverableId: string | null;
   readonly projectId: string | null;
   readonly folderName: string | null;
@@ -238,6 +250,9 @@ export interface ShareLinkFacts {
   readonly scriptId?: string | null;
   /** Set for the scope `storyboard`, which names nothing else. */
   readonly storyboardId?: string | null;
+  /** For the scope `canvas`: the project of the canvas, and the videos and versions of its current publication. */
+  readonly canvasProjectId?: string | null;
+  readonly canvasItems?: ReadonlySet<string>;
   readonly mode: ShareLinkMode;
   readonly canComment: boolean;
   readonly canApprove: boolean;

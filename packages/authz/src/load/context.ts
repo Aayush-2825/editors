@@ -50,6 +50,7 @@ import { addComment, addLink, commentColumns, linkColumns } from "./rows.js";
 import { placedProjectCondition } from "./scope.js";
 import { loadScripts } from "./scripts.js";
 import { loadStoryboards } from "./storyboards.js";
+import { loadCanvases } from "./canvas.js";
 
 /** The resources a request or list page is about. */
 export interface PolicyRefs {
@@ -66,6 +67,9 @@ export interface PolicyRefs {
   readonly scriptVersionIds?: readonly string[];
   readonly storyboardIds?: readonly string[];
   readonly storyboardVersionIds?: readonly string[];
+  /** Projects whose canvas is asked about. */
+  readonly canvasIds?: readonly string[];
+  readonly canvasPublicationIds?: readonly string[];
   readonly payoutRequestIds?: readonly string[];
   /** `workspace_members.id`. */
   readonly memberIds?: readonly string[];
@@ -104,6 +108,7 @@ function emptyContext(actor: Actor, workspaceId: string): PolicyContext {
     scriptVersions: new Map(),
     storyboards: new Map(),
     storyboardVersions: new Map(),
+    canvasPublications: new Map(),
     reviewRequests: new Map(),
     openRequestByVersion: new Map(),
     comments: new Map(),
@@ -135,7 +140,7 @@ export async function loadPolicyContext(
     throw new Error("loadPolicyContext: the actor belongs to another workspace than the repository");
   }
 
-  const projectIds = unique(refs.projectIds);
+  const projectIds = unique([...(refs.projectIds ?? []), ...(refs.canvasIds ?? [])]);
   const taskIds = unique(refs.taskIds);
   const deliverableIds = unique(refs.deliverableIds);
   const versionIds = unique(refs.versionIds);
@@ -530,6 +535,18 @@ export async function loadPolicyContext(
     now,
   );
 
+  // 10. Canvases: the publications asked for, and those above a comment or a link.
+  const canvasPublications = await loadCanvases(
+    repo,
+    {
+      publicationIds: unique(refs.canvasPublicationIds),
+      commentIds: commentIds.filter((id) => !commentFacts.has(id)),
+      linkIds: linkIds.filter((id) => !linkFacts.has(id)),
+    },
+    { projects: projectFacts, comments: commentFacts, links: linkFacts },
+    now,
+  );
+
   const payoutFacts = new Map<string, PayoutRequestFacts>();
   for (const row of workspaceRows) {
     if (row.payoutId === null) continue;
@@ -564,6 +581,7 @@ export async function loadPolicyContext(
     scriptVersions: script.versions,
     storyboards: board.storyboards,
     storyboardVersions: board.versions,
+    canvasPublications,
     reviewRequests: reviewRequestFacts,
     openRequestByVersion: new Map(
       [...reviewRequestFacts.values()].filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId)!, r]),
