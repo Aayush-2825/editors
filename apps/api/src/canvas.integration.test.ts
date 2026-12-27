@@ -380,6 +380,11 @@ describe("publishing", () => {
     expect((await browser.comment(made.token, beside.versionId)).statusCode).toBe(404);
     const [link] = await handle.db.select().from(shareLinks).where(eq(shareLinks.id, made.shareLink.id));
     expect(link).toMatchObject({ scopeType: "canvas", deliverableId: null, projectId: null });
+    // The registry lists it, names it, hands out its address and closes it like any other link.
+    const listed = ok(await as("pm", "GET", `/share-links?projectId=${PROJECT}`)).shareLinks.find((row: { id: string }) => row.id === made.shareLink.id);
+    expect(listed).toMatchObject({ scope: "canvas", _perm: { actions: expect.arrayContaining(["view"]) } });
+    ok(await as("pm", "GET", `/share-links/${made.shareLink.id}`));
+    ok(await as("pm", "GET", `/share-links/${made.shareLink.id}/url`));
     await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, shown.versionId));
     expect((await browser.comment(made.token, shown.versionId)).statusCode).toBe(404);
   });

@@ -363,7 +363,12 @@ export function createShareLinkRoutes(
       if (!link) throw new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
       return link;
     };
-    const scopeOf = (link: ShareLinkRow) => {
+    /** A canvas is asked about by its project, which a link to one does not carry. */
+    const scopeOf = async (repo: ScopedRepository, link: Pick<ShareLinkRow, "scriptId" | "storyboardId" | "canvasId" | "deliverableId" | "projectId">) => {
+      if (link.canvasId) {
+        const [canvas] = await repo.select({ projectId: canvases.projectId }).from(canvases).where(eq(canvases.id, link.canvasId)).limit(1);
+        return { kind: "canvas", id: canvas!.projectId } as const;
+      }
       if (link.scriptId) return { kind: "script", id: link.scriptId } as const;
       if (link.storyboardId) return { kind: "storyboard", id: link.storyboardId } as const;
       return link.deliverableId ? ({ kind: "deliverable", id: link.deliverableId } as const) : ({ kind: "project", id: link.projectId! } as const);
@@ -425,6 +430,7 @@ export function createShareLinkRoutes(
                   eq(shareLinks.projectId, projectId),
                   inArray(shareLinks.scriptId, repo.select({ id: scripts.id }).from(scripts).where(eq(scripts.projectId, projectId))),
                   inArray(shareLinks.storyboardId, repo.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.projectId, projectId))),
+                  inArray(shareLinks.canvasId, repo.select({ id: canvases.id }).from(canvases).where(eq(canvases.projectId, projectId))),
                 )
               : undefined,
             status && ofStatus[status],
@@ -464,7 +470,7 @@ export function createShareLinkRoutes(
       const authz = await openRegistry(request);
       const { repo } = authz;
       const link = await loadLink(repo, request.params.shareLinkId);
-      await authz.authorize(scopeOf(link), "share_link_create");
+      await authz.authorize(await scopeOf(repo, link), "share_link_create");
       const url = await shareLinkUrl(repo, deps, link);
       await repo.insert(auditLogs).values({
         id: generateId(),
@@ -486,7 +492,7 @@ export function createShareLinkRoutes(
         const authz = await openRegistry(request);
         const { repo } = authz;
         const { id, ...link } = await loadLink(repo, request.params.shareLinkId);
-        await authz.authorize(scopeOf({ id, ...link }), "share_link_create");
+        await authz.authorize(await scopeOf(repo, link), "share_link_create");
         const { expectedRowVersion, passcode, expiresAt, ...changes } = request.body;
         const updated = await shareLinkCommands.update(repo, {
           shareLinkId: id,
