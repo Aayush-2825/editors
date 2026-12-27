@@ -13,14 +13,17 @@ import {
   Skeleton,
   toast,
 } from "@repo/ui";
+import { useWorkspaceSession } from "@/components/providers";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { Button as ReasonButton } from "@/components/ui/button";
 import { api, type Perm } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
-import { errorCopy } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 
 type GuideRow = Awaited<ReturnType<typeof api.listStudioGuides>>["guides"][number];
 
 export default function GuidesPage() {
+  const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const [guides, setGuides] = React.useState<GuideRow[]>([]);
   const [unreadRequiredCount, setUnreadRequiredCount] = React.useState(0);
   const [activeId, setActiveId] = React.useState("");
@@ -43,7 +46,7 @@ export default function GuidesPage() {
     if (res.guides[0]) {
       setActiveId((prev) => prev || res.guides[0]!.id);
     }
-  }, []);
+  }, [setActiveId]);
 
   React.useEffect(() => {
     let active = true;
@@ -113,15 +116,16 @@ export default function GuidesPage() {
       pageTitle="Studio Guides & SOPs"
       headerActions={
         canAuthor ? (
-          <Button
-            variant="brand"
+          <ReasonButton
+            flat
+            variant="primary"
             size="sm"
-            disabled={locked(perm, "manage_guides")}
+            disabledReason={locked(perm, "manage_guides") ? readOnlyReason(isOwner) : undefined}
             onClick={() => setCreateOpen(true)}
           >
             <PlusIcon className="size-4" />
             <span>New guide</span>
-          </Button>
+          </ReasonButton>
         ) : null
       }
     >

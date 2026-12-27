@@ -343,8 +343,10 @@ describe("folders and files", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Select A001.mov" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select IMG_1.HEIC" }));
     const row = (name: string) => screen.getByText(name).closest("li")!;
-    const dataTransfer = { types: [] };
+    const dataTransfer = { types: [], setData: vi.fn() };
     fireEvent.dragStart(row("A001.mov"), { dataTransfer });
+    // The same drag carries ids for the script, and no name or address.
+    expect(dataTransfer.setData).toHaveBeenCalledWith("application/x-codec-script-media", expect.not.stringContaining("A001"));
     fireEvent.dragOver(row("Day 1"), { dataTransfer });
     fireEvent.drop(row("Day 1"), { dataTransfer });
     await waitFor(() =>

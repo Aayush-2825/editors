@@ -14,7 +14,7 @@ const RETRY_DELAYS_MS = [0, 1_000, 4_000];
 /** A source that failed after this long was a good one; one that fails sooner may never be. */
 const SERVED_MS = 30_000;
 /** Safely less than the links last. */
-const LONG_PAUSE_MS = 10 * 60_000;
+const LONG_PAUSE_MS = 8 * 60_000;
 
 const REFUSED = [401, 403, 410];
 

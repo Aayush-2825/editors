@@ -4,6 +4,7 @@ import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { ActionButton } from "@/components/ui/action-button";
 import { Button } from "@/components/ui/button";
+import { MentionText } from "@/components/ui/mention-text";
 import type { ReviewNote } from "./notes";
 
 export interface CommentThreadProps {
@@ -64,13 +65,17 @@ export function CommentThread({
           <span className="ml-auto text-fg-muted">General</span>
         )}
       </div>
-      <p className="text-body whitespace-pre-wrap text-fg-primary">{note.body}</p>
+      <p className="text-body whitespace-pre-wrap text-fg-primary">
+        <MentionText text={note.body} mentions={note.mentions} />
+      </p>
       {replies.length ? (
         <ul className="flex flex-col gap-1.5 border-l border-subtle pl-3">
           {replies.map((reply) => (
             <li key={reply.id} className="text-body-sm">
               <span className="font-semibold text-fg-strong">{reply.author}</span>
-              <p className="whitespace-pre-wrap text-fg-primary">{reply.body}</p>
+              <p className="whitespace-pre-wrap text-fg-primary">
+                <MentionText text={reply.body} mentions={reply.mentions} />
+              </p>
             </li>
           ))}
         </ul>

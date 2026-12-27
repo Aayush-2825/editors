@@ -187,6 +187,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
           canChooseAudience={perm.actions.includes("comment_client")}
           {...commentAccess(perm)}
           notes={staffNotes(comments.data)}
+          mentionIn={{ kind: "video", id }}
           onPost={async (draft) => {
             await api.createVideoComment(id, draft);
             await refresh();

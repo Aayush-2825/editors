@@ -125,7 +125,23 @@ const BY_CODE: Record<string, string> = {
   UPLOAD_TYPE_MISMATCH: "The uploaded file does not match the declared type.",
   // Which of its reasons it was: `restoreErrorCopy`.
   RESTORE_CONFLICT: "This cannot be restored: the place it was in is gone or taken.",
-  RESTORE_UNAVAILABLE: "Restoring a version is not available yet. The script was not changed.",
+  SCRIPT_NEEDS_PROJECT: "Add this script to a project before asking for a review.",
+  SCRIPT_ARCHIVED: "This script is archived.",
+  SCRIPT_NOT_ARCHIVED: "This script is not archived.",
+  SCRIPT_NOT_FOUND: "This script is no longer available.",
+  VERSION_NOT_FOUND: "This version is no longer available.",
+  STATUS_SET_BY_REVIEW: "Approved is set when a review is approved.",
+  SCRIPT_HAS_REVIEW_HISTORY: "This has been reviewed, so it stays in its project. Archive it instead.",
+  SCRIPT_MEMBER_INVALID: "Someone chosen is not in this workspace any more.",
+  LIVE_SCRIPT_UNAVAILABLE: "The live script cannot be reached. Try again in a moment.",
+  SCRIPT_TOO_LARGE: "This script is too large. Remove some of it and try again.",
+  DOCUMENT_TOO_LARGE: "This script is too large. Remove some of it and try again.",
+  MENTION_NOT_VISIBLE: "Someone you mentioned cannot see this comment. Remove the mention or change who can see it.",
+  NOT_CLIENT_COMMENT: "Only a note the client can read has a team thread.",
+  TEAM_THREAD: "A team thread about a client's note stays with the team.",
+  BLOCK_NOT_FOUND: "That part of the script is no longer there.",
+  TASK_NOT_FOUND: "This task is no longer available.",
+  THREAD_INTERNAL: "Show the first note of the thread to the client before a reply to it.",
   SCRIPT_CONTENT_NOT_ACCEPTED: "A script's text is saved as you type. Reload the page and try again.",
   STORAGE_UNAVAILABLE: "Storage is unreachable. Try again.",
   CONTAINER_NAME_TAKEN: "A folder with this name is already here.",
@@ -171,5 +187,8 @@ export const outsideDisabledCopy = (action: string, reason: string): string =>
 /** `errorCopy` for clients and guests. */
 export function outsideErrorCopy(error: unknown, fallback?: string): string {
   const isReadOnly = error instanceof ApiClientError && (error.reason === "read_only" || error.code === "WORKSPACE_READ_ONLY");
-  return isReadOnly ? OUTSIDE_READ_ONLY : errorCopy(error, fallback);
+  if (isReadOnly) return OUTSIDE_READ_ONLY;
+  // They choose no audience, so are not told to change it.
+  if (error instanceof ApiClientError && error.code === "MENTION_NOT_VISIBLE") return "Someone you mentioned cannot see this comment. Remove the mention and post again.";
+  return errorCopy(error, fallback);
 }

@@ -1,5 +1,6 @@
 /** One shape for a comment on the review screen, whichever projection it came from. */
 import type { ClientCommentRow, Perm, VideoCommentRow } from "@/lib/api-client";
+import type { Mention } from "@/lib/mentions";
 import { disabledCopy } from "@/lib/reason-copy";
 
 export interface ReviewNote {
@@ -12,6 +13,7 @@ export interface ReviewNote {
   audience: "internal" | "client";
   resolved: boolean;
   perm: Perm | undefined;
+  mentions?: Mention[];
 }
 
 export const staffNotes = (comments: VideoCommentRow[]): ReviewNote[] =>
@@ -24,6 +26,7 @@ export const staffNotes = (comments: VideoCommentRow[]): ReviewNote[] =>
     audience: c.visibility === "client" ? "client" : "internal",
     resolved: c.resolvedAt !== null,
     perm: c._perm,
+    mentions: c.mentions,
   }));
 
 export const externalNotes = (comments: ClientCommentRow[]): ReviewNote[] =>
@@ -37,6 +40,7 @@ export const externalNotes = (comments: ClientCommentRow[]): ReviewNote[] =>
     audience: "client",
     resolved: c.resolvedAt !== null,
     perm: c._perm,
+    mentions: c.mentions,
   }));
 
 /** Whether to offer the composer, and why it is disabled if it is. */

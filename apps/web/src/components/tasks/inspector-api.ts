@@ -1,5 +1,6 @@
 /** What only the panel of a task asks the server (K2). */
 import { apiRequest } from "@/lib/api-client";
+import type { Mention } from "@/lib/mentions";
 import { fetchAll } from "@/lib/use-cursor-list";
 
 /** Always the team's: a task has no other audience. */
@@ -10,6 +11,7 @@ export interface TaskComment {
   plainText: string | null;
   author: { name: string | null };
   createdAt: string;
+  mentions?: Mention[];
 }
 
 const commentsPath = (taskId: string) => `/api/v1/workspace/tasks/${encodeURIComponent(taskId)}/comments`;
@@ -26,7 +28,7 @@ export const fetchTaskComments = (taskId: string, signal?: AbortSignal) =>
     Number.POSITIVE_INFINITY,
   );
 
-export const addTaskComment = (taskId: string, body: { body: string; parentId?: string }) =>
+export const addTaskComment = (taskId: string, body: { body: string; parentId?: string; mentions?: string[] }) =>
   apiRequest<{ comment: TaskComment }>(commentsPath(taskId), { method: "POST", body: JSON.stringify(body) });
 
 /** A file of the project that was added to a task. */

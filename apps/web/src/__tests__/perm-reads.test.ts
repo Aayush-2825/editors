@@ -48,6 +48,8 @@ const partly = new Set(Object.values(UNLISTED).flat().filter((action) => listed.
 const FROM_A_LISTING_KIND: Record<string, string[]> = {
   // Of a raw folder or file; of the project it reads `assign` (use-raw).
   "components/production/raw-section.tsx": ["assign_raw"],
+  // Of a script or of a script's version, which both list it; of a video's version it is not listed.
+  "components/scripts/script-notes.tsx": ["comment_internal"],
 };
 
 /** Functions of the web app that take an action's name. */

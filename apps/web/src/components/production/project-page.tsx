@@ -20,6 +20,7 @@ import { ArchivedVideosPanel } from "./archived-videos-panel";
 import { EditedSection } from "./edited-section";
 import { NewVideoDialog } from "./new-video-dialog";
 import { RawSection } from "./raw-section";
+import { ScriptBridgeProvider } from "./script-bridge";
 import { ScriptSection } from "./script-section";
 
 export type ProjectPanel = { name: "members" | "shares" | "archived"; group?: string };
@@ -151,13 +152,13 @@ export function ProjectPage({ projectId }: { projectId: string }) {
             ) : null}
           </div>
         </header>
-        <div>
+        <ScriptBridgeProvider projectId={projectId} enabled={sections.includes("script")}>
           {sections.includes("edited") ? (
             <EditedSection projectId={projectId} perm={perm} canShare={canManageShares} onOpenPanel={setPanel} />
           ) : null}
           {sections.includes("raw") ? <RawSection projectId={projectId} perm={perm} limited={limited} /> : null}
           {sections.includes("script") ? <ScriptSection projectId={projectId} /> : null}
-        </div>
+        </ScriptBridgeProvider>
       </div>
       {panel ? (
         <PagePanel title={PANEL_TITLE[panel.name]} onClose={() => setPanel(null)}>

@@ -17,6 +17,8 @@ import {
   CommentComposer,
   type CommentDraft,
 } from "@/components/ui/comment-composer";
+import { ApiClientError } from "@/lib/api-client";
+import { MENTION_REFUSED, type MentionSubject } from "@/lib/mentions";
 import { useCopy } from "@/lib/use-copy";
 import { keepAudienceOnlyFor, recallAudience, rememberAudience } from "@/lib/review-audience";
 import type { CaptionTrack } from "./captions";
@@ -58,6 +60,8 @@ export interface ReviewSurfaceProps {
   beforeCommenting?: React.ReactNode;
   notes: ReviewNote[];
   onPost: (draft: CommentDraft) => Promise<void>;
+  /** Whom a note may name. Left out for a guest, who names nobody. */
+  mentionIn?: MentionSubject;
   onResolve: (note: ReviewNote, resolved: boolean) => Promise<void>;
   /** A share link's presentation mode: the video alone. */
   presentation?: boolean;
@@ -86,6 +90,7 @@ export function ReviewSurface({
   beforeCommenting,
   notes,
   onPost,
+  mentionIn,
   onResolve,
   presentation = false,
   bar,
@@ -317,10 +322,18 @@ export function ReviewSurface({
                     onCancelReply={() => setReplyTo(null)}
                     onFocus={clock.pause}
                     disabledReason={canComment ? undefined : commentDisabledReason}
+                    mentionIn={mentionIn}
                     onPost={async (draft) => {
-                      const saved = await run(() => onPost(draft));
-                      if (saved) setReplyTo(null);
-                      return saved;
+                      try {
+                        await onPost(draft);
+                      } catch (error) {
+                        // Said under the words that name them, where it can be put right.
+                        if (error instanceof ApiClientError && error.code === MENTION_REFUSED) return errorCopy(error);
+                        push({ message: errorCopy(error), tone: "urgent" });
+                        return false;
+                      }
+                      setReplyTo(null);
+                      return true;
                     }}
                   />
                 )}

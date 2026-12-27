@@ -11,23 +11,35 @@ import {
 import { withCollaboration } from "@blocknote/core/yjs";
 import {
   SuggestionMenuController,
-  createReactBlockSpec,
   useCreateBlockNote,
+  DeleteLinkButton,
+  EditLinkButton,
+  LinkToolbar,
+  LinkToolbarController,
+  OpenLinkButton,
+  type LinkToolbarProps,
 } from "@blocknote/react";
 import { BlockNoteView, darkDefaultTheme, type Theme } from "@blocknote/mantine";
 import "@blocknote/mantine/style.css";
 import { HocuspocusProvider } from "@hocuspocus/provider";
-import {
-  CheckSquareIcon,
-  ClapperboardIcon,
-  FilmIcon,
-  LayersIcon,
-  PaperclipIcon,
-} from "lucide-react";
+import type { ScriptBlock } from "@repo/shared";
 import * as Y from "yjs";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { collabColors } from "@/lib/design-tokens";
+import { safeHref } from "@/lib/safe-href";
+import { hasMedia, readMedia, type ScriptMedia } from "@/lib/script-media";
+import {
+  assetCardBlock,
+  BlockActionsContext,
+  sceneBlock,
+  scriptSectionBlock,
+  shotBlock,
+  taskReferenceBlock,
+  videoEmbedBlock,
+} from "./blocks";
+import type { PickKind } from "./media-picker";
+import { ReferencesProvider } from "./references";
 
 const studioBlockNoteTheme: Theme = {
   ...darkDefaultTheme,
@@ -65,244 +77,38 @@ const studioBlockNoteTheme: Theme = {
   fontFamily: "var(--font-sans)",
 };
 
-const ScriptSectionBlock = createReactBlockSpec(
-  {
-    type: "scriptSection" as const,
-    propSchema: {
-      title: { default: "Scene 1 — Hook" },
-      durationSeconds: { default: "15" },
-      notes: { default: "" },
-    },
-    content: "none" as const,
-  },
-  {
-    render: (props) => (
-      <div
-        contentEditable={false}
-        className="my-2 rounded-xl border border-amber-500/30 bg-raised p-3.5 text-foreground"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <LayersIcon className="size-4 text-amber-400" />
-            <span className="text-xs font-medium uppercase tracking-wider text-amber-300">
-              Production Section
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span>Est.</span>
-            <input
-              type="text"
-              aria-label="Estimated seconds"
-              value={props.block.props.durationSeconds}
-              disabled={!props.editor.isEditable}
-              onChange={(e) =>
-                props.editor.updateBlock(props.block, {
-                  props: { durationSeconds: e.target.value },
-                })
-              }
-              className="w-12 rounded border border-control bg-background/60 px-1.5 py-0.5 text-center font-mono text-xs text-foreground"
-            />
-            <span>sec</span>
-          </div>
-        </div>
-        <input
-          type="text"
-          aria-label="Section title"
-          value={props.block.props.title}
-          disabled={!props.editor.isEditable}
-          onChange={(e) =>
-            props.editor.updateBlock(props.block, {
-              props: { title: e.target.value },
-            })
-          }
-          placeholder="Section title (becomes a task on conversion)..."
-          className="mt-2 w-full rounded-lg border border-control bg-background/60 px-2.5 py-1.5 text-sm font-medium text-foreground"
-        />
-        <input
-          type="text"
-          aria-label="Section notes"
-          value={props.block.props.notes}
-          disabled={!props.editor.isEditable}
-          onChange={(e) =>
-            props.editor.updateBlock(props.block, {
-              props: { notes: e.target.value },
-            })
-          }
-          placeholder="Visual / audio cues or editor notes..."
-          className="mt-2 w-full rounded-lg border border-control bg-background/40 px-2.5 py-1 text-xs text-muted-foreground"
-        />
-      </div>
-    ),
-  },
-);
-
-const VideoEmbedBlock = createReactBlockSpec(
-  {
-    type: "videoEmbed" as const,
-    propSchema: {
-      title: { default: "Cut Preview" },
-      versionLabel: { default: "v1" },
-      url: { default: "" },
-    },
-    content: "none" as const,
-  },
-  {
-    render: (props) => (
-      <div
-        contentEditable={false}
-        className="my-2 flex flex-col gap-2 rounded-xl border border-border bg-raised p-3.5"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <FilmIcon className="size-4 text-rose-400" />
-            <span className="text-xs font-medium text-foreground">
-              Video Cut Embed
-            </span>
-          </div>
-          <span className="rounded-full bg-secondary px-2 py-0.5 font-mono text-xs text-muted-foreground">
-            {props.block.props.versionLabel}
-          </span>
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <input
-            type="text"
-            aria-label="Video title"
-            value={props.block.props.title}
-            disabled={!props.editor.isEditable}
-            onChange={(e) =>
-              props.editor.updateBlock(props.block, {
-                props: { title: e.target.value },
-              })
-            }
-            placeholder="Video title..."
-            className="rounded-lg border border-control bg-background/60 px-2.5 py-1 text-xs text-foreground"
-          />
-          <input
-            type="text"
-            aria-label="Video address"
-            value={props.block.props.url}
-            disabled={!props.editor.isEditable}
-            onChange={(e) =>
-              props.editor.updateBlock(props.block, {
-                props: { url: e.target.value },
-              })
-            }
-            placeholder="/projects/.../videos/..."
-            className="rounded-lg border border-control bg-background/60 px-2.5 py-1 font-mono text-xs text-muted-foreground"
-          />
-        </div>
-      </div>
-    ),
-  },
-);
-
-const TaskReferenceBlock = createReactBlockSpec(
-  {
-    type: "taskReference" as const,
-    propSchema: {
-      title: { default: "Linked Production Task" },
-      status: { default: "In Progress" },
-      url: { default: "/projects" },
-    },
-    content: "none" as const,
-  },
-  {
-    render: (props) => (
-      <div
-        contentEditable={false}
-        className="my-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-raised px-3 py-2"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <CheckSquareIcon className="size-4 shrink-0 text-emerald-400" />
-          <input
-            type="text"
-            aria-label="Task title"
-            value={props.block.props.title}
-            disabled={!props.editor.isEditable}
-            onChange={(e) =>
-              props.editor.updateBlock(props.block, {
-                props: { title: e.target.value },
-              })
-            }
-            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-foreground"
-          />
-        </div>
-        <input
-          type="text"
-          aria-label="Task status"
-          value={props.block.props.status}
-          disabled={!props.editor.isEditable}
-          onChange={(e) =>
-            props.editor.updateBlock(props.block, {
-              props: { status: e.target.value },
-            })
-          }
-          className="w-24 rounded-full border border-control bg-background/60 px-2 py-0.5 text-center text-xs text-muted-foreground"
-        />
-      </div>
-    ),
-  },
-);
-
-const AssetBlock = createReactBlockSpec(
-  {
-    type: "assetCard" as const,
-    propSchema: {
-      title: { default: "B-Roll / Reference Asset" },
-      kind: { default: "Footage" },
-      url: { default: "" },
-    },
-    content: "none" as const,
-  },
-  {
-    render: (props) => (
-      <div
-        contentEditable={false}
-        className="my-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-raised px-3 py-2"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <PaperclipIcon className="size-4 shrink-0 text-sky-400" />
-          <input
-            type="text"
-            aria-label="Asset title"
-            value={props.block.props.title}
-            disabled={!props.editor.isEditable}
-            onChange={(e) =>
-              props.editor.updateBlock(props.block, {
-                props: { title: e.target.value },
-              })
-            }
-            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-foreground"
-          />
-        </div>
-        <input
-          type="text"
-          aria-label="Asset kind"
-          value={props.block.props.kind}
-          disabled={!props.editor.isEditable}
-          onChange={(e) =>
-            props.editor.updateBlock(props.block, {
-              props: { kind: e.target.value },
-            })
-          }
-          className="w-20 rounded-md border border-control bg-background/60 px-2 py-0.5 text-center text-xs text-muted-foreground"
-        />
-      </div>
-    ),
-  },
-);
-
 const studioSchema = BlockNoteSchema.create({
   blockSpecs: {
     ...defaultBlockSpecs,
-    scriptSection: ScriptSectionBlock(),
-    videoEmbed: VideoEmbedBlock(),
-    taskReference: TaskReferenceBlock(),
-    assetCard: AssetBlock(),
+    scriptSection: scriptSectionBlock(),
+    sceneBlock: sceneBlock(),
+    shotBlock: shotBlock(),
+    videoEmbed: videoEmbedBlock(),
+    taskReference: taskReferenceBlock(),
+    assetCard: assetCardBlock(),
   },
 });
 
 export type StudioBlockNoteEditor = typeof studioSchema.BlockNoteEditor;
+
+/** Where new blocks land: beside a block, or (without one) at the caret, else at the end. */
+export interface InsertAt {
+  blockId: string;
+  placement: "before" | "after";
+}
+
+export interface NewBlock {
+  type: "scriptSection" | "sceneBlock" | "shotBlock" | "videoEmbed" | "assetCard" | "paragraph";
+  props?: Record<string, string | boolean>;
+  content?: string;
+}
+
+/** What the page around the editor may do with it. */
+export interface ScriptEditorHandle {
+  insert: (blocks: NewBlock[], at?: InsertAt) => void;
+  setProps: (blockId: string, props: Record<string, string | boolean>) => void;
+  show: (blockId: string) => void;
+}
 
 export interface ScriptBlockNoteEditorProps {
   scriptId: string;
@@ -314,7 +120,14 @@ export interface ScriptBlockNoteEditorProps {
   flat?: boolean;
   onStatusChange?: (status: LiveStatus) => void;
   onSelectedBlockChange?: (blockId: string) => void;
-  onSnapshotReady?: (getter: () => { sectionTitles: string[] }) => void;
+  /** The blocks as they are now, after each change of this person or another. */
+  onDocumentChange?: (blocks: ScriptBlock[]) => void;
+  onReady?: (handle: ScriptEditorHandle | null) => void;
+  /** Videos and files dragged in from the project. Left out where the script has no project. */
+  onDropMedia?: (items: ScriptMedia[], at: InsertAt | undefined) => void;
+  onPick?: (kind: PickKind, blockId?: string) => void;
+  /** Sections for a script that is still empty. */
+  startWith?: readonly string[];
 }
 
 /**
@@ -440,7 +253,7 @@ export function ScriptBlockNoteEditor({
         className={
           surface.flat
             ? "flex min-h-24 items-center"
-            : "flex min-h-130 items-center justify-center rounded-2xl border border-border bg-surface p-4 sm:p-6"
+            : "flex min-h-130 items-center justify-center py-6"
         }
       >
         {message}
@@ -461,6 +274,15 @@ export function ScriptBlockNoteEditor({
   );
 }
 
+const MEDIA_ITEMS = [
+  { kind: "video", title: "Video", subtext: "A video of this project", aliases: ["video", "cut", "edited"] },
+  { kind: "image", title: "Picture", subtext: "A picture of this project", aliases: ["image", "picture", "photo"] },
+  { kind: "file", title: "File", subtext: "Footage, sound or any other file", aliases: ["file", "raw", "footage", "asset"] },
+] as const;
+
+/** The editor's own blocks for a file or an address: they would store a URL. */
+const NOT_OFFERED = new Set(["Image", "Video", "Audio", "File"]);
+
 function ScriptSurface({
   provider,
   ydoc,
@@ -469,7 +291,11 @@ function ScriptSurface({
   userColor = collabColors.default,
   flat = false,
   onSelectedBlockChange,
-  onSnapshotReady,
+  onDocumentChange,
+  onReady,
+  onDropMedia,
+  onPick,
+  startWith,
 }: Pick<LiveScript, "provider" | "ydoc"> &
   Omit<ScriptBlockNoteEditorProps, "scriptId" | "realtimeWsOrigin" | "onStatusChange">) {
   const editor = useCreateBlockNote(
@@ -477,6 +303,8 @@ function ScriptSurface({
     withCollaboration({
       schema: studioSchema,
       domAttributes: { editor: { "aria-label": "Script" } },
+      // The editor's own list also lets through ftp, tel, file addresses of this site and more.
+      links: { isValidLink: (href: string) => safeHref(href) !== null, onClick: openSafeLink },
       collaboration: {
         provider: { awareness: provider.awareness ?? undefined },
         fragment: ydoc.getXmlFragment("document-store"),
@@ -488,117 +316,178 @@ function ScriptSurface({
     }),
     [provider, ydoc, userName, userColor],
   );
+  /** Until the caret was put somewhere, "at the caret" would mean the very start. */
+  const hasCaret = React.useRef(false);
+
+  const report = React.useRef(onDocumentChange);
+  React.useEffect(() => {
+    report.current = onDocumentChange;
+  }, [onDocumentChange]);
+  const tell = React.useCallback(() => report.current?.(editor.document as unknown as ScriptBlock[]), [editor]);
+  React.useEffect(tell, [tell]);
 
   React.useEffect(() => {
-    if (!onSnapshotReady) return;
-    onSnapshotReady(() => {
-      const sectionTitles: string[] = [];
-      for (const blk of editor.document) {
-        if (blk.type === "scriptSection") {
-          const title = String(blk.props?.title ?? "").trim();
-          if (title) sectionTitles.push(title);
-        } else if (blk.type === "heading" && Array.isArray(blk.content)) {
-          const text = blk.content
-            .map((c) => ("text" in c ? String(c.text) : ""))
-            .join("")
-            .trim();
-          if (text) sectionTitles.push(text);
-        }
-      }
-      return { sectionTitles };
+    if (!onReady) return;
+    onReady({
+      insert: (blocks, at) => {
+        const last = editor.document.at(-1)!;
+        const reference = at?.blockId ?? (hasCaret.current ? editor.getTextCursorPosition().block.id : last.id);
+        editor.insertBlocks(blocks as never, reference, at?.placement ?? "after");
+      },
+      setProps: (blockId, props) => {
+        if (editor.getBlock(blockId)) editor.updateBlock(blockId, { props } as never);
+      },
+      show: (blockId) => {
+        const node = [...(editor.domElement?.querySelectorAll("[data-id]") ?? [])].find((found) => found.getAttribute("data-id") === blockId);
+        node?.scrollIntoView({ block: "center" });
+      },
     });
-  }, [editor, onSnapshotReady]);
+    return () => onReady(null);
+  }, [editor, onReady]);
+
+  // Once, after the first sync: only a script that holds nothing is given a template.
+  const sections = React.useRef(startWith);
+  React.useEffect(() => {
+    const titles = sections.current;
+    sections.current = undefined;
+    if (!titles?.length || !editable) return;
+    const [only, ...rest] = editor.document;
+    if (rest.length > 0 || only?.type !== "paragraph" || (only.content as unknown[]).length > 0) return;
+    editor.replaceBlocks(
+      editor.document,
+      titles.flatMap((title) => [{ type: "scriptSection" as const, props: { title } }, { type: "paragraph" as const }]),
+    );
+  }, [editor, editable]);
+
+  const [line, setLine] = React.useState<number | null>(null);
+  /** The block under the pointer, and which half of it: no API of the editor says it (§12.1). */
+  const placeOf = (event: React.DragEvent) => {
+    const block = (event.target as Element).closest?.('[data-node-type="blockContainer"]');
+    const blockId = block?.getAttribute("data-id");
+    if (!block || !blockId) return { at: undefined, y: event.currentTarget.getBoundingClientRect().bottom };
+    const box = block.getBoundingClientRect();
+    const before = event.clientY < box.top + box.height / 2;
+    return { at: { blockId, placement: before ? ("before" as const) : ("after" as const) }, y: before ? box.top : box.bottom };
+  };
+  const takes = (event: React.DragEvent) => {
+    if (!editable || !onDropMedia || !hasMedia(event.dataTransfer)) return false;
+    event.preventDefault();
+    // Or the editor would take it for text.
+    event.stopPropagation();
+    return true;
+  };
 
   return (
     // A column that can be read: a line of the whole page is twice too long.
-    <div className={cn("script-column w-full max-w-3xl", flat ? "min-h-64" : "mx-auto min-h-130")}>
-      <BlockNoteView
-        editor={editor as unknown as BlockNoteEditor}
-        editable={editable}
-        theme={studioBlockNoteTheme}
-        slashMenu={false}
-        onSelectionChange={() => {
-          try {
-            const pos = editor.getTextCursorPosition();
-            if (pos?.block?.id) {
-              onSelectedBlockChange?.(pos.block.id);
+    <div
+      className={cn("script-column relative w-full max-w-3xl", flat ? "min-h-64" : "mx-auto min-h-130")}
+      onDragOverCapture={(event) => {
+        if (!takes(event)) return;
+        event.dataTransfer.dropEffect = "copy";
+        setLine(placeOf(event).y - event.currentTarget.getBoundingClientRect().top);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setLine(null);
+      }}
+      onDropCapture={(event) => {
+        if (!takes(event)) return;
+        setLine(null);
+        onDropMedia!(readMedia(event.dataTransfer), placeOf(event).at);
+      }}
+      // A link written by somebody else is followed only where its address is a web or mail one.
+      onClickCapture={blockUnsafeLink}
+      onAuxClickCapture={blockUnsafeLink}
+    >
+      {line === null ? null : <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 h-0.5 bg-accent-text" style={{ top: line }} />}
+      <ReferencesBoundary editor={editor} onPick={onPick}>
+        <BlockNoteView
+          editor={editor as unknown as BlockNoteEditor}
+          editable={editable}
+          theme={studioBlockNoteTheme}
+          slashMenu={false}
+          linkToolbar={false}
+          onChange={tell}
+          onSelectionChange={() => {
+            try {
+              const pos = editor.getTextCursorPosition();
+              if (pos?.block?.id) {
+                if (editor.isFocused()) hasCaret.current = true;
+                onSelectedBlockChange?.(pos.block.id);
+              }
+            } catch {
+              // Ignore when selection is outside
             }
-          } catch {
-            // Ignore when selection is outside
-          }
-        }}
-      >
-        <SuggestionMenuController
-          triggerCharacter="/"
-          getItems={async (query) => {
-            const defaults = getDefaultSlashMenuItems(
-              editor as unknown as BlockNoteEditor,
-            );
-            const customItems = [
-              {
-                title: "Production Section",
-                subtext: "Scene, hook, or CTA block (converts to task)",
-                group: "Studio",
-                icon: <ClapperboardIcon className="size-4 text-amber-400" />,
-                aliases: ["section", "scene", "hook"],
-                onItemClick: () => {
-                  insertOrUpdateBlockForSlashMenu(
-                    editor as unknown as BlockNoteEditor,
-                    { type: "scriptSection" } as never,
-                  );
-                },
-              },
-              {
-                title: "Video Cut Embed",
-                subtext: "Link a video version or preview",
-                group: "Studio",
-                icon: <FilmIcon className="size-4 text-rose-400" />,
-                aliases: ["video", "cut", "preview"],
-                onItemClick: () => {
-                  insertOrUpdateBlockForSlashMenu(
-                    editor as unknown as BlockNoteEditor,
-                    { type: "videoEmbed" } as never,
-                  );
-                },
-              },
-              {
-                title: "Task Reference",
-                subtext: "Embed a live project task chip",
-                group: "Studio",
-                icon: <CheckSquareIcon className="size-4 text-emerald-400" />,
-                aliases: ["task", "todo"],
-                onItemClick: () => {
-                  insertOrUpdateBlockForSlashMenu(
-                    editor as unknown as BlockNoteEditor,
-                    { type: "taskReference" } as never,
-                  );
-                },
-              },
-              {
-                title: "Asset Card",
-                subtext: "Attach B-roll, LUT, or reference file",
-                group: "Studio",
-                icon: <PaperclipIcon className="size-4 text-sky-400" />,
-                aliases: ["asset", "broll", "file"],
-                onItemClick: () => {
-                  insertOrUpdateBlockForSlashMenu(
-                    editor as unknown as BlockNoteEditor,
-                    { type: "assetCard" } as never,
-                  );
-                },
-              },
-            ];
-            const combined = [...customItems, ...defaults];
-            const q = query.trim().toLowerCase();
-            if (!q) return combined;
-            return combined.filter(
-              (item) =>
-                item.title.toLowerCase().includes(q) ||
-                item.aliases?.some((a) => a.toLowerCase().includes(q)),
-            );
           }}
-        />
-      </BlockNoteView>
+        >
+          <LinkToolbarController linkToolbar={ScriptLinkToolbar} />
+          <SuggestionMenuController
+            triggerCharacter="/"
+            getItems={async (query) => {
+              const insert = (block: NewBlock) => () =>
+                void insertOrUpdateBlockForSlashMenu(editor as unknown as BlockNoteEditor, block as never);
+              const studio = [
+                { title: "Section", subtext: "Hook, body or call to action", aliases: ["section", "hook"], onItemClick: insert({ type: "scriptSection" }) },
+                { title: "Scene", subtext: "Heading, location and time of day", aliases: ["scene"], onItemClick: insert({ type: "sceneBlock" }) },
+                { title: "Shot", subtext: "What is seen, for the shot list", aliases: ["shot"], onItemClick: insert({ type: "shotBlock" }) },
+                ...(onPick ? MEDIA_ITEMS.map(({ kind, title, subtext, aliases }) => ({ title, subtext, aliases: [...aliases], onItemClick: () => onPick(kind) })) : []),
+              ].map((item) => ({ ...item, group: "Studio" }));
+              const defaults = getDefaultSlashMenuItems(editor as unknown as BlockNoteEditor).filter((item) => !NOT_OFFERED.has(item.title));
+              const combined = [...studio, ...defaults];
+              const q = query.trim().toLowerCase();
+              if (!q) return combined;
+              return combined.filter(
+                (item) => item.title.toLowerCase().includes(q) || item.aliases?.some((a) => a.toLowerCase().includes(q)),
+              );
+            }}
+          />
+        </BlockNoteView>
+      </ReferencesBoundary>
     </div>
+  );
+}
+
+function openSafeLink(event: MouseEvent) {
+  const href = safeHref((event.target as Element).closest?.("a[href]")?.getAttribute("href") ?? "");
+  if (href) window.open(href, "_blank", "noopener,noreferrer");
+}
+
+/** The editor's link buttons, without "Open" for an address a script may not lead to. */
+function ScriptLinkToolbar(props: LinkToolbarProps) {
+  return (
+    <LinkToolbar {...props}>
+      <EditLinkButton {...props} />
+      {safeHref(props.url) ? <OpenLinkButton url={props.url} /> : null}
+      <DeleteLinkButton {...props} />
+    </LinkToolbar>
+  );
+}
+
+function blockUnsafeLink(event: React.MouseEvent) {
+  const anchor = (event.target as Element).closest?.("a[href]");
+  if (anchor && !safeHref(anchor.getAttribute("href"))) event.preventDefault();
+}
+
+/** The references of the document as it is now, for the cards in it. */
+function ReferencesBoundary({
+  editor,
+  onPick,
+  children,
+}: {
+  editor: { document: unknown; onChange: (callback: () => void) => (() => void) | undefined };
+  onPick: ScriptBlockNoteEditorProps["onPick"];
+  children: React.ReactNode;
+}) {
+  const [blocks, setBlocks] = React.useState(() => editor.document as ScriptBlock[]);
+  React.useEffect(() => {
+    const read = () => setBlocks(editor.document as ScriptBlock[]);
+    // What the live document held is put in as the view mounts: after the first render, before anyone listens.
+    read();
+    return editor.onChange(read);
+  }, [editor]);
+  const actions = React.useMemo(() => ({ linkFootage: (blockId: string) => onPick?.("footage", blockId) }), [onPick]);
+  return (
+    <BlockActionsContext value={actions}>
+      <ReferencesProvider blocks={blocks}>{children}</ReferencesProvider>
+    </BlockActionsContext>
   );
 }

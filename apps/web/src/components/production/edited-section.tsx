@@ -39,10 +39,12 @@ import { planDrop, readPicked, type Dropped } from "@/lib/folder-drop";
 import { locked, offers } from "@/lib/perm";
 import { pickFiles } from "@/lib/pick-files";
 import { saveFiles } from "@/lib/save-files";
+import { setMediaData, type ScriptMedia } from "@/lib/script-media";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useFileDrop } from "@/lib/use-file-drop";
 import { useLens } from "@/lib/use-view-preference";
 import type { ProjectPanel } from "./project-page";
+import { useScriptBridge } from "./script-bridge";
 import { useEditedUrl, useVideoChange, useVideoGroups, useVideoStatus, VIDEO_STATUS, VIDEO_STATUSES } from "./use-edited";
 import { VersionsDialog } from "./versions-dialog";
 
@@ -63,6 +65,7 @@ export interface EditedSectionProps {
 export function EditedSection({ projectId, perm, canShare, onOpenPanel }: EditedSectionProps) {
   const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const router = useRouter();
+  const script = useScriptBridge();
   const { push } = useToast();
   const [url, setUrl] = useEditedUrl();
   const { status, group, editor } = url;
@@ -159,10 +162,23 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
     groups.archived > 0 && { label: "Archived videos", onSelect: () => onOpenPanel({ name: "archived" }) },
   ]);
 
+  const asMedia = (video: Video): ScriptMedia => ({
+    type: "video",
+    projectId,
+    deliverableId: video.id,
+    versionId: video.versionId!,
+  });
+  /** To the script below, and nowhere else: a video of Edited is not moved by a drag. */
+  const dragOf = (video: Video) =>
+    script.canAdd && video.versionId !== null
+      ? { draggable: true, onDragStart: (event: React.DragEvent) => setMediaData(event.dataTransfer, [asMedia(video)]) }
+      : undefined;
+
   const menuOf = (video: Video) =>
     permMenu(video._perm, [
       video.taskId !== null && video.versionId !== null && { label: "Open task", onSelect: () => router.push(taskOf(video)) },
       video.versionId !== null && { label: "Versions…", onSelect: () => setOpen({ action: "versions", video }) },
+      video.versionId !== null && script.canAdd && { label: "Add to script", onSelect: () => script.add([asMedia(video)]) },
       {
         label: video.versionId === null ? "Upload first version…" : "Upload new version…",
         needs: "upload",
@@ -286,6 +302,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
               lines={[video.description, dueOf(video)].filter(Boolean)}
               picture={pictureOf(video)}
               menu={menuOf(video)}
+              dragProps={dragOf(video)}
               meta={[statusOf(video), editorOf(video), clientOf(video)].filter(Boolean)}
             />
           ))}
@@ -297,6 +314,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
             return (
               <Row
                 key={video.id}
+                dragProps={dragOf(video)}
                 title={video.name}
                 href={hrefOf(video)}
                 leading={<ClapperboardIcon strokeWidth={ICON_STROKE} />}

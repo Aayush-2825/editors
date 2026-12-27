@@ -23,6 +23,8 @@ export interface DragMove<Item, Target> {
 export function useDragMove<Item, Target>(
   canDrop: (item: Item, target: Target) => boolean,
   onDrop: (item: Item, target: Target) => void,
+  /** What else the drag carries, for a place outside this list. */
+  carry?: (item: Item, transfer: DataTransfer) => void,
 ): DragMove<Item, Target> {
   const dragged = React.useRef<{ item: Item } | null>(null);
   const [over, setOver] = React.useState<string | null>(null);
@@ -33,6 +35,7 @@ export function useDragMove<Item, Target>(
         event.stopPropagation();
         dragged.current = { item };
         event.dataTransfer.effectAllowed = "move";
+        carry?.(item, event.dataTransfer);
       },
       onDragEnd: () => {
         dragged.current = null;
