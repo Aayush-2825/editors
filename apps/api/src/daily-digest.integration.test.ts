@@ -3,12 +3,13 @@
  * once a day, with only what they may see, and nothing when there is nothing.
  */
 import { digestDue, runDailyDigests, type Digest } from "@repo/events/consumers";
-import { comments, eq, generateId, notificationPreferences, notifications, tasks, versions, workspaces } from "@repo/db/testing";
+import { comments, eq, generateId, notificationPreferences, notifications, scriptMembers, tasks, versions, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runInbox } from "../test/consume.js";
 import { handle } from "../test/fixtures.js";
 import { inOrder } from "../test/in-order.js";
 import { as, ids, json, open, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
+import { scriptWorld } from "../test/script-reviews.js";
 
 beforeAll(startReviewsHarness, 120_000);
 afterAll(stopHarness);
@@ -92,13 +93,32 @@ describe("when it goes", () => {
     expect(of(late, "editor")).toEqual([]);
   });
 
-  it("is tried again when the mail was not accepted", async () => {
+  it.each([
+    ["accepts it", async () => undefined],
+    ["times out", async () => Promise.reject(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" }))],
+    ["refuses it", async () => Promise.reject(new Error("550 refused"))],
+  ])("is offered to the transport at most once a day when it %s", async (_how, answer) => {
     await dueTask("editor", at("2027-01-04T10:00:00Z"));
-    const failed: string[] = [];
-    await runDailyDigests({ db: handle.db, now: () => MONDAY, send: async () => Promise.reject(new Error("smtp down")), log: (message) => void failed.push(message) });
-    expect(failed.join()).toContain("smtp down");
-    expect((await prefsRow("editor")).digestSentFor).toBeNull();
-    expect(of(await digests(), "editor")).toHaveLength(1);
+    let calls = 0;
+    const send = async (digest: Digest) => {
+      if (digest.userId !== ids.editor) return;
+      calls += 1;
+      await answer();
+    };
+    for (let tick = 0; tick < 8; tick += 1) {
+      await runDailyDigests({ db: handle.db, now: () => new Date(MONDAY.getTime() + tick * 15 * 60_000), send, log: () => undefined });
+    }
+    expect(calls).toBe(1);
+    expect((await prefsRow("editor")).digestSentFor).toBe("2027-01-04");
+  });
+
+  it("goes at eight by the person's own zone, not the workspace's", async () => {
+    await dueTask("editor", at("2027-01-04T20:00:00Z"));
+    await prefs("editor", { timeZone: "America/New_York" });
+    // Eight in the workspace's zone, three in the morning in theirs.
+    expect(of(await digests(at("2027-01-04T08:00:00Z")), "editor")).toEqual([]);
+    expect(of(await digests(at("2027-01-04T12:45:00Z")), "editor")).toEqual([]);
+    expect(of(await digests(at("2027-01-04T13:00:00Z")), "editor")).toHaveLength(1);
   });
 });
 
@@ -145,6 +165,36 @@ describe("what it says", () => {
     const asked = await as("client", "PATCH", "/notification-preferences", { emailDailyDigest: true, timeZone: "UTC" });
     expect(asked.statusCode, asked.body).toBe(200);
     expect(textsOf(await digests(), "client")).toEqual(["pm replied: Answer"]);
+  });
+
+  const again = (who: Who) => handle.db.update(notificationPreferences).set({ digestSentFor: null }).where(eq(notificationPreferences.userId, ids[who]!));
+
+  it("leaves out a mention on what the person may no longer see, though the comment is there", async () => {
+    const { scriptId } = await scriptWorld({ visibility: "restricted" });
+    await handle.db.insert(scriptMembers).values({ workspaceId: "a", scriptId, userId: ids.editor2 });
+    const posted = await as("pm", "POST", `/scripts/${scriptId}/comments`, { blockId: "intro", body: "@editor2 look", mentions: [ids.editor2] });
+    expect(posted.statusCode, posted.body).toBe(201);
+    await runInbox(handle, [json(posted).comment.id as string]);
+    expect(textsOf(await digests(), "editor2")).toContain("pm mentioned you on Opening");
+
+    await handle.db.delete(scriptMembers).where(eq(scriptMembers.scriptId, scriptId));
+    await again("editor2");
+    expect(textsOf(await digests(), "editor2")).not.toContain("pm mentioned you on Opening");
+  });
+
+  it("leaves out a reply on a version the client may no longer see, though the reply is there", async () => {
+    const set = await world();
+    const path = `/videos/versions/${set.versionId}/comments`;
+    const mine = json(await as("client", "POST", path, { frame: null, body: "Question" })).comment.id as string;
+    const answered = await as("pm", "POST", path, { frame: null, body: "Seen it", parentId: mine });
+    expect(answered.statusCode, answered.body).toBe(201);
+    await handle.db.update(comments).set({ createdAt: at("2027-01-04T08:00:00Z") }).where(eq(comments.versionId, set.versionId));
+    await prefs("client", { emailDailyDigest: true });
+    expect(textsOf(await digests(), "client")).toContain("pm replied: Seen it");
+
+    await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, set.versionId));
+    await again("client");
+    expect(textsOf(await digests(), "client")).not.toContain("pm replied: Seen it");
   });
 
   it("creates a client's preferences with the digest off, and refuses a zone that is none", async () => {

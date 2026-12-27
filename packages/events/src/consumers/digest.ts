@@ -1,7 +1,8 @@
 /**
  * The daily digest (CONVERSATIONS-PLAN §6): one mail a day for each person and workspace,
  * from 08:00 on a weekday in their own zone. The day is claimed on their preferences row
- * before anything is sent, so two workers, or a retried job, cannot send a second.
+ * before anything is sent and never given back, so the mail goes at most once: two workers,
+ * a retried job or a failed send cannot make a second.
  *
  * Every line is checked with `authorize(view)` when the mail is built.
  */
@@ -147,17 +148,9 @@ export async function runDailyDigests(deps: DigestDeps): Promise<number> {
           (await claimDay(tx, person.userId, day)) ? linesFor(tx, person, { now, zone, day, weekday }) : [],
         );
         if (lines.length === 0) continue;
-        try {
-          await deps.send({ workspaceId, workspaceName: workspace.name, userId: person.userId, email: person.email, name: person.name, lines });
-          sent += 1;
-        } catch (error) {
-          // Not accepted, so not sent: the next run tries again.
-          await scope
-            .update(notificationPreferences)
-            .set({ digestSentFor: person.sentFor })
-            .where(and(eq(notificationPreferences.userId, person.userId), eq(notificationPreferences.digestSentFor, day)));
-          throw error;
-        }
+        // The day stays claimed whatever the transport answers: a timeout may follow a mail it took.
+        await deps.send({ workspaceId, workspaceName: workspace.name, userId: person.userId, email: person.email, name: person.name, lines });
+        sent += 1;
       } catch (error) {
         log(`[worker] Daily digest for ${person.userId} failed: ${error instanceof Error ? error.message : String(error)}`);
       }
