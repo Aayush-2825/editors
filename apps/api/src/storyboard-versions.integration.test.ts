@@ -2,7 +2,10 @@
 import { randomUUID } from "node:crypto";
 import {
   asc,
+  deliverables,
   eq,
+  projects,
+  workflowStatuses,
   reviewRequestReviewers,
   reviewRequests,
   scripts,
@@ -14,7 +17,8 @@ import {
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inboxOf, runInbox } from "../test/consume.js";
-import { app, handle } from "../test/fixtures.js";
+import { app, guestCodes, handle } from "../test/fixtures.js";
+import { Browser } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { as, decide, decisionsOf, HEADERS, ids, json, requestRow, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
 
@@ -80,6 +84,20 @@ describe("frame links", () => {
     }
     expect((await links(b, { deliverableId: video.deliverableId }, 0, "writer")).statusCode).toBe(404);
     expect((await frameRow(b.frames[0]!)).rowVersion).toBe(0);
+  });
+
+  it("takes nothing of another project, whoever sees both", async () => {
+    const b = await board();
+    const projectId = `p-${randomUUID()}`;
+    await handle.db.insert(projects).values({ id: projectId, workspaceId: "a", name: "Other", clientId: "client-a" });
+    const [deliverableId, taskId, scriptId] = [randomUUID(), randomUUID(), randomUUID()];
+    await handle.db.insert(deliverables).values({ id: deliverableId, workspaceId: "a", projectId, name: "Cut" });
+    const [status] = await handle.db.select().from(workflowStatuses).limit(1);
+    await handle.db.insert(tasks).values({ id: taskId, workspaceId: "a", projectId, statusId: status!.id, title: "T", position: "a0" });
+    await handle.db.insert(scripts).values({ id: scriptId, workspaceId: "a", projectId, title: "S", createdByUserId: ids.writer });
+    expect(outcome(await links(b, { deliverableId }))).toEqual([404, "DELIVERABLE_NOT_FOUND"]);
+    expect(outcome(await links(b, { taskId }))).toEqual([404, "TASK_NOT_FOUND"]);
+    expect(outcome(await links(b, { script: { id: scriptId, blockId: "b" } }))).toEqual([404, "SCRIPT_NOT_FOUND"]);
   });
 
   it("makes one task from a frame, however often it is asked", async () => {
@@ -311,6 +329,8 @@ describe("what a client and a guest are shown", () => {
     for (const hidden of [SECRET, "team talk", "draft talk", other.versionId, other.boardId]) expect(opened.body).not.toContain(hidden);
     const listedLinks = ok(await as("pm", "GET", "/share-links?projectId=project-a")).shareLinks;
     expect(listedLinks.find((link: { id: string }) => link.id === made.shareLink.id).target).toMatchObject({ type: "storyboard", name: "Cold open" });
+    ok(await as("pm", "POST", `/storyboards/${other.boardId}/archive`, { expectedRowVersion: (await boardRow(other.boardId)).rowVersion }));
+    expect(outcome(await as("pm", "POST", "/share-links", { scope: "storyboard", storyboardId: other.boardId }))).toEqual([422, "EMPTY_SCOPE"]);
     await show(b.versionId, false);
     expect(ok(await app.inject({ method: "GET", url: `/api/v1/share/${made.token}`, headers: HEADERS })).storyboard).toBeNull();
   });
@@ -371,5 +391,46 @@ describe("taking a board out as a file", () => {
     expect(answer.body).toContain("team only");
     expect(answer.body).not.toContain(",=SUM");
     expect((await as("client", "GET", `/storyboards/${b.boardId}/shot-list.csv`)).statusCode).toBe(403);
+  });
+});
+
+describe("the client's word on a board", () => {
+  const GINA = { name: "Gina", email: "gina@client.test" };
+
+  it("is taken from a seated client, who is told only the state of the version", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const requestId = await openOn(versionId, { stage: "client", makeClientVisible: true, reviewers: [{ userId: ids.client }] });
+    expect(ok(await as("client", "GET", `/portal/storyboard-versions/${versionId}`)).version).toMatchObject({ reviewStatus: "awaiting_review", openRequest: { id: requestId } });
+    expect(ok(await decide("client", requestId), 201)).toEqual({ version: { id: versionId, reviewStatus: "approved" } });
+    expect((await boardRow(b.boardId)).status).toBe("approved");
+  });
+
+  it("is taken from a guest whose address is proved, through the board's link and no other", async () => {
+    const b = await board();
+    const other = await board();
+    const versionId = await published(b.boardId);
+    const otherVersion = await published(other.boardId);
+    ok(await as("pm", "PATCH", `/storyboard-versions/${otherVersion}/visibility`, { isClientVisible: true, expectedRowVersion: 0 }));
+    const requestId = await openOn(versionId, { stage: "client", makeClientVisible: true, reviewers: [{ guestEmail: GINA.email }] });
+    const link = async (storyboardId: string) => ok(await as("pm", "POST", "/share-links", { scope: "storyboard", storyboardId, canApprove: true }), 201).token as string;
+    const enter = async (token: string) => {
+      const browser = new Browser();
+      expect((await browser.enter(token, GINA)).statusCode).toBe(200);
+      expect((await browser.send("POST", `/api/v1/share/${token}/verification`, {})).statusCode).toBe(202);
+      expect((await browser.send("POST", `/api/v1/share/${token}/verification/confirm`, { code: guestCodes.at(-1)!.code })).statusCode).toBe(200);
+      return {
+        decide: () => browser.send("POST", `/api/v1/share/${token}/review-requests/${requestId}/decisions`, { decision: "approve" }, { "idempotency-key": randomUUID() }),
+        note: (id: string) => browser.send("POST", `/api/v1/share/${token}/storyboard-versions/${id}/comments`, { body: "from Gina" }),
+      };
+    };
+    const [mine, theirs] = [await link(b.boardId), await link(other.boardId)];
+    const elsewhere = await enter(theirs);
+    expect((await elsewhere.decide()).statusCode).toBe(404);
+    expect((await elsewhere.note(versionId)).statusCode).toBe(404);
+    const gina = await enter(mine);
+    expect(ok(await gina.note(versionId), 201).comment).toMatchObject({ plainText: "from Gina", frameId: null });
+    expect(ok(await gina.decide(), 201)).toEqual({ version: { id: versionId, reviewStatus: "approved" } });
+    expect((await versionRow(versionId)).reviewStatus).toBe("approved");
   });
 });
