@@ -22,7 +22,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, BOARD_A, CONTAINER_A, FILE_A, FRAME_A, RAW_FOLDER_A, handle, routes, ownerPool, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, BOARD_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -491,6 +491,8 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`PATCH ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}`, payload: { caption: "Taken", expectedRowVersion: 0 } },
   [`DELETE ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}?expectedRowVersion=0` },
   [`POST ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/reorder`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}/reorder`, payload: { afterId: null, beforeId: null, expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/images`]: { url: `/storyboards/${BOARD_A}/images`, payload: { contentType: "image/png", size: 1 } },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/images/:imageId/complete`]: { url: `/storyboards/${BOARD_A}/images/${IMAGE_A}/complete` },
   [`GET ${WORKSPACE}/projects/:projectId/storyboards`]: { url: "/projects/project-a/storyboards" },
   [`POST ${WORKSPACE}/projects/:projectId/storyboards`]: { url: "/projects/project-a/storyboards", payload: { title: "New" } },
   [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
@@ -614,6 +616,7 @@ beforeAll(async () => {
     app.post(`${PROBE}/viewer`, asks("view_studio"));
   });
   await seedDeleted();
+  await seedFrameImages();
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(() => {

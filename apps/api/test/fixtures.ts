@@ -32,6 +32,7 @@ import {
   scripts,
   shareLinks,
   storyboardFrames,
+  storyboardImages,
   storyboards,
   projectContainers,
   projectFolders,
@@ -88,6 +89,8 @@ export const BOARD_A = "00000000-0000-4000-8000-0000000000e1";
 export const BOARD_B = "00000000-0000-4000-8000-0000000000e2";
 export const FRAME_A = "00000000-0000-4000-8000-0000000000e3";
 export const FRAME_B = "00000000-0000-4000-8000-0000000000e4";
+export const IMAGE_A = "00000000-0000-4000-8000-0000000000e5";
+export const IMAGE_B = "00000000-0000-4000-8000-0000000000e6";
 export const CONTAINER_A = "00000000-0000-4000-8000-0000000000d1";
 export const CONTAINER_B = "00000000-0000-4000-8000-0000000000d2";
 /** An empty folder at the raw root of `project-a` and of `project-b`. */
@@ -335,6 +338,7 @@ export async function snapshot(ws: "a" | "b") {
       scriptVersions,
       storyboards,
       storyboardFrames,
+      storyboardImages,
       uploadReservations,
       uploadSessions,
       channels,
@@ -499,4 +503,13 @@ export function asOwnerA(
     headers: { cookie, "x-workspace-slug": "studio-a", ...headers },
     ...(payload ? { payload } : {}),
   });
+}
+
+/** A frame image in each workspace. Not in the shared seed: its byte would count in every storage suite. */
+export async function seedFrameImages(): Promise<void> {
+  await handle.db.insert(storyboardImages).values(
+    ([["a", IMAGE_A, BOARD_A], ["b", IMAGE_B, BOARD_B]] as const).map(([ws, id, storyboardId]) => ({
+      id, workspaceId: ws, storyboardId, originalObjectKey: `workspaces/${ws}/storyboards/${storyboardId}/${id}/original`, sizeBytes: 1,
+    })),
+  );
 }

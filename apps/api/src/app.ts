@@ -563,7 +563,7 @@ export async function buildApiServer(
     }),
   );
 
-  await app.register(createStoryboardRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig }));
+  await app.register(createStoryboardRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig, ...(deps.storage ? { storage: deps.storage } : {}) }));
 
   await app.register(
     createReferenceRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig, ...(deps.storage ? { storage: deps.storage } : {}) }),

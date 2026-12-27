@@ -4,7 +4,7 @@
  * `FOR SHARE`, so two people edit two frames at once; adding and removing one holds it
  * `FOR UPDATE`, for the limit.
  *
- * Lock order (MASTER §5): projects → storyboards → deliverables → storyboard_frames.
+ * Lock order (MASTER §5): workspaces → projects → storyboards → deliverables → storyboard_frames.
  */
 import { authorize, loadPolicyContext, type Actor, type PolicyContext, type ResourceAction } from "@repo/authz";
 import {
@@ -16,23 +16,32 @@ import {
   desc,
   eq,
   generateId,
+  gt,
   isNull,
   not,
   storyboardFrames,
+  storyboardImages,
   storyboards,
   storyboardVersionFrames,
+  sumOrZero,
   textId,
+  uploadReservations,
+  workspaces,
   writeAuditLog,
   type ScopedRepository,
 } from "@repo/db";
 import {
   STORYBOARD_FRAME_LIMIT,
+  storageHardStopBytes,
   type CreateFrameInput,
+  type CreateStoryboardImageInput,
   type CreateStoryboardInput,
   type ReorderFrameInput,
   type UpdateFrameInput,
   type UpdateStoryboardInput,
 } from "@repo/shared";
+import { appendEvent, eventActorOf } from "@repo/commands";
+import { buildStoryboardImageKeys } from "@repo/storage";
 import { generateKeyBetween } from "fractional-indexing";
 import { ApiHttpError } from "../lib/errors.js";
 import { assertAllowed } from "../middleware/authz.js";
@@ -41,6 +50,7 @@ import { assertFresh, versioned, type AuditSource } from "./support.js";
 
 export type StoryboardRow = typeof storyboards.$inferSelect;
 export type FrameRow = typeof storyboardFrames.$inferSelect;
+export type ImageRow = typeof storyboardImages.$inferSelect;
 export interface StoryboardCaller {
   readonly actor: Actor;
   readonly audit: AuditSource & { readonly actorUserId: string };
@@ -50,6 +60,8 @@ export const storyboardGone = () => new ApiHttpError(404, "STORYBOARD_NOT_FOUND"
 export const frameGone = () => new ApiHttpError(404, "FRAME_NOT_FOUND", "Frame not found.");
 const videoGone = () => new ApiHttpError(404, "DELIVERABLE_NOT_FOUND", "Video not found.");
 const frameLimit = () => new ApiHttpError(409, "FRAME_LIMIT", `A board holds up to ${STORYBOARD_FRAME_LIMIT} frames.`);
+const imageGone = () => new ApiHttpError(404, "IMAGE_NOT_FOUND", "Image not found.");
+export const imageRejected = () => new ApiHttpError(422, "IMAGE_REJECTED", "Use a PNG, JPEG or WebP image up to 25 MB.");
 const neighbourMoved = () => new ApiHttpError(409, "NEIGHBOUR_MOVED", "Someone else moved a frame here. Showing the latest order.");
 
 /** Throws unless allowed. One hidden from the caller answers as one that never was. */
@@ -98,6 +110,15 @@ const updateBoard = (tx: ScopedRepository, row: StoryboardRow, expectedRowVersio
     tx.updateVersioned(storyboards, { id: row.id, expectedRowVersion, set: { ...set, updatedAt: new Date() } }),
   );
 };
+
+const imageOf = (storyboardId: string, imageId: string) => and(eq(storyboardImages.id, imageId), eq(storyboardImages.storyboardId, storyboardId));
+
+/** A frame shows an image of its own board. */
+async function assertImage(tx: ScopedRepository, storyboardId: string, imageId: string | null | undefined): Promise<void> {
+  if (!imageId) return;
+  const [image] = await tx.select({ id: storyboardImages.id }).from(storyboardImages).where(imageOf(storyboardId, imageId));
+  if (!image) throw imageGone();
+}
 
 const liveFramesOf = (storyboardId: string) => and(eq(storyboardFrames.storyboardId, storyboardId), isNull(storyboardFrames.deletedAt));
 
@@ -171,12 +192,70 @@ export const storyboardCommands = {
       await writeAudit(tx, caller, "storyboard.deleted", storyboardId);
     }),
 
+  /** The row of an upload to come. Its bytes count from now, so the quota is judged here. */
+  startImage: (repo: ScopedRepository, caller: StoryboardCaller, storyboardId: string, { size }: CreateStoryboardImageInput): Promise<ImageRow> =>
+    repo.transaction(async (tx) => {
+      // First in the lock order: serialises the quota sum, as for a video's upload.
+      const [workspace] = await tx
+        .select({ planConfig: workspaces.planConfig })
+        .from(workspaces)
+        .where(eq(workspaces.id, tx.workspaceId))
+        .for("no key update");
+      await lockBoard(tx, caller, storyboardId, "update", "share");
+      const [usage, [reserved]] = [
+        await tx.storageUsage(),
+        await tx
+          .select({ total: sumOrZero(uploadReservations.reservedBytes) })
+          .from(uploadReservations)
+          .where(and(eq(uploadReservations.status, "reserved"), gt(uploadReservations.expiresAt, new Date()))),
+      ];
+      const used = usage.billedBytes + (reserved?.total ?? 0);
+      if (!workspace!.planConfig.overageEnabled && used + size > storageHardStopBytes(workspace!.planConfig)) {
+        throw new ApiHttpError(413, "QUOTA_EXCEEDED", "Workspace storage burst limit reached. Free space or enable overage billing.");
+      }
+      const id = generateId();
+      const [created] = await tx
+        .insert(storyboardImages)
+        .values({
+          id,
+          workspaceId: tx.workspaceId,
+          storyboardId,
+          originalObjectKey: buildStoryboardImageKeys(tx.workspaceId, storyboardId, id).original,
+          sizeBytes: size,
+          uploadedById: caller.audit.actorUserId,
+        })
+        .returning();
+      return created!;
+    }),
+
+  /**
+   * The upload is in: asks the worker to read it. Also the retry of one that failed. The
+   * stored object must be the size that was counted.
+   */
+  completeImage: (repo: ScopedRepository, caller: StoryboardCaller, storyboardId: string, imageId: string, storedBytes: number | null): Promise<ImageRow> =>
+    repo.transaction(async (tx) => {
+      await lockBoard(tx, caller, storyboardId, "update", "share");
+      const [image] = await tx.select().from(storyboardImages).where(imageOf(storyboardId, imageId)).for("update");
+      if (!image) throw imageGone();
+      if (image.status === "ready") return image;
+      if (storedBytes !== image.sizeBytes) throw imageRejected();
+      const [waiting] = await tx.update(storyboardImages).set({ status: "uploading" }).where(eq(storyboardImages.id, imageId)).returning();
+      await appendEvent(tx, {
+        type: "storyboard.image_uploaded",
+        aggregate: { id: storyboardId, seq: 0 },
+        actor: eventActorOf(caller.audit),
+        payload: { workspaceId: tx.workspaceId, imageId },
+      });
+      return waiting!;
+    }),
+
   /** At the end of the board. The limit is judged under the board's lock. */
   addFrame: (repo: ScopedRepository, caller: StoryboardCaller, storyboardId: string, input: CreateFrameInput): Promise<FrameRow> =>
     repo.transaction(async (tx) => {
       await lockBoard(tx, caller, storyboardId, "update", "update");
       const [live] = await tx.select({ frames: count() }).from(storyboardFrames).where(liveFramesOf(storyboardId));
       if (live!.frames >= STORYBOARD_FRAME_LIMIT) throw frameLimit();
+      await assertImage(tx, storyboardId, input.imageId);
       const [last] = await tx
         .select({ position: storyboardFrames.position })
         .from(storyboardFrames)
@@ -193,6 +272,7 @@ export const storyboardCommands = {
   updateFrame: (repo: ScopedRepository, caller: StoryboardCaller, storyboardId: string, frameId: string, { expectedRowVersion, ...set }: UpdateFrameInput): Promise<FrameRow> =>
     repo.transaction(async (tx) => {
       await lockBoard(tx, caller, storyboardId, "update", "share");
+      await assertImage(tx, storyboardId, set.imageId);
       return updateFrameRow(tx, await frameOf(tx, storyboardId, frameId), expectedRowVersion, set);
     }),
 

@@ -30,6 +30,9 @@ import {
   CONTAINER_A,
   FRAME_A,
   FRAME_B,
+  IMAGE_A,
+  IMAGE_B,
+  seedFrameImages,
   CONTAINER_B,
   FILE_A,
   FILE_B,
@@ -62,6 +65,7 @@ const IDS: Record<string, { a: string; b: string }> = {
   scriptId: { a: "script-a", b: "script-b" },
   storyboardId: { a: BOARD_A, b: BOARD_B },
   frameId: { a: FRAME_A, b: FRAME_B },
+  imageId: { a: IMAGE_A, b: IMAGE_B },
   shareLinkId: { a: "link-a", b: "link-b" },
   statusId: { a: "status-a", b: "status-b" },
   taskId: { a: "task-a", b: "task-b" },
@@ -169,6 +173,8 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`PATCH ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: { caption: "Taken", expectedRowVersion: 0 },
   [`DELETE ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: undefined,
   [`POST ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/reorder`]: { afterId: null, beforeId: null, expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/images`]: { contentType: "image/png", size: 1 },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/images/:imageId/complete`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/storyboards`]: undefined,
   [`POST ${WORKSPACE}/projects/:projectId/storyboards`]: { title: "Planted" },
   [`GET ${WORKSPACE}/scripts/:scriptId`]: undefined,
@@ -343,7 +349,10 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
 
 const allowed = ALLOWLIST.flatMap((entry) => entry.routes);
 
-beforeAll(startHarness, 60_000);
+beforeAll(async () => {
+  await startHarness();
+  await seedFrameImages();
+}, 60_000);
 afterAll(stopHarness);
 
 async function userIdOf(workspace: "a" | "b"): Promise<string> {
