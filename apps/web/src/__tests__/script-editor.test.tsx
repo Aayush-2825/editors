@@ -299,3 +299,29 @@ describe("ScriptBlockNoteEditor", () => {
     expect(screen.getByRole("status").textContent).toBe("This script could not be opened. Reload the page to try again.");
   });
 });
+
+describe("a link somebody else wrote into a script", () => {
+  it.each(["javascript:alert(1)", "data:text/html,<script>alert(1)</script>"])("is neither followed nor opened: %s", async (href) => {
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    const { container } = open({ editable: false });
+    await sync(live()[0]!, FILLED);
+    await write(container, "x");
+    await act(async () => {
+      (surface(container) as unknown as { commands: { insertContent: (content: object) => boolean } }).commands.insertContent({
+        type: "text",
+        text: "unsafe",
+        marks: [{ type: "link", attrs: { href } }],
+      });
+    });
+    await settle();
+    // The document holds it; the page does not.
+    expect(textOf(live()[0]!.configuration.document)).toContain("unsafe</link>");
+    const anchor = container.querySelector("a")!;
+    expect(anchor.textContent).toBe("unsafe");
+    expect(anchor.getAttribute("href")).toBe("");
+    // False: the browser's own following, which would load the page again, is called off too.
+    expect(fireEvent.click(anchor)).toBe(false);
+    expect(opened).not.toHaveBeenCalled();
+    opened.mockRestore();
+  });
+});

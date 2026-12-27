@@ -31,7 +31,9 @@ export interface OutsideVideo {
 
 const SELECT = "min-h-control-flat w-full rounded-control border border-control bg-inset px-2 text-base sm:text-body-sm pointer-coarse:min-h-11";
 
-const labelOf = (block: ScriptBlock) => (scriptBlockText(block).trim() || String(block.props.title ?? "").trim()).slice(0, 60);
+/** By its words; a section by its heading. Nothing else a block holds names it. */
+const labelOf = (block: ScriptBlock) =>
+  (scriptBlockText(block).trim() || (block.type === "scriptSection" ? String(block.props.title ?? "").trim() : "")).slice(0, 60);
 
 function VideoCard({ video }: { video: OutsideVideo | undefined }) {
   if (!video) return <p className="py-2 text-body-sm text-fg-muted">Not available</p>;
