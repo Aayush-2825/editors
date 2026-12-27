@@ -363,8 +363,9 @@ function Review({
   const read = useQuery({ queryKey: ["script-version", version.id], queryFn: async () => (await api.getScriptVersion(version.id)).version });
   if (read.error) return <ErrorState flat message={errorCopy(read.error, "Could not load this version.")} onRetry={() => void read.refetch()} />;
   if (!read.data) return <SkeletonRows />;
-  const detail = read.data;
-  const perm = detail._perm;
+  // A script version's row version is its own field; the review controls read it from `_perm`, as a video's has it.
+  const perm = { ...read.data._perm, rowVersion: read.data.rowVersion };
+  const detail = { ...read.data, _perm: perm };
   const request = detail.openRequest;
   const available = !request && !script.archivedAt;
 
@@ -386,7 +387,7 @@ function Review({
           perm={perm}
           onPress={async () => {
             try {
-              await api.setScriptVersionVisibility(detail.id, !detail.isClientVisible, perm.rowVersion!);
+              await api.setScriptVersionVisibility(detail.id, !detail.isClientVisible, perm.rowVersion);
               push({ message: detail.isClientVisible ? "The client can no longer see this version." : "The client can see this version.", tone: "success" });
             } catch (error) {
               push({ message: errorCopy(error, "It could not be changed."), tone: "urgent" });

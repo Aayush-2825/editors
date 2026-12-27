@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   getScriptVersion: vi.fn(),
   listScriptVersionComments: vi.fn(),
   createScriptVersionComment: vi.fn(),
+  setScriptVersionVisibility: vi.fn(),
+  listReviewerCandidates: vi.fn(),
+  requestReview: vi.fn(),
 }));
 interface EditorProps {
   realtimeWsOrigin: string;
@@ -39,13 +42,14 @@ vi.mock("@/components/studio/app-studio-frame", () => ({
   AppStudioFrame: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
+let inProject: string | null = null;
 const script = (actions: string[]) => ({
   _perm: { actions },
   comments: [],
   script: {
     id: "s1",
     title: "Pilot",
-    projectId: null,
+    projectId: inProject,
     visibility: "workspace",
     approvalStatus: "draft",
     productionStatus: "drafted",
@@ -93,6 +97,7 @@ const panel = async (tab: string) => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  inProject = null;
   // Radix measures its checkbox.
   vi.stubGlobal(
     "ResizeObserver",
@@ -103,9 +108,13 @@ beforeEach(() => {
     },
   );
   mocks.listScriptVersions.mockResolvedValue({ versions: [version(1)], nextCursor: null });
+  // As the server answers: a script version's row version is its own field, not in `_perm`.
   mocks.getScriptVersion.mockResolvedValue({
-    version: { ...version(1), plainText: "Old words", content: [], openRequest: null, decisions: [], _perm: { actions: ["view", "comment_internal", "comment_client"], rowVersion: 1 } },
+    version: { ...version(1), rowVersion: 7, plainText: "Old words", content: [], openRequest: null, decisions: [], _perm: { actions: ["view", "comment_internal", "comment_client", "set_client_visible", "request_review_client"] } },
   });
+  mocks.setScriptVersionVisibility.mockResolvedValue({});
+  mocks.requestReview.mockResolvedValue({});
+  mocks.listReviewerCandidates.mockResolvedValue({ candidates: [{ userId: "c1", name: "Cleo", image: null, role: "client_reviewer" }] });
   mocks.listScriptVersionComments.mockResolvedValue({ comments: [], nextCursor: null });
   mocks.createScriptVersionComment.mockResolvedValue({});
   mocks.restoreScriptVersion.mockResolvedValue({});
@@ -184,6 +193,20 @@ describe("the page of a script", () => {
     fireEvent.change(screen.getByLabelText("Comment on this version"), { target: { value: "Ready" } });
     fireEvent.click(await screen.findByRole("button", { name: "Post to client" }));
     await waitFor(() => expect(mocks.createScriptVersionComment).toHaveBeenCalledWith("v1", { body: "Ready", blockId: null, visibility: "client" }));
+  });
+
+  it("sends the version's row version when showing it to the client or sending it", async () => {
+    inProject = "p1";
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Review and history" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Internal only" }));
+    await waitFor(() => expect(mocks.setScriptVersionVisibility).toHaveBeenCalledWith("v1", true, 7));
+
+    fireEvent.click(screen.getByRole("button", { name: "Send to client" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Cleo/ }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Send v1 to the client" })).getByRole("button", { name: "Send to client" }));
+    await waitFor(() => expect(mocks.requestReview).toHaveBeenCalled());
+    expect(mocks.requestReview.mock.calls[0]![1]).toMatchObject({ stage: "client", expectedRowVersion: 7 });
   });
 
   it("saves a copy every five minutes while the script is live, and sends no text", async () => {
