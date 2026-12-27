@@ -425,6 +425,20 @@ describe("publishing", () => {
     expect(await kinds()).toEqual([["deliverable"], 0]);
   });
 
+  it("costs as many queries to preview and to read for eight cards as for one", async () => {
+    await clear();
+    const cost = async () => {
+      await published();
+      return [await queriesOf(async () => ok(await as("pm", "GET", `${at}/canvas/publications/preview`))), await queriesOf(async () => ok(await portal())), await queriesOf(async () => read())];
+    };
+    const cards = async () => [videoCard(await world()), { kind: "script", ref: { id: (await script()).scriptId } }];
+    await added(await cards());
+    const few = await cost();
+    await added([...(await cards()), ...(await cards()), ...(await cards())]);
+    expect(await cost()).toEqual(few);
+    expect(few.every((count) => count > 0)).toBe(true);
+  });
+
   it("is refused when nothing can be shown", async () => {
     await clear();
     await added([note()]);
