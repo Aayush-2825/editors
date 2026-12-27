@@ -1,3 +1,4 @@
+export { loadMentionCandidates, shownName, type MentionAuthor, type MentionCandidate, type MentionSubject } from "./mention-candidates.js";
 export { loadSeatCandidates } from "./seat-candidates.js";
 export { anonymousGuest, cachedGrants, loadActor, loadGuestActor, type SessionUser } from "./actor.js";
 export { loadPolicyContext, type PolicyRefs } from "./context.js";

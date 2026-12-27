@@ -1,3 +1,5 @@
+import { mentionsSchema } from "./input.js";
+export { COMMENT_MENTIONS_LIMIT, MENTION_CANDIDATES_LIMIT } from "./input.js";
 import { z } from "zod";
 import { pageQuerySchema } from "./pagination.js";
 import { SHARE_LINK_LABEL_LENGTH } from "./review.js";
@@ -176,6 +178,12 @@ export const assignProjectMemberSchema = z.strictObject({
 });
 
 /** A comment is pinned to a source frame (§9.2); `null` is a general note. */
+export const mentionCandidatesQuerySchema = z.object({
+  /** Of the comment being written; a client's is always to the client. */
+  audience: commentVisibilitySchema.default("internal"),
+  q: z.string().trim().max(100).optional(),
+});
+
 export const createVideoCommentSchema = z.object({
   frame: z.number().int().min(0).max(2_147_483_647).nullable(),
   body: z.string().trim().min(1).max(4000),
@@ -184,12 +192,14 @@ export const createVideoCommentSchema = z.object({
   visibility: commentVisibilitySchema.optional(),
   // Drawing is not accepted; declared only so the route can refuse it with 422.
   annotation: z.unknown().optional(),
+  mentions: mentionsSchema,
 });
 
 /** A comment on a task: always the team's, so neither a frame nor an audience (P2-A). */
 export const createTaskCommentSchema = z.strictObject({
   body: createVideoCommentSchema.shape.body,
   parentId: createVideoCommentSchema.shape.parentId,
+  mentions: mentionsSchema,
 });
 
 /** `POST /script-versions/:versionId/comments`, and the same on a share link: beside a block, or on the version as a whole. */
@@ -199,6 +209,7 @@ export const createScriptVersionCommentSchema = z.strictObject({
   blockId: z.string().trim().min(1).max(SCRIPT_BLOCK_ID_LENGTH).nullable().optional(),
   // As on a video: the comment command sets the audience (D9).
   visibility: commentVisibilitySchema.optional(),
+  mentions: mentionsSchema,
 });
 
 export const createShareLinkSchema = z.object({

@@ -9,6 +9,7 @@
 import {
   and,
   auditLogs,
+  commentMentions,
   comments,
   deliverables,
   eq,
@@ -29,10 +30,12 @@ import {
   workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
+import type { MentionAuthor } from "@repo/authz";
 import { appendEvent } from "@repo/commands";
 import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { guestIdentityFor } from "./guests.js";
+import { mentionable, mentionDoc, mentionsForAudience } from "./mentions.js";
 import { scriptArchived, versionGone } from "./scripts.js";
 import type { AuditSource } from "./support.js";
 
@@ -44,6 +47,8 @@ export type CommentAuthor =
 interface CommentText {
   readonly body: string;
   readonly parentId?: string | null;
+  /** People named in the text, and who is naming them. A guest names nobody. */
+  readonly mentions?: { readonly ids: readonly string[]; readonly by: MentionAuthor };
 }
 
 export interface VersionComment extends CommentText {
@@ -140,6 +145,9 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
     // Locks (MASTER §5): guest identity → script, version or task → the parent, whose audience a manager may be changing.
     const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
     let inherited: CommentAudience | undefined;
+    const named = input.mentions?.ids.length ? input.mentions : undefined;
+    // Who sees a version is asked below: hidden meanwhile, its client may not be named (§4).
+    if (named && subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("share");
     if (subject.kind === "task") {
       const [task] = await tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, subject.id)).for("key share");
       if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
@@ -173,6 +181,9 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       inherited = parent.audience;
     }
 
+    const audience = inherited ?? place.audience;
+    const people = named ? await mentionable(tx, { by: named.by, subject, audience, ids: named.ids }) : [];
+
     const [comment] = await tx
       .insert(comments)
       .values({
@@ -188,14 +199,15 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         guestIdentityId: guest?.id ?? null,
         guestName: author.kind === "guest" ? author.name : null,
         frame: place.frame,
-        body: toRichText(input.body),
+        body: people.length > 0 ? mentionDoc(input.body, people) : toRichText(input.body),
         plainText: input.body,
-        audience: inherited ?? place.audience,
+        audience,
       })
       .returning();
 
+    if (people.length > 0) await tx.insert(commentMentions).values(people.map(({ userId }) => ({ workspaceId: tx.workspaceId, commentId: comment!.id, userId })));
     if (subject.kind === "version" && !(input as VersionComment).silent) await announce(tx, comment!, author);
-    return { comment: comment! };
+    return { comment: comment!, mentions: people };
   });
 }
 
@@ -251,12 +263,14 @@ const commentNotFound = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Commen
  * opened the version since. When a script was opened is not written down, so a note on one
  * never goes back. Setting what is set changes nothing.
  *
+ * Whoever is named must still fit the new audience (`mentionsForAudience`).
+ *
  * Locks (MASTER §5): version (or script) FOR SHARE, which an opening waits for → the first note
  * of the thread → its replies.
  */
 export async function changeCommentAudience(
   repo: ScopedRepository,
-  input: { commentId: string; audience: CommentAudience; replyIds: readonly string[]; audit: AuditSource },
+  input: { commentId: string; audience: CommentAudience; replyIds: readonly string[]; audit: AuditSource; by: MentionAuthor },
 ): Promise<void> {
   const { commentId, audience, audit } = input;
   await repo.transaction(async (tx) => {
@@ -289,6 +303,8 @@ export async function changeCommentAudience(
       );
     }
 
+    const subject = versionId !== null ? { kind: "version" as const, id: versionId } : { kind: "script_version" as const, id: scriptVersionId! };
+    await mentionsForAudience(tx, { by: input.by, subject, audience, commentIds: ids });
     await tx.update(comments).set({ audience, updatedAt: new Date() }).where(inArray(comments.id, ids));
     await tx.insert(auditLogs).values({
       id: generateId(),

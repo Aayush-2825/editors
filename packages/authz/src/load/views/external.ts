@@ -56,6 +56,13 @@ function openRequestOf(data: ViewData, id: string): ClientScriptVersionView["ope
   return open ? requestBody(data, open, id) : null;
 }
 
+/** Outside the team a mention is a name and no id: the ids leave the list, and the text is the words as written. */
+function outsideContent(said: ReturnType<typeof commentContent>) {
+  if (!said.mentions) return { ...said, mentions: undefined };
+  const body = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: said.plainText }] }] };
+  return { ...said, body, mentions: said.mentions.map(({ name }) => ({ name })) };
+}
+
 const repliesShown = (data: ViewData, id: string) =>
   [...data.comments.values()].filter((c) => c.parentId === id && c.audience === "client" && c.deletedAt === null).length;
 
@@ -118,8 +125,10 @@ function externalViews(audience: "client" | "guest") {
       // Audience is checked here too, apart from the version's own visibility.
       const row = visible(ctx, audience, "comment", id, data.comments.get(id));
       if (!row || row.audience !== "client" || row.versionId === null) return null;
+      const { mentions, ...said } = outsideContent(commentContent(data, row));
       return {
-        ...commentContent(data, row),
+        ...(mentions ? { mentions } : {}),
+        ...said,
         versionId: row.versionId,
         replyCount: repliesShown(data, id),
         _perm: perm(ctx, "comment", id),
@@ -145,8 +154,9 @@ function externalViews(audience: "client" | "guest") {
     scriptComment(ctx: PolicyContext, data: ViewData, id: string, shownBlocks: ReadonlySet<string>): ClientScriptCommentView | null {
       const row = visible(ctx, audience, "comment", id, data.comments.get(id));
       if (!row || row.audience !== "client" || row.scriptVersionId === null) return null;
-      const said = commentContent(data, row);
+      const said = outsideContent(commentContent(data, row));
       return {
+        ...(said.mentions ? { mentions: said.mentions } : {}),
         id: said.id,
         parentId: said.parentId,
         blockId: row.scriptBlockId !== null && shownBlocks.has(row.scriptBlockId) ? row.scriptBlockId : null,

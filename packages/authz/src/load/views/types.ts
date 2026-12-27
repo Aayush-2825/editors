@@ -126,6 +126,8 @@ export interface StaffCommentView {
   resolvedAt: string | null;
   deleted: boolean;
   replyCount: number;
+  /** Who it names; left out when it names nobody. */
+  mentions?: { userId: string; name: string }[];
   _perm: Perm<ResourceAction<"comment">>;
 }
 
@@ -194,6 +196,8 @@ export interface ClientVersionView {
 }
 
 export interface ClientCommentView {
+  /** Names only, and left out when the comment names nobody. */
+  mentions?: { name: string }[];
   id: string;
   versionId: string;
   parentId: string | null;

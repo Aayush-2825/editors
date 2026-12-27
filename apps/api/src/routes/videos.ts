@@ -72,6 +72,9 @@ import {
   rewriteVttSprite,
 } from "../services/hls-rewriter.js";
 import type { VideoQueueHandle } from "../services/video-queue.js";
+import { mentionCandidates, mentionsBy, mentionsOf, withMentions } from "../commands/mentions.js";
+import { mentionCandidatesQuerySchema } from "@repo/shared";
+import type { MentionAuthor } from "@repo/authz";
 
 export interface VideoRoutesDeps {
   db: Database;
@@ -579,11 +582,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const row = await versionRow(repo, ref.id);
         const policy = await authz.load({ commentIds });
         const may = (id: string) => authorize(policy, { kind: "comment", id }, "view").allow;
+        const named = await mentionsOf(repo, commentIds);
         return {
           comments: items
             .filter(({ comment }) => may(comment.id))
             .map(({ comment, authorName }) => ({
-              ...toCommentWire(comment, row.version),
+              ...withMentions(toCommentWire(comment, row.version), named.get(comment.id)),
               authorName,
               authorDisplayName: authorName ?? comment.guestName ?? "Reviewer",
               _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })),
@@ -724,6 +728,17 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       },
     );
 
+    app.get(
+      "/api/v1/workspace/videos/versions/:versionId/mention-candidates",
+      { schema: { params: z.object({ versionId: z.string().min(1) }), querystring: mentionCandidatesQuerySchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const ref = { kind: "version", id: request.params.versionId } as const;
+        await authz.authorize(ref, "comment");
+        return mentionCandidates(authz.repo, authz.actor as MentionAuthor, ref, request.query);
+      },
+    );
+
     app.post(
       "/api/v1/workspace/videos/versions/:versionId/comments",
       {
@@ -740,7 +755,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         refuseAnnotation(request.body);
         const row = await versionRow(repo, ref.id);
         const userId = actorUserId(actor)!;
-        const { comment } = await createComment(repo, {
+        const { comment, mentions } = await createComment(repo, {
           subject: { kind: "version", id: ref.id, durationFrames: row.version.durationFrames },
           author:
             actor.kind === "client"
@@ -754,6 +769,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           frame: request.body.frame,
           parentId: request.body.parentId,
           requestedAudience: request.body.visibility,
+          mentions: mentionsBy(authz, request.body.mentions),
         });
         const commentId = comment.id;
         if (actor.kind === "client") {
@@ -769,7 +785,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
         return reply
           .status(201)
-          .send({ comment: toCommentWire(comment, row.version), annotation: null });
+          .send({ comment: withMentions(toCommentWire(comment, row.version), mentions), annotation: null });
       },
     );
 
@@ -801,7 +817,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const id = request.params.commentId;
         await authz.authorize({ kind: "comment", id }, "change_audience");
         const { audience, replyIds = [] } = request.body;
-        await changeCommentAudience(authz.repo, { commentId: id, audience, replyIds, audit: auditSource(request, authz) });
+        await changeCommentAudience(authz.repo, { commentId: id, audience, replyIds, audit: auditSource(request, authz), by: authz.actor as MentionAuthor });
         return { comment: await commentNow(authz, id) };
       },
     );

@@ -1,3 +1,4 @@
+import { mentionsSchema } from "./input.js";
 import { z } from "zod";
 import { text } from "./input.js";
 import type { WorkspaceRole } from "./roles.js";
@@ -58,6 +59,7 @@ export const createScriptVersionSchema = z.object({
 export const createScriptCommentSchema = z.object({
   blockId: z.string().trim().min(1).max(120),
   body: z.string().trim().min(1).max(2000),
+  mentions: mentionsSchema,
 });
 
 export const approveScriptSchema = z.object({
