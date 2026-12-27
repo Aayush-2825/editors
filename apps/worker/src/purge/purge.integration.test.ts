@@ -218,7 +218,7 @@ describe("the purge", () => {
     await handle.db.update(projects).set(expired()).where(eq(projects.id, "p"));
     await video("d", [["v-kept", undefined]], {}, "p");
     await handle.db.insert(scripts).values({ id: "s", workspaceId: "a", projectId: "p", title: "Reviewed" });
-    await handle.db.insert(scriptVersions).values({ id: "sv", workspaceId: "a", scriptId: "s", versionNumber: 1, label: "v1" });
+    await handle.db.insert(scriptVersions).values({ id: "sv", workspaceId: "a", scriptId: "s", versionNumber: 1, title: "S", label: "v1" });
     await handle.db.insert(reviewRequests).values({
       id: uuid(900), workspaceId: "a", projectId: "p", subjectKind: "script_version", scriptId: "s", scriptVersionId: "sv",
       stage: "internal", status: "approved", statusBefore: "draft", requestedBy: "u",
@@ -235,7 +235,7 @@ describe("the purge", () => {
   it("keeps a project that holds nothing but a reviewed script, and asks for no object to go", async () => {
     await handle.db.update(projects).set(expired()).where(eq(projects.id, "p"));
     await handle.db.insert(scripts).values({ id: "s", workspaceId: "a", projectId: "p", title: "Reviewed" });
-    await handle.db.insert(scriptVersions).values({ id: "sv", workspaceId: "a", scriptId: "s", versionNumber: 1, label: "v1" });
+    await handle.db.insert(scriptVersions).values({ id: "sv", workspaceId: "a", scriptId: "s", versionNumber: 1, title: "S", label: "v1" });
     await handle.db.insert(reviewRequests).values({
       id: uuid(901), workspaceId: "a", projectId: "p", subjectKind: "script_version", scriptId: "s", scriptVersionId: "sv",
       stage: "internal", status: "cancelled", statusBefore: "draft", requestedBy: "u", closedAt: new Date(),

@@ -46,7 +46,7 @@ async function script(set: Partial<Script> = {}) {
 
 async function version(scriptId: string, versionNumber: number, set: Partial<Version> = {}) {
   const id = randomUUID();
-  await repo.insert(scriptVersions).values({ id, scriptId, versionNumber, label: `v${versionNumber}`, content: [], createdByUserId: ids.writer, ...set } as Version);
+  await repo.insert(scriptVersions).values({ id, scriptId, versionNumber, title: "Opening", label: `v${versionNumber}`, content: [], createdByUserId: ids.writer, ...set } as Version);
   return id;
 }
 

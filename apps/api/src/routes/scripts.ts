@@ -41,6 +41,7 @@ import {
   scriptDiffQuerySchema,
   scriptRowVersionSchema,
   scriptsQuerySchema,
+  strippedScriptBlocks,
   updateScriptSchema,
   updateVideoVisibilitySchema,
   type ScriptBlock,
@@ -116,6 +117,8 @@ const versionListColumns = {
   id: scriptVersions.id,
   scriptId: scriptVersions.scriptId,
   versionNumber: scriptVersions.versionNumber,
+  /** What the script was called then, and what those outside read. */
+  title: scriptVersions.title,
   label: scriptVersions.label,
   reason: scriptVersions.reason,
   /** Published by a person, not a copy kept before a restore: only such a one can be reviewed or shown. */
@@ -322,7 +325,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       // Asked before the lock is taken: the live server stores under the same one.
       const snapshot = await live.read(scriptId);
       const version = await scriptCommands.publish(repo, caller, scriptId, { ...snapshot, ...request.body });
-      return reply.status(201).send({ version: wireOf(scriptVersionColumns, version) });
+      return reply.status(201).send({ version: wireOf(scriptVersionColumns, version), strippedBlockCount: strippedScriptBlocks(snapshot.content) });
     });
 
     app.post(

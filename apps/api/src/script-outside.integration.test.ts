@@ -138,6 +138,39 @@ describe("what a client opens", () => {
     expect(json(await open("client", asked.versionId)).version).toMatchObject({ reviewStatus: "changes_requested", openRequest: null });
   });
 
+  it("the name it was published under, however the script is called by now", async () => {
+    const w = await shown({ title: "Spring film" });
+    const requestId = await openOnScript(w, "pm", { stage: "client", reviewers: [{ userId: ids.client }] });
+    const { token } = await scriptLink(w.scriptId);
+    const outside = async () => {
+      const inbox = json(await as("client", "GET", "/inbox?tab=needs_review&limit=100")).items as { id: string; title: string }[];
+      const list = (await portal("client", "?limit=100")).scripts;
+      return [
+        await open("client", w.versionId), await new Browser().view(token),
+        list.filter(({ id }) => id === w.versionId), inbox.filter(({ id }) => id === requestId),
+      ].map((answer) => ("body" in answer ? answer.body : JSON.stringify(answer)));
+    };
+    const before = await outside();
+    for (const answer of before) expect(answer).toContain("Spring film");
+    const renamed = await as("pm", "PATCH", `/scripts/${w.scriptId}`, { title: "SECRET working name" });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    expect(await outside()).toEqual(before);
+    // The team sees both.
+    expect(json(await open("pm", w.versionId)).version).toMatchObject({ title: "Spring film" });
+    expect(json(await as("pm", "GET", `/scripts/${w.scriptId}`)).script).toMatchObject({ title: "SECRET working name" });
+  });
+
+  it("two versions each under the name of their own", async () => {
+    const w = await shown({ title: "First name" });
+    const second = await addVersion(w.scriptId, 2, { ...SHOWN, title: "Second name" });
+    await handle.db.update(scripts).set({ title: "SECRET third" }).where(eq(scripts.id, w.scriptId));
+    const named = async (id: string) => json(await open("client", id)).version.title;
+    expect([await named(w.versionId), await named(second)]).toEqual(["First name", "Second name"]);
+    const { token } = await scriptLink(w.scriptId);
+    expect(json(await new Browser().view(token)).script.version).toMatchObject({ id: second, title: "Second name" });
+    expect((await portal("client", "?limit=100")).scripts.find(({ id }) => id === second)).toMatchObject({ title: "Second name" });
+  });
+
   it("the team gets the answer it always got", async () => {
     const w = await shown();
     const { version, videos } = json(await open("pm", w.versionId));

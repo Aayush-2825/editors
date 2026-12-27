@@ -389,6 +389,7 @@ describe("chat and scripts stay inside the caller's projects", () => {
       workspaceId: "a",
       scriptId: "script-other",
       versionNumber: 1,
+      title: "Other",
       label: "v1",
     });
     await db.insert(comments).values({

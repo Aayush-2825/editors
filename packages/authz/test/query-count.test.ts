@@ -229,7 +229,7 @@ describe("constant query count", () => {
     const seed = createRepository(database.migrator.db).systemScope(WS, "test fixtures");
     await seed.insert(scripts).values(scriptIds.map((id) => ({ id, projectId: "p-1", title: id })));
     await seed.insert(scriptVersions).values(
-      scriptIds.map((scriptId) => ({ id: `${scriptId}-v`, scriptId, versionNumber: 1, label: "v1", content: [] })),
+      scriptIds.map((scriptId) => ({ id: `${scriptId}-v`, scriptId, versionNumber: 1, title: scriptId, label: "v1", content: [] })),
     );
     await seed.insert(comments).values(
       scriptIds.map((scriptId) => ({

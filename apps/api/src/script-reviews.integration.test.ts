@@ -448,6 +448,18 @@ describe("telling people", () => {
     expect(JSON.stringify(mails)).not.toMatch(/in_review|internal/);
   });
 
+  it("a mail and a notice call the version what it was published as", async () => {
+    const w = await scriptWorld({ title: "Published name" });
+    const requestId = await openOnScript(w, "pm", { stage: "client", reviewers: seat("client"), makeClientVisible: true });
+    await handle.db.update(scripts).set({ title: "Working name" }).where(eq(scripts.id, w.scriptId));
+    const mails: { subject: string; body: string }[] = [];
+    await runEmail(handle, [requestId], async (mail) => (mails.push(mail as never), {}));
+    await runInbox(handle, [requestId]);
+    expect(mails).toEqual([expect.objectContaining({ subject: "Review requested: Published name", body: "pm asked you to review the script Published name v1." })]);
+    expect((await newest("client", requestId)).map(({ title }) => title)).toEqual(["Review requested: Published name"]);
+    expect(json(await as("pm", "GET", `/script-versions/${w.versionId}`)).version.openRequest.subject.title).toBe("Published name");
+  });
+
   it("whoever lost the script is told nothing of it", async () => {
     const w = await scriptWorld({ title: "Secret", visibility: "restricted", createdByUserId: ids.pm });
     const requestId = await openOnScript(w, "pm", { reviewers: seat("pm2") });

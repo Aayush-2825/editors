@@ -35,7 +35,6 @@ import {
   reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
-  scripts,
   scriptVersions,
   shareLinks,
   tasks,
@@ -124,9 +123,9 @@ async function loadFacts(repo: ScopedRepository, ref: ReviewRef): Promise<Review
   const [row] =
     "scriptVersionId" in ref
       ? await repo
-          .select({ name: scripts.title, versionNumber: scriptVersions.versionNumber, uploadedBy: scriptVersions.createdByUserId })
+          // What it was published as: a client reads this.
+          .select({ name: scriptVersions.title, versionNumber: scriptVersions.versionNumber, uploadedBy: scriptVersions.createdByUserId })
           .from(scriptVersions)
-          .innerJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
           .where(eq(scriptVersions.id, ref.scriptVersionId))
           .limit(1)
       : await repo

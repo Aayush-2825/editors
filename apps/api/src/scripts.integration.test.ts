@@ -69,7 +69,7 @@ const auditOf = async (id: string) =>
 const makeReviewed = async (values: Partial<typeof scripts.$inferInsert> = {}) => {
   const id = await makeScript({ projectId: "p-in", createdByUserId: userIds.writer, ...values });
   const versionId = randomUUID();
-  await handle.db.insert(scriptVersions).values({ id: versionId, workspaceId: "a", scriptId: id, versionNumber: 1, label: "v1", content: [] });
+  await handle.db.insert(scriptVersions).values({ id: versionId, workspaceId: "a", scriptId: id, versionNumber: 1, title: "Pilot", label: "v1", content: [] });
   await handle.db.insert(reviewRequests).values({
     id: randomUUID(), workspaceId: "a", projectId: "p-in", subjectKind: "script_version", scriptId: id, scriptVersionId: versionId,
     stage: "internal", status: "approved", statusBefore: "draft", requestedBy: userIds.pm,
@@ -147,7 +147,7 @@ describe("who sees which script (SCRIPTS-V2 §3)", () => {
 
   it("a hidden script answers every route as an unknown one does", async () => {
     const hidden = await makeScript({ visibility: "restricted" });
-    await handle.db.insert(scriptVersions).values({ id: "hidden-version", workspaceId: "a", scriptId: hidden, versionNumber: 1, label: "v1", content: [] });
+    await handle.db.insert(scriptVersions).values({ id: "hidden-version", workspaceId: "a", scriptId: hidden, versionNumber: 1, title: "Pilot", label: "v1", content: [] });
     const routes = (script: string, version: string): [Who, "GET" | "POST" | "PATCH" | "PUT" | "DELETE", string, object?][] => [
       ["writer", "GET", `/scripts/${script}`],
       ["writer", "PATCH", `/scripts/${script}`, { title: "Taken" }],
@@ -278,6 +278,30 @@ describe("versions", () => {
     expect(await auditOf(id)).toEqual([{ action: "script.version_published", actorUserId: userIds.writer, metadata: { versionId: expect.any(String), versionNumber: 1 } }]);
   });
 
+  it("each keeps the name its script had when it was published", async () => {
+    const id = await makeScript({ title: "Pilot" });
+    const publish = () => as("writer", "POST", `/scripts/${id}/versions`, { label: "Take" });
+    // Renamed while the live server was being asked: what counts is the name under the lock.
+    live.read.mockImplementationOnce(async () => {
+      await handle.db.update(scripts).set({ title: "Pilot, cut down" }).where(eq(scripts.id, id));
+      return snapshotOf(block("b1", "One"));
+    });
+    await publish();
+    expect((await as("writer", "PATCH", `/scripts/${id}`, { title: "Series opener" })).statusCode).toBe(200);
+    await publish();
+    expect((await versionsOf(id)).map(({ versionNumber, title }) => [versionNumber, title])).toEqual([[1, "Pilot, cut down"], [2, "Series opener"]]);
+    const { versions } = (await as("editor", "GET", `/scripts/${id}/versions`)).json() as { versions: { title: string }[] };
+    expect(versions.map(({ title }) => title)).toEqual(["Series opener", "Pilot, cut down"]);
+  });
+
+  it("publishing tells the team how many blocks nobody outside will get", async () => {
+    const id = await makeScript();
+    const card: ScriptBlock = { id: "task", type: "taskReference", props: { taskId: "t" }, children: [block("under", "Below the card")] };
+    live.read.mockResolvedValueOnce(snapshotOf(block("b1", "Text"), card));
+    expect((await as("writer", "POST", `/scripts/${id}/versions`, { label: "Card" })).json()).toMatchObject({ strippedBlockCount: 2 });
+    expect((await as("writer", "POST", `/scripts/${id}/versions`, { label: "Text" })).json()).toMatchObject({ strippedBlockCount: 0 });
+  });
+
   it("two at once are two numbers", async () => {
     const id = await makeScript();
     const made = await Promise.all(Array.from({ length: 6 }, (_, n) => as(n % 2 ? "pm" : "writer", "POST", `/scripts/${id}/versions`, { label: `Take ${n}` })));
@@ -307,7 +331,7 @@ describe("versions", () => {
       live.read.mockResolvedValueOnce(snapshotOf(...blocks));
       await as("writer", "POST", `/scripts/${id}/versions`, { label: "Take" });
     }
-    await handle.db.insert(scriptVersions).values({ id: `old-${id}`, workspaceId: "a", scriptId: id, versionNumber: 3, label: "Old", reason: "restore", plainText: "Cold open\nCut", createdAt: new Date(Date.now() + 1_000) });
+    await handle.db.insert(scriptVersions).values({ id: `old-${id}`, workspaceId: "a", scriptId: id, versionNumber: 3, title: "Pilot", label: "Old", reason: "restore", plainText: "Cold open\nCut", createdAt: new Date(Date.now() + 1_000) });
     type Listed = { versions: { id: string; versionNumber: number; isPublished: boolean; plainText?: string }[]; nextCursor: string | null };
     const first = (await as("editor", "GET", `/scripts/${id}/versions?limit=2`)).json() as Listed;
     const second = (await as("editor", "GET", `/scripts/${id}/versions?limit=2&cursor=${first.nextCursor}`)).json() as Listed;
@@ -436,7 +460,7 @@ describe("comments beside the text (SV5)", () => {
   it("the list has the draft's own, oldest first: none deleted, none on a published version", async () => {
     const script = await makeScript({ visibility: "workspace" });
     const versionId = randomUUID();
-    await handle.db.insert(scriptVersions).values({ id: versionId, workspaceId: "a", scriptId: script, versionNumber: 1, label: "v1", content: [] });
+    await handle.db.insert(scriptVersions).values({ id: versionId, workspaceId: "a", scriptId: script, versionNumber: 1, title: "Pilot", label: "v1", content: [] });
     const base = { workspaceId: "a", scriptId: script, scriptBlockId: "b1", authorUserId: userIds.pm, body: {}, audience: "internal" as const };
     const [second, first, gone, onVersion] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
     await handle.db.insert(comments).values([
@@ -467,7 +491,7 @@ describe("comments beside the text (SV5)", () => {
   it("one on a published version is not the draft's to resolve", async () => {
     const script = await makeScript({ visibility: "workspace" });
     const [versionId, onVersion] = [randomUUID(), randomUUID()];
-    await handle.db.insert(scriptVersions).values({ id: versionId, workspaceId: "a", scriptId: script, versionNumber: 1, label: "v1", content: [] });
+    await handle.db.insert(scriptVersions).values({ id: versionId, workspaceId: "a", scriptId: script, versionNumber: 1, title: "Pilot", label: "v1", content: [] });
     await handle.db.insert(comments).values({ id: onVersion, workspaceId: "a", scriptId: script, scriptVersionId: versionId, scriptBlockId: "b1", authorUserId: userIds.pm, body: {}, plainText: "x", audience: "internal" });
     expect(statusAnd(await as("pm", "PATCH", `/scripts/${script}/comments/${onVersion}/resolve`))).toEqual([404, "COMMENT_NOT_FOUND"]);
     expect((await row(onVersion)).resolvedAt).toBeNull();

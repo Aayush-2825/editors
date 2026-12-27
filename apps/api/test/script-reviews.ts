@@ -13,8 +13,9 @@ type Version = Partial<typeof scriptVersions.$inferInsert>;
 
 export async function addVersion(scriptId: string, versionNumber: number, set: Version = {}) {
   const id = randomUUID();
+  const { title } = await scriptRow(scriptId);
   await handle.db.insert(scriptVersions).values({
-    id, workspaceId: "a", scriptId, versionNumber, label: `Draft ${versionNumber}`, content: [], createdByUserId: ids.writer, ...set,
+    id, workspaceId: "a", scriptId, versionNumber, title, label: `Draft ${versionNumber}`, content: [], createdByUserId: ids.writer, ...set,
   });
   return id;
 }

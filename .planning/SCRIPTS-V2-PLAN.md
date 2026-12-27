@@ -80,7 +80,7 @@ Migrations from `drizzle-kit generate`, next free numbers; composite `ON DELETE 
 | Table | Change |
 |---|---|
 | `scripts` | version columns (`row_version`, `event_seq`); `yjs_state_bin bytea` beside the base64 text (read new, fall back to old; the old column is dropped in a later migration with an explicit yes); `deleted_at`, `archived_at`; unique `(workspace_id, project_id, id)` |
-| `script_versions` | unique `(script_id, version_number)`; unique `(workspace_id, script_id, id)`; `content jsonb` (the document as blocks, for diffs, export and read-only views); `review_status`, default `draft`; `is_client_visible`, `client_download_enabled`, default false; version columns |
+| `script_versions` | unique `(script_id, version_number)`; unique `(workspace_id, script_id, id)`; `title`, what the script was called then; `content jsonb` (the document as blocks, for diffs, export and read-only views); `review_status`, default `draft`; `is_client_visible`, `client_download_enabled`, default false; version columns |
 | `script_members` **new** | `(workspace_id, script_id, user_id)` primary key with composite FKs; replaces `allowed_user_ids` |
 
 Preflight (0 expected for the second; a non-zero first count is repaired by renumbering in creation order, which is not destructive and is listed in the PR):
@@ -111,7 +111,7 @@ SELECT count(*) FROM scripts s, jsonb_array_elements_text(s.allowed_user_ids) u
 - SV6: `script_block_tasks` **new**: `(script_id, block_id, task_id)` unique, composite FKs, cascade. Storyboard frames hold their own link (`storyboard_frames.script_block_id`).
 - SV7: `share_links.script_id`, scope type `script`, changed scope `CHECK`.
 
-**New schema objects, complete list:** tables `script_members`, `script_templates`, `script_block_tasks`; on `scripts`: `row_version`, `event_seq`, `yjs_state_bin`, `deleted_at`, `archived_at`, `production_status`, `idea_position`, `target_platform`, `hook`, `target_duration_seconds`, one unique; on `script_versions`: `content`, `review_status`, `is_client_visible`, `client_download_enabled`, `row_version`, `event_seq`, two uniques; `share_links.script_id` with its FK and changed `CHECK`s; and the RG2 objects listed in STORYBOARDS-PLAN.
+**New schema objects, complete list:** tables `script_members`, `script_templates`, `script_block_tasks`; on `scripts`: `row_version`, `event_seq`, `yjs_state_bin`, `deleted_at`, `archived_at`, `production_status`, `idea_position`, `target_platform`, `hook`, `target_duration_seconds`, one unique; on `script_versions`: `title`, `content`, `review_status`, `is_client_visible`, `client_download_enabled`, `row_version`, `event_seq`, two uniques; `share_links.script_id` with its FK and changed `CHECK`s; and the RG2 objects listed in STORYBOARDS-PLAN.
 
 ---
 
@@ -155,7 +155,8 @@ The rule lives in SQL (`scriptViewCondition`), used by the list, every read, the
 - Clients and guests see a **published, client-visible version** as a read-only document, with client-audience comments. Never the live draft, its name if the published title differs, ideas, team comments, other versions, production status, or who is editing.
 - In an external version, reference blocks (task, asset, video) appear only when the viewer may open the target; else the block is **removed from the response**, not shown as "restricted".
 - **As built (P4-A, W6):** what leaves the team is an allow-list, `outsideScriptBlocks` in `packages/shared`: text blocks, tables, sections (title and seconds, never the notes) and videos by id. Every other block goes with whatever stands below it, so a new kind of block stays inside until it is added there. A client keeps a video block when they may open that video and that version; a guest keeps none, because the link opens the script alone. A video block from before ids is removed.
-- **As built, the name:** a version does not store the title it was published under, so clients and guests read the script's present title, on its page as in the Inbox and the mails. Renaming a script renames it for them.
+- **As built, the name:** `script_versions.title` is what the script was called when the version was made, read under the lock that numbers it. Clients and guests read that and never the script's present title: on the version's page, in the portal's list, through a link, in the Inbox and in mails and notices. Renaming a script changes nothing for them until the next version. A version from before 0027 took its script's title at the migration. The team reads both.
+- **As built, what is left out:** publishing answers the team with `strippedBlockCount`, the blocks no client or guest will get, with what stands below them. A video that some of them may open is not counted.
 - Presence (names, cursors) is visible to people with the document open, so staff only.
 - Staff who cannot see a referenced object get `{ available: false }` for it: no title, no status, no type.
 - Titles and headings of a converted script become task titles; project staff can then read those words. The convert dialog says so.

@@ -42,6 +42,7 @@ import {
   reviewRequestReviewers,
   reviewRequests,
   scripts,
+  scriptVersions,
   users,
   workspaceMembers,
   type ScopedRepository,
@@ -114,11 +115,11 @@ const requestRef = (row: Pick<RequestRow, "id" | "status" | "rowVersion">) => ({
 /** The staff projection of one request with its seats (§5.10). Never sent to clients. */
 export async function loadRequestView(tx: ScopedRepository, requestId: string): Promise<AnyReviewRequestView> {
   const [row] = await tx
-    .select({ request: reviewRequests, requesterName: users.name, videoName: deliverables.name, scriptTitle: scripts.title })
+    .select({ request: reviewRequests, requesterName: users.name, videoName: deliverables.name, scriptTitle: scriptVersions.title })
     .from(reviewRequests)
     .innerJoin(users, eq(users.id, reviewRequests.requestedBy))
     .leftJoin(deliverables, eq(deliverables.id, reviewRequests.deliverableId))
-    .leftJoin(scripts, eq(scripts.id, reviewRequests.scriptId))
+    .leftJoin(scriptVersions, eq(scriptVersions.id, reviewRequests.scriptVersionId))
     .where(eq(reviewRequests.id, requestId))
     .limit(1);
   if (!row) throw notFound("Review request");

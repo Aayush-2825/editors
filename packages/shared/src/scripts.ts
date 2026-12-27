@@ -127,6 +127,10 @@ export function outsideScriptBlocks(blocks: readonly ScriptBlock[], mayOpen: (vi
   });
 }
 
+/** How many blocks no client or guest will get, whoever they are. A video some of them may open is not counted. */
+export const strippedScriptBlocks = (blocks: readonly ScriptBlock[]): number =>
+  [...eachScriptBlock(blocks)].length - [...eachScriptBlock(outsideScriptBlocks(blocks, () => true))].length;
+
 /* The API. */
 
 /**

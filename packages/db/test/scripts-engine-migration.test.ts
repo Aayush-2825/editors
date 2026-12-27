@@ -109,6 +109,18 @@ describe("old rows", () => {
     ]);
   });
 
+  it("a version is called what its script is called, and one made from now on has to say", async () => {
+    const rows = await q("select v.id, v.title from script_versions v order by v.id");
+    expect(rows.map((r) => [r.id, r.title])).toEqual([
+      ["sv-a1", "A"], ["sv-a2", "A"], ["sv-a3", "A"], ["sv-a4", "A"], ["sv-b1", "B"], ["sv-x1", "A2"], ["sv-x2", "A2"],
+    ]);
+    const version = { id: randomUUID(), workspace_id: "a", script_id: "s-a", version_number: 20, label: "v" };
+    await expect(insert("script_versions", version)).rejects.toMatchObject({ code: "23502", column: "title" });
+    // Renaming the script leaves them as they are.
+    await q("update scripts set title = 'Renamed' where id = 's-b'");
+    expect(await q("select title from script_versions where id = 'sv-b1'")).toEqual([{ title: "B" }]);
+  });
+
   it("the people named on a script become rows, once each, and only members", async () => {
     expect(await q("select workspace_id, script_id, user_id from script_members")).toEqual([{ workspace_id: "a", script_id: "s-a", user_id: "u2" }]);
     // The old list stays until a later migration drops it.
@@ -151,7 +163,7 @@ describe("scripts and their versions", () => {
   });
 
   it("a number is given once per script, and a status is one of the six", async () => {
-    const version = (over: Record<string, unknown>) => insert("script_versions", { id: randomUUID(), workspace_id: "a", script_id: "s-a", label: "v", ...over });
+    const version = (over: Record<string, unknown>) => insert("script_versions", { id: randomUUID(), workspace_id: "a", script_id: "s-a", label: "v", title: "A", ...over });
     await refused(version({ version_number: 4 }), "23505", "script_versions_script_number_key");
     await refused(version({ version_number: 9, review_status: "filmed" }), "23514", "script_versions_review_status_check");
   });

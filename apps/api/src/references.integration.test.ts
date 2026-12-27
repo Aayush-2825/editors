@@ -49,7 +49,7 @@ async function fill(project: string, mark: string) {
   await db.update(deliverables).set({ currentVersionId: `${id("cut")}-2` }).where(eq(deliverables.id, id("video")));
   await db.insert(scripts).values({ id: id("script"), workspaceId: "a", projectId: project, visibility: "project", title: `${mark} script`, plainText: `${mark} words` });
   await db.insert(scriptVersions).values({
-    id: id("take"), workspaceId: "a", scriptId: id("script"), versionNumber: 1, label: `${mark} take`,
+    id: id("take"), workspaceId: "a", scriptId: id("script"), versionNumber: 1, title: `${mark} take`, label: `${mark} take`,
     content: [{ id: "b1", type: "paragraph", props: {}, children: [{ id: "b2", type: "paragraph", props: {}, children: [], content: [{ type: "text", text: `${mark} line`, styles: {} }] }] }],
   });
 }

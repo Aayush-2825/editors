@@ -1,5 +1,5 @@
 {
-  "id": "33e5d587-a5a4-4157-a922-a52974d154ed",
+  "id": "88b45ded-a964-46ed-90a8-787fa3c787a7",
   "prevId": "4a3bb0d2-394c-4793-90d0-74dcd76fdc2e",
   "version": "7",
   "dialect": "postgresql",
@@ -8775,6 +8775,12 @@
         "version_number": {
           "name": "version_number",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },

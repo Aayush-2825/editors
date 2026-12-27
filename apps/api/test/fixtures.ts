@@ -256,6 +256,7 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     workspaceId: ws,
     scriptId: `script-${ws}`,
     versionNumber: 1,
+    title: `${mark} draft`,
     label: `${mark} draft`,
   });
   await db.insert(comments).values({

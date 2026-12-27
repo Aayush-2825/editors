@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { outsideScriptBlocks, type ScriptBlock, type ScriptReference } from "./scripts.js";
+import { outsideScriptBlocks, strippedScriptBlocks, type ScriptBlock, type ScriptReference } from "./scripts.js";
 
 const words = (text: string) => [{ type: "text" as const, text, styles: { bold: true } }];
 const block = (id: string, type: string, over: Partial<ScriptBlock> = {}): ScriptBlock => ({ id, type, props: {}, children: [], ...over });
@@ -57,6 +57,15 @@ describe("a version as a client or guest reads it", () => {
       { blockId: "1", kind: "deliverable", id: "open", versionId: "v1" },
       { blockId: "2", kind: "deliverable", id: "closed" },
     ]);
+  });
+
+  it("counts what no reader outside gets, with what stands below it, and not a video some of them may open", () => {
+    const text = block("p", "paragraph", { content: words("Kept") });
+    const under = (type: string, props = {}) => block(type, type, { props, children: [block(`${type}-1`, "paragraph"), block(`${type}-2`, "paragraph")] });
+    expect(strippedScriptBlocks([text])).toBe(0);
+    expect(strippedScriptBlocks([text, under("taskReference"), under("videoEmbed", { deliverableId: "d" })])).toBe(3);
+    // One from before blocks held ids is nobody's to open.
+    expect(strippedScriptBlocks([block("old", "videoEmbed")])).toBe(1);
   });
 
   it("a removed block takes what stands below it along, and nothing else", () => {

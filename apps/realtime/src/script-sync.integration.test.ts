@@ -502,7 +502,7 @@ const versionOf = async (text: string, scriptId = ids.script, workspaceId = ids.
   const last = await database.migrator.db.select({ n: scriptVersions.versionNumber }).from(scriptVersions).where(eq(scriptVersions.scriptId, scriptId));
   const id = randomUUID();
   await database.migrator.db.insert(scriptVersions).values({
-    id, workspaceId, scriptId, versionNumber: Math.max(0, ...last.map(({ n }) => n)) + 1, label: "Kept",
+    id, workspaceId, scriptId, versionNumber: Math.max(0, ...last.map(({ n }) => n)) + 1, title: "Kept", label: "Kept",
     yjsState: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64"), plainText: text,
   });
   return id;

@@ -143,6 +143,7 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
       id: v.id,
       scriptId: v.scriptId,
       versionNumber: n + 1,
+      title: `Script ${v.scriptId}`,
       label: v.id,
       // A snapshot has the reason `restore`; only publishing writes `content` with `manual`.
       reason: v.published ? ("manual" as const) : ("restore" as const),
@@ -234,7 +235,7 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
   });
 
   await rival.insert(scripts).values({ id: "s-rival", title: "Rival script" });
-  await rival.insert(scriptVersions).values({ id: "sv-rival", scriptId: "s-rival", versionNumber: 1, label: "v1", content: [], isClientVisible: true });
+  await rival.insert(scriptVersions).values({ id: "sv-rival", scriptId: "s-rival", versionNumber: 1, title: "Rival", label: "v1", content: [], isClientVisible: true });
 
   return database;
 }

@@ -147,7 +147,7 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
         scriptId: scripts.id,
         scriptVersionId: scriptVersions.id,
         scriptNumber: scriptVersions.versionNumber,
-        scriptTitle: scripts.title,
+        scriptTitle: scriptVersions.title,
         projectId: projects.id,
         projectName: projects.name,
         cursorKey: keys.key,

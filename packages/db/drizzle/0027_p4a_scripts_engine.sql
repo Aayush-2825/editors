@@ -47,6 +47,10 @@ ALTER TABLE "comments" ADD COLUMN "script_block_id" text;--> statement-breakpoin
 ALTER TABLE "review_requests" ADD COLUMN "subject_kind" text DEFAULT 'version' NOT NULL;--> statement-breakpoint
 ALTER TABLE "review_requests" ADD COLUMN "script_id" text;--> statement-breakpoint
 ALTER TABLE "review_requests" ADD COLUMN "script_version_id" text;--> statement-breakpoint
+-- What each version was called was never kept, so an old one takes its script's name of today.
+ALTER TABLE "script_versions" ADD COLUMN "title" text;--> statement-breakpoint
+UPDATE "script_versions" v SET "title" = s."title" FROM "scripts" s WHERE s."id" = v."script_id";--> statement-breakpoint
+ALTER TABLE "script_versions" ALTER COLUMN "title" SET NOT NULL;--> statement-breakpoint
 ALTER TABLE "script_versions" ADD COLUMN "content" jsonb;--> statement-breakpoint
 ALTER TABLE "script_versions" ADD COLUMN "review_status" text DEFAULT 'draft' NOT NULL;--> statement-breakpoint
 ALTER TABLE "script_versions" ADD COLUMN "is_client_visible" boolean DEFAULT false NOT NULL;--> statement-breakpoint

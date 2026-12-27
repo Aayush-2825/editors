@@ -105,7 +105,7 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
       ? await repo
           .select({
             id: scriptVersions.id,
-            title: scripts.title,
+            title: scriptVersions.title,
             projectId: scripts.projectId,
             versionNumber: scriptVersions.versionNumber,
             reviewStatus: scriptVersions.reviewStatus,

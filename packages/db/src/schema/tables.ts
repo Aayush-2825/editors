@@ -1770,6 +1770,8 @@ export const scriptVersions = pgTable(
       .notNull()
       .references(() => scripts.id, { onDelete: "cascade" }),
     versionNumber: integer("version_number").notNull(),
+    /** What the script was called when this was made: a later name of it is not for those outside. */
+    title: text("title").notNull(),
     label: text("label").notNull(),
     reason: text("reason").$type<ScriptVersionReason>().notNull().default("manual"),
     yjsState: text("yjs_state"),

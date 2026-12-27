@@ -412,7 +412,7 @@ describe("a list of script reviews holds exactly what `view` allows (`visibleScr
             for (const isClientVisible of [false, true])
               for (const reason of ["manual", "restore"] as const) {
                 const [versionId, id] = [randomUUID(), randomUUID()];
-                await seed.insert(scriptVersions).values({ id: versionId, scriptId, versionNumber: ++versionNumber, label: "Draft", content: [], reason, isClientVisible });
+                await seed.insert(scriptVersions).values({ id: versionId, scriptId, versionNumber: ++versionNumber, title: "S", label: "Draft", content: [], reason, isClientVisible });
                 await seed.insert(reviewRequests).values({
                   id, projectId, subjectKind: "script_version", scriptId, scriptVersionId: versionId, stage, statusBefore: "draft", requestedBy: IDS.pm,
                 });
