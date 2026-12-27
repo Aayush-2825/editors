@@ -327,6 +327,8 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "POST /api/v1/share/:token/versions/:versionId/comments",
       "POST /api/v1/share/:token/script-versions/:versionId/comments",
       "POST /api/v1/share/:token/storyboard-versions/:versionId/comments",
+      "POST /api/v1/share/:token/storyboard-versions/:versionId/exports",
+      "GET /api/v1/share/:token/storyboard-exports/:exportId",
       "POST /api/v1/share/:token/review-requests/:requestId/decisions",
       "GET /api/v1/share/:token/versions/:versionId/download",
     ],
@@ -516,6 +518,9 @@ describe("allowlisted routes", () => {
       ["GET", `${base}/hls/version-b/720p.m3u8`],
       ["POST", `${base}/versions/version-b/comments`, { body: "x", frame: 0 }],
       ["POST", `${base}/script-versions/script-version-b/comments`, { body: "x" }],
+      ["POST", `${base}/storyboard-versions/${BOARD_VERSION_B}/comments`, { body: "x" }],
+      ["POST", `${base}/storyboard-versions/${BOARD_VERSION_B}/exports`, { layout: 4 }],
+      ["GET", `${base}/storyboard-exports/${EXPORT_B}`],
       ["GET", `${base}/versions/version-b/download`],
     ];
     for (const [method, url, payload] of attempts) {

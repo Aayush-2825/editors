@@ -24,3 +24,5 @@ export const STORYBOARD_IMAGE_DISPLAY_PX = 1600;
 export const STORYBOARD_IMAGE_THUMB_PX = 320;
 /** An export is a copy to take away, not stored work. */
 export const STORYBOARD_EXPORT_HOURS = 24;
+/** PDFs one requester may have waiting on one board; a guest is counted by their link, not their session. */
+export const STORYBOARD_EXPORT_PENDING_MAX = 3;

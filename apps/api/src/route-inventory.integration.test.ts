@@ -74,6 +74,8 @@ const PUBLIC = [
   `POST ${SHARE}/versions/:versionId/comments`,
   `POST ${SHARE}/script-versions/:versionId/comments`,
   `POST ${SHARE}/storyboard-versions/:versionId/comments`,
+  `POST ${SHARE}/storyboard-versions/:versionId/exports`,
+  `GET ${SHARE}/storyboard-exports/:exportId`,
   // A guest decision needs the code entered in this session (D10).
   `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
@@ -554,6 +556,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   [`POST ${SHARE}/guest`]: "a link behind a passcode cannot be looked at without it",
   [`POST ${SHARE}/verification`]: "signs in, like a session",
   [`POST ${SHARE}/verification/confirm`]: "signs in, like a session",
+  [`POST ${SHARE}/storyboard-versions/:versionId/exports`]: "taking one's data out stays open",
   "POST /api/v1/notifications/unsubscribe/:token": "the reader's own notices",
   "POST /api/v1/webhooks/billing/:provider": "a payment lifts the lock",
 };

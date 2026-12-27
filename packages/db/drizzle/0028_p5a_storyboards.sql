@@ -8,9 +8,12 @@ CREATE TABLE "storyboard_exports" (
 	"status" text DEFAULT 'pending' NOT NULL,
 	"object_key" text,
 	"requested_by_id" text,
+	"share_link_id" text,
+	"guest_session_id" text,
 	"expires_at" timestamp with time zone NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "storyboard_exports_id_uuid_check" CHECK ("storyboard_exports"."id" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+	CONSTRAINT "storyboard_exports_guest_check" CHECK (num_nonnulls("storyboard_exports"."share_link_id", "storyboard_exports"."guest_session_id") IN (0, 2) AND ("storyboard_exports"."guest_session_id" IS NULL OR ("storyboard_exports"."requested_by_id" IS NULL AND "storyboard_exports"."audience" = 'client'))),
 	CONSTRAINT "storyboard_exports_audience_check" CHECK ("storyboard_exports"."audience" IN ('internal', 'client')),
 	CONSTRAINT "storyboard_exports_layout_check" CHECK ("storyboard_exports"."layout" IN (1, 4, 6)),
 	CONSTRAINT "storyboard_exports_status_check" CHECK ("storyboard_exports"."status" IN ('pending', 'ready', 'failed'))
@@ -101,7 +104,9 @@ CREATE TABLE "storyboard_versions" (
 	CONSTRAINT "storyboard_versions_ws_id_key" UNIQUE("workspace_id","id"),
 	CONSTRAINT "storyboard_versions_ws_board_id_key" UNIQUE("workspace_id","storyboard_id","id"),
 	CONSTRAINT "storyboard_versions_id_uuid_check" CHECK ("storyboard_versions"."id" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
-	CONSTRAINT "storyboard_versions_label_check" CHECK (char_length("storyboard_versions"."label") <= 200),
+	CONSTRAINT "storyboard_versions_label_check" CHECK (char_length(btrim("storyboard_versions"."label")) >= 1 AND char_length("storyboard_versions"."label") <= 200),
+	CONSTRAINT "storyboard_versions_title_check" CHECK (char_length(btrim("storyboard_versions"."title")) BETWEEN 1 AND 200),
+	CONSTRAINT "storyboard_versions_aspect_ratio_check" CHECK ("storyboard_versions"."aspect_ratio" IN ('16:9', '9:16', '1:1', '4:5')),
 	CONSTRAINT "storyboard_versions_review_status_check" CHECK ("storyboard_versions"."review_status" IN ('draft', 'in_review', 'changes_requested', 'internal_approved', 'approved', 'superseded'))
 );
 --> statement-breakpoint
@@ -140,11 +145,13 @@ ALTER TABLE "comments" ADD COLUMN "storyboard_frame_id" text;--> statement-break
 ALTER TABLE "review_requests" ADD COLUMN "storyboard_id" text;--> statement-breakpoint
 ALTER TABLE "review_requests" ADD COLUMN "storyboard_version_id" text;--> statement-breakpoint
 ALTER TABLE "share_links" ADD COLUMN "storyboard_id" text;--> statement-breakpoint
--- The unique key stands before the foreign key that points at it; drizzle-kit put it after.
+-- The unique keys stand before the foreign keys that point at them; drizzle-kit put them after.
 ALTER TABLE "comments" ADD CONSTRAINT "comments_ws_storyboard_id_id_key" UNIQUE("workspace_id","storyboard_id","id");--> statement-breakpoint
+ALTER TABLE "guest_sessions" ADD CONSTRAINT "guest_sessions_ws_link_id_key" UNIQUE("workspace_id","share_link_id","id");--> statement-breakpoint
 ALTER TABLE "storyboard_exports" ADD CONSTRAINT "storyboard_exports_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "storyboard_exports" ADD CONSTRAINT "storyboard_exports_requested_by_id_users_id_fk" FOREIGN KEY ("requested_by_id") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "storyboard_exports" ADD CONSTRAINT "storyboard_exports_ws_version_fk" FOREIGN KEY ("workspace_id","storyboard_id","storyboard_version_id") REFERENCES "public"."storyboard_versions"("workspace_id","storyboard_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "storyboard_exports" ADD CONSTRAINT "storyboard_exports_ws_guest_session_fk" FOREIGN KEY ("workspace_id","share_link_id","guest_session_id") REFERENCES "public"."guest_sessions"("workspace_id","share_link_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "storyboard_frames" ADD CONSTRAINT "storyboard_frames_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "storyboard_frames" ADD CONSTRAINT "storyboard_frames_ws_board_fk" FOREIGN KEY ("workspace_id","storyboard_id") REFERENCES "public"."storyboards"("workspace_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "storyboard_frames" ADD CONSTRAINT "storyboard_frames_ws_image_fk" FOREIGN KEY ("workspace_id","storyboard_id","image_id") REFERENCES "public"."storyboard_images"("workspace_id","storyboard_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint

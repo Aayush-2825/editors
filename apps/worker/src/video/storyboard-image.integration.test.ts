@@ -22,9 +22,15 @@ const storage = {
     await writeFile(to, body);
   },
   async putObjectFromFile(key: string, from: string) {
+    if (refused && key.endsWith(refused)) throw new Error("SlowDown");
     stored.set(key, await readFile(from));
   },
+  async deleteObjects(keys: string[]) {
+    for (const key of keys) stored.delete(key);
+  },
 };
+/** The end of a key the store will not take, while a test sets it. */
+let refused = "";
 
 beforeAll(async () => {
   database = await createTestDatabase("storyboard_image");
@@ -108,6 +114,26 @@ describe("frame image renditions", () => {
   });
 });
 
+describe("a rendition that could not be written whole", () => {
+  const renditions = (id: string) => [...stored.keys()].filter((key) => key.includes(`${id}/`) && key.endsWith(".webp"));
+
+  it("leaves no object behind after the last attempt, and waits for it before that", async () => {
+    refused = "thumb.webp";
+    try {
+      const source = await picture(100, 50).png().toBuffer();
+      const early = await run(source, 0);
+      await expect(early.process()).rejects.toThrow("SlowDown");
+      expect(renditions(early.id)).toHaveLength(1);
+      const last = await run(source, 2);
+      await expect(last.process()).rejects.toThrow("SlowDown");
+      expect((await rowOf(last.id)).status).toBe("failed");
+      expect(renditions(last.id)).toEqual([]);
+    } finally {
+      refused = "";
+    }
+  });
+});
+
 describe("the purge and frame images", () => {
   const add = async (boardId: string, status: "uploading" | "ready" | "failed", createdAt: Date) => {
     const id = randomUUID();
@@ -125,7 +151,8 @@ describe("the purge and frame images", () => {
     await runPurge(database.runtime.db, fake);
     const kept = await left();
     expect([abandoned, shown, ready, recent].map((image) => kept.has(image.id))).toEqual([false, true, true, true]);
-    expect(fake.deleted).toContain(abandoned.originalObjectKey);
+    const folder = abandoned.originalObjectKey.slice(0, -"original".length);
+    expect(fake.deleted).toEqual(expect.arrayContaining([abandoned.originalObjectKey, `${folder}display.webp`, `${folder}thumb.webp`]));
     expect(fake.deleted).not.toContain(shown.originalObjectKey);
   });
 

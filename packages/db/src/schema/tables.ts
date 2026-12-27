@@ -1231,7 +1231,9 @@ export const storyboardVersions = pgTable(
       columns: [table.workspaceId, table.storyboardId],
       foreignColumns: [storyboards.workspaceId, storyboards.id],
     }).onDelete("cascade"),
-    check("storyboard_versions_label_check", upTo(table.label, STORYBOARD_VERSION_LABEL_LENGTH)),
+    check("storyboard_versions_label_check", sql`char_length(btrim(${table.label})) >= 1 AND char_length(${table.label}) <= ${sql.raw(String(STORYBOARD_VERSION_LABEL_LENGTH))}`),
+    check("storyboard_versions_title_check", sql`char_length(btrim(${table.title})) BETWEEN 1 AND ${sql.raw(String(STORYBOARD_TITLE_LENGTH))}`),
+    check("storyboard_versions_aspect_ratio_check", sql`${table.aspectRatio} IN (${oneOf(STORYBOARD_ASPECT_RATIOS)})`),
     check("storyboard_versions_review_status_check", sql`${table.reviewStatus} IN (${oneOf(REVIEW_STATUSES)})`),
   ],
 );
@@ -1293,6 +1295,9 @@ export const storyboardExports = pgTable(
     status: text("status").$type<StoryboardExportStatus>().notNull().default("pending"),
     objectKey: text("object_key"),
     requestedById: text("requested_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** A guest's export is read through the same link, in the same session, and by nobody else. */
+    shareLinkId: text("share_link_id"),
+    guestSessionId: text("guest_session_id"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1303,6 +1308,15 @@ export const storyboardExports = pgTable(
       columns: [table.workspaceId, table.storyboardId, table.storyboardVersionId],
       foreignColumns: [storyboardVersions.workspaceId, storyboardVersions.storyboardId, storyboardVersions.id],
     }).onDelete("cascade"),
+    foreignKey({
+      name: "storyboard_exports_ws_guest_session_fk",
+      columns: [table.workspaceId, table.shareLinkId, table.guestSessionId],
+      foreignColumns: [guestSessions.workspaceId, guestSessions.shareLinkId, guestSessions.id],
+    }).onDelete("cascade"),
+    check(
+      "storyboard_exports_guest_check",
+      sql`num_nonnulls(${table.shareLinkId}, ${table.guestSessionId}) IN (0, 2) AND (${table.guestSessionId} IS NULL OR (${table.requestedById} IS NULL AND ${table.audience} = 'client'))`,
+    ),
     check("storyboard_exports_audience_check", sql`${table.audience} IN (${oneOf(STORYBOARD_EXPORT_AUDIENCES)})`),
     check("storyboard_exports_layout_check", sql`${table.layout} IN (${sql.raw(STORYBOARD_EXPORT_LAYOUTS.join(", "))})`),
     check("storyboard_exports_status_check", sql`${table.status} IN (${oneOf(STORYBOARD_EXPORT_STATUSES)})`),
@@ -2760,6 +2774,7 @@ export const guestSessions = pgTable(
   },
   (table) => [
     uuidCheck("guest_sessions_id_uuid_check", table.id),
+    unique("guest_sessions_ws_link_id_key").on(table.workspaceId, table.shareLinkId, table.id),
     foreignKey({
       name: "guest_sessions_ws_share_link_fk",
       columns: [table.workspaceId, table.shareLinkId],

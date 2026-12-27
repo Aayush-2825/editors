@@ -14,6 +14,8 @@ import {
   scripts,
   scriptVersions,
   shareLinks,
+  storyboards,
+  storyboardVersions,
   tasks,
   versions,
   videoAnnotations,
@@ -251,6 +253,24 @@ describe("constant query count", () => {
       ["comments", (n: number) => ({ commentIds: scriptIds.slice(0, n).map((id) => `${id}-c`) }), 6],
     ] as const) {
       expect([name, await load(1, refs), await load(PAGE, refs)]).toEqual([name, expected, expected]);
+    }
+  });
+
+  it("boards and their versions cost the same for one as for fifty", async () => {
+    const storyboardIds = Array.from({ length: PAGE }, (_, n) => uuid(4, n));
+    const versionIds = storyboardIds.map((_, n) => uuid(5, n));
+    const seed = createRepository(database.migrator.db).systemScope(WS, "test fixtures");
+    await seed.insert(storyboards).values(storyboardIds.map((id) => ({ id, projectId: "p-1", title: "B" })));
+    await seed.insert(storyboardVersions).values(
+      storyboardIds.map((storyboardId, n) => ({ id: versionIds[n]!, storyboardId, versionNumber: 1, title: "B", aspectRatio: "16:9" as const, label: "v1", publishedById: IDS.pm })),
+    );
+    const actor = (await loadActor(repo, { userId: IDS.pm }))!;
+    for (const [name, refs, expected] of [
+      ["boards", (n: number) => ({ storyboardIds: storyboardIds.slice(0, n) }), 2],
+      ["versions", (n: number) => ({ storyboardVersionIds: versionIds.slice(0, n) }), 3],
+    ] as const) {
+      const load = async (size: number) => (await counted(() => loadPolicyContext(repo, actor, refs(size)))).queries;
+      expect([name, await load(1), await load(PAGE)]).toEqual([name, expected, expected]);
     }
   });
 

@@ -37,7 +37,7 @@ import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { orderKeyAtEnd } from "../lib/order-keys.js";
 import { createComment } from "../commands/comments.js";
-import { outsideStoryboardComments, outsideStoryboardVersion, outsideStoryboardVersions } from "../lib/outside-storyboards.js";
+import { storyboardExportWire, outsideStoryboardComments, outsideStoryboardVersion, outsideStoryboardVersions } from "../lib/outside-storyboards.js";
 import { reviews } from "../commands/reviews.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
@@ -482,17 +482,6 @@ export function createStoryboardRoutes(deps: StoryboardRoutesDeps): FastifyPlugi
       return { version };
     });
 
-    const exportWire = async ({ id, storyboardId, storyboardVersionId, audience, layout, status, objectKey, expiresAt }: typeof storyboardExports.$inferSelect) => ({
-      id,
-      storyboardId,
-      versionId: storyboardVersionId,
-      audience,
-      layout,
-      status,
-      expiresAt,
-      url: status === "ready" && objectKey && deps.storage ? await deps.storage.presignGetObject(objectKey, getQuantizedPresignTtl()) : null,
-    });
-
     /**
      * Whether the caller may take this version of this board out as a file: the team by the board,
      * a client by the version and its download switch.
@@ -515,12 +504,12 @@ export function createStoryboardRoutes(deps: StoryboardRoutesDeps): FastifyPlugi
       return { authz, repo: authz.repo, caller, forClient };
     }
 
-    app.post("/api/v1/workspace/storyboards/:storyboardId/exports", { schema: { params: boardParams, body: createStoryboardExportSchema } }, async (request, reply) => {
+    app.post("/api/v1/workspace/storyboards/:storyboardId/exports", { schema: { params: boardParams, body: createStoryboardExportSchema }, config: { rateLimit: { max: 30, timeWindow: 60_000 } } }, async (request, reply) => {
       const { storyboardId } = request.params;
       const { versionId, layout, audience } = request.body;
       const { repo, caller, forClient } = await forExport(request, storyboardId, versionId);
       const made = await storyboardCommands.requestExport(repo, caller, { storyboardId, versionId, layout, audience: forClient ? "client" : (audience ?? "internal") });
-      return reply.status(202).send({ export: await exportWire(made) });
+      return reply.status(202).send({ export: await storyboardExportWire(made, deps.storage) });
     });
 
     // Only whoever asked for it, and only while they could still ask.
@@ -533,7 +522,7 @@ export function createStoryboardRoutes(deps: StoryboardRoutesDeps): FastifyPlugi
         .where(and(eq(storyboardExports.id, request.params.exportId), eq(storyboardExports.requestedById, actorUserId(authz.actor)!), gt(storyboardExports.expiresAt, new Date())));
       if (!row) throw exportGone();
       await forExport(request, row.storyboardId, row.storyboardVersionId);
-      return { export: await exportWire(row) };
+      return { export: await storyboardExportWire(row, deps.storage) };
     });
 
     // The live frames as a shot list, the team's alone: it carries the notes.

@@ -20,6 +20,8 @@ import {
   gt,
   isNull,
   not,
+  guestSessions,
+  shareLinks,
   storyboardExports,
   storyboardFrames,
   storyboardImages,
@@ -39,6 +41,7 @@ import {
   REVIEW_OPEN_CODE,
   REVIEW_OPEN_REASON,
   STORYBOARD_EXPORT_HOURS,
+  STORYBOARD_EXPORT_PENDING_MAX,
   STORYBOARD_FRAME_LIMIT,
   type StoryboardExportAudience,
   storageHardStopBytes,
@@ -66,6 +69,11 @@ export type VersionRow = typeof storyboardVersions.$inferSelect;
 export interface StoryboardCaller {
   readonly actor: Actor;
   readonly audit: AuditSource & { readonly actorUserId: string };
+}
+
+export interface ExportCaller {
+  readonly audit: AuditSource & { readonly actorUserId: string | null };
+  readonly guest?: { readonly shareLinkId: string; readonly sessionId: string };
 }
 
 export const storyboardGone = () => new ApiHttpError(404, "STORYBOARD_NOT_FOUND", "Storyboard not found.");
@@ -417,6 +425,9 @@ export const storyboardCommands = {
   publish: (repo: ScopedRepository, caller: StoryboardCaller, storyboardId: string, { label }: PublishStoryboardInput): Promise<VersionRow> =>
     repo.transaction(async (tx) => {
       const board = await lockBoard(tx, caller, storyboardId, "publish_version", "update");
+      // Refused before anything is written. The board is locked, so no frame arrives or leaves.
+      const [any] = await tx.select({ id: storyboardFrames.id }).from(storyboardFrames).where(liveFramesOf(storyboardId)).limit(1);
+      if (!any) throw emptyBoard();
       const [latest] = await tx
         .select({ number: storyboardVersions.versionNumber })
         .from(storyboardVersions)
@@ -439,7 +450,6 @@ export const storyboardCommands = {
       const supersededRequestIds = await replaceStoryboardVersions(tx, version!, caller.audit);
       // Locked by ascending id, then numbered in the board's order.
       const frames = await tx.select().from(storyboardFrames).where(liveFramesOf(storyboardId)).orderBy(asc(textId(storyboardFrames.id))).for("share");
-      if (frames.length === 0) throw emptyBoard();
       const ordered = [...frames].sort((a, b) => (a.position === b.position ? (a.id < b.id ? -1 : 1) : a.position < b.position ? -1 : 1));
       await tx.insert(storyboardVersionFrames).values(
         ordered.map(({ id, shotNumber, caption, durationMs, imageId, scriptId, scriptBlockId, taskId, deliverableId }, ordinal) => ({
@@ -490,14 +500,40 @@ export const storyboardCommands = {
       await writeAudit(tx, caller, "storyboard.visibility_changed", storyboard.id, { versionId, [column]: change.value });
       return updated;
     }),
-  /** Asks the worker for a PDF. The caller has been allowed the version for this audience. */
+  /**
+   * Asks the worker for a PDF. The caller has been allowed the version for this audience.
+   * A guest has no user: their export belongs to the session of their link instead.
+   */
   requestExport: (
     repo: ScopedRepository,
-    caller: StoryboardCaller,
+    caller: ExportCaller,
     input: { storyboardId: string; versionId: string; layout: number; audience: StoryboardExportAudience },
   ) =>
     repo.transaction(async (tx) => {
       const { storyboardId, versionId, layout, audience } = input;
+      const { actorUserId } = caller.audit;
+      const { guest } = caller;
+      if (guest) {
+        // Before the board, as the lock order has it: the row below points at both.
+        await tx.select({ id: shareLinks.id }).from(shareLinks).where(eq(shareLinks.id, guest.shareLinkId)).for("key share");
+        await tx.select({ id: guestSessions.id }).from(guestSessions).where(eq(guestSessions.id, guest.sessionId)).for("key share");
+      }
+      // One at a time per board, so two requests cannot both take the last place.
+      await tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.id, storyboardId)).for("no key update");
+      const waiting = await tx
+        .select({ id: storyboardExports.id })
+        .from(storyboardExports)
+        .where(
+          and(
+            eq(storyboardExports.storyboardId, storyboardId),
+            guest ? eq(storyboardExports.shareLinkId, guest.shareLinkId) : eq(storyboardExports.requestedById, actorUserId!),
+            eq(storyboardExports.status, "pending"),
+            gt(storyboardExports.expiresAt, new Date()),
+          ),
+        );
+      if (waiting.length >= STORYBOARD_EXPORT_PENDING_MAX) {
+        throw new ApiHttpError(429, "STORYBOARD_EXPORT_PENDING", "Wait for the PDFs you asked for to be made first.");
+      }
       const [row] = await tx
         .insert(storyboardExports)
         .values({
@@ -507,11 +543,20 @@ export const storyboardCommands = {
           storyboardVersionId: versionId,
           audience,
           layout,
-          requestedById: caller.audit.actorUserId,
+          requestedById: actorUserId,
+          shareLinkId: guest?.shareLinkId ?? null,
+          guestSessionId: guest?.sessionId ?? null,
           expiresAt: new Date(Date.now() + STORYBOARD_EXPORT_HOURS * 3_600_000),
         })
         .returning();
-      await writeAudit(tx, caller, "storyboard.exported", storyboardId, { versionId, exportId: row!.id, audience, format: "pdf" });
+      await writeAuditLog(tx, {
+        ...caller.audit,
+        workspaceId: tx.workspaceId,
+        action: "storyboard.exported",
+        targetType: "storyboard",
+        targetId: storyboardId,
+        metadata: { versionId, exportId: row!.id, audience, format: "pdf", ...(guest ? { shareLinkId: guest.shareLinkId } : {}) },
+      });
       await appendEvent(tx, {
         type: "storyboard.export_requested",
         aggregate: { id: storyboardId, seq: 0 },

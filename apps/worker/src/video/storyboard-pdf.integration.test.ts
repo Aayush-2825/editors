@@ -6,7 +6,10 @@ import path from "node:path";
 import { inflateSync } from "node:zlib";
 import {
   eq,
+  deliverables,
+  projectMemberAssignments,
   projects,
+  scripts,
   storyboardExports,
   storyboardImages,
   storyboards,
@@ -16,6 +19,7 @@ import {
   tasks,
   users,
   workflowStatuses,
+  workspaceMembers,
   workspaces,
 } from "@repo/db";
 import { createTestDatabase, type TestDatabase } from "@repo/db/testing";
@@ -44,9 +48,14 @@ beforeAll(async () => {
   database = await createTestDatabase("storyboard_pdf");
   tmp = await mkdtemp(path.join(tmpdir(), "p5a-pdf-"));
   const { db } = database.migrator;
-  await db.insert(users).values({ id: "u", name: "U", email: "u@example.test" });
+  await db.insert(users).values(["u", "ed", "gone"].map((id) => ({ id, name: id, email: `${id}@example.test` })));
   await db.insert(workspaces).values({ id: "w", name: "W", slug: "w" });
   await db.insert(projects).values({ id: "p", workspaceId: "w", name: "P" });
+  await db.insert(workspaceMembers).values([
+    { id: "m-u", workspaceId: "w", userId: "u", role: "agency_owner" },
+    { id: "m-ed", workspaceId: "w", userId: "ed", role: "editor" },
+  ]);
+  await db.insert(projectMemberAssignments).values({ id: "pma", workspaceId: "w", projectId: "p", memberId: "m-ed" });
   await db.insert(workflowStatuses).values({ id: "s", workspaceId: "w", label: "s", systemCategory: "in_progress", position: 1 });
   await db.insert(tasks).values({ id: task, workspaceId: "w", projectId: "p", statusId: "s", title: "SecretTask", position: "a0" });
   await db.insert(storyboards).values({ id: board, workspaceId: "w", projectId: "p", title: "Opening" });
@@ -56,6 +65,19 @@ beforeAll(async () => {
   await db.insert(storyboardFrames).values({ id: frame, workspaceId: "w", storyboardId: board, position: "a0", notes: "SecretNote" });
   await db.insert(storyboardVersions).values({ id: version, workspaceId: "w", storyboardId: board, versionNumber: 1, title: "Opening", aspectRatio: "16:9", label: "v1", publishedById: "u" });
   await db.insert(storyboardVersionFrames).values({ workspaceId: "w", storyboardId: board, storyboardVersionId: version, frameId: frame, ordinal: 0, shotNumber: "7", caption: "DoorOpens", imageId: image, taskId: task });
+
+  // Three more frames: a script for the whole team, one shared with nobody, and a video since deleted.
+  const [open, secret, video] = [randomUUID(), randomUUID(), randomUUID()];
+  await db.insert(scripts).values([
+    { id: open, workspaceId: "w", projectId: "p", title: "OpenScript" },
+    { id: secret, workspaceId: "w", projectId: "p", title: "HiddenScript", visibility: "restricted" },
+  ]);
+  await db.insert(deliverables).values({ id: video, workspaceId: "w", projectId: "p", name: "BinnedVideo", deletedAt: new Date(), purgeAfter: new Date(Date.now() + 86_400_000) });
+  for (const [ordinal, link] of [{ scriptId: open }, { scriptId: secret }, { deliverableId: video }].entries()) {
+    const id = randomUUID();
+    await db.insert(storyboardFrames).values({ id, workspaceId: "w", storyboardId: board, position: `b${ordinal}` });
+    await db.insert(storyboardVersionFrames).values({ workspaceId: "w", storyboardId: board, storyboardVersionId: version, frameId: id, ordinal: ordinal + 1, shotNumber: "", caption: "", ...link });
+  }
 }, 90_000);
 afterAll(async () => {
   await database?.drop();
@@ -64,9 +86,9 @@ afterAll(async () => {
 
 const rowOf = async (id: string) => (await database.migrator.db.select().from(storyboardExports).where(eq(storyboardExports.id, id)))[0];
 
-async function make(audience: "internal" | "client", layout = 4, expiresAt = new Date(Date.now() + 60_000)) {
+async function make(audience: "internal" | "client", layout = 4, expiresAt = new Date(Date.now() + 60_000), requestedById: string | null = "u") {
   const id = randomUUID();
-  await database.migrator.db.insert(storyboardExports).values({ id, workspaceId: "w", storyboardId: board, storyboardVersionId: version, audience, layout, expiresAt });
+  await database.migrator.db.insert(storyboardExports).values({ id, workspaceId: "w", storyboardId: board, storyboardVersionId: version, audience, layout, expiresAt, requestedById });
   const processor = createStoryboardExportProcessor({ db: database.runtime.db, storage, tmpRootDir: tmp });
   await processor({ id, data: { workspaceId: "w", exportId: id }, attemptsMade: 0, opts: { attempts: 3 } });
   return id;
@@ -100,6 +122,25 @@ describe("board exports", () => {
     const text = textOf(pdf);
     for (const shown of ["Opening - v1", "Shot 7", "DoorOpens", "Task: SecretTask"]) expect(text).toContain(shown);
     expect(text).not.toContain("SecretNote");
+  });
+
+  const linkedNames = async (requestedById: string | null) => {
+    const row = (await rowOf(await make("internal", 4, undefined, requestedById)))!;
+    return textOf(stored.get(row.objectKey!)!);
+  };
+
+  it("names only the links the person who asked may open, and nothing deleted", async () => {
+    const text = await linkedNames("ed");
+    expect(text).toContain("Script: OpenScript");
+    expect(text).not.toContain("HiddenScript");
+    expect(text).not.toContain("BinnedVideo");
+    expect(await linkedNames("u")).not.toContain("BinnedVideo");
+  });
+
+  it.each([null, "gone"])("names no link when whoever asked is %s", async (requestedById) => {
+    const text = await linkedNames(requestedById);
+    expect(text).toContain("DoorOpens");
+    for (const name of ["OpenScript", "HiddenScript", "SecretTask", "BinnedVideo"]) expect(text).not.toContain(name);
   });
 
   it.each([1, 4, 6])("the client's names no task and carries no note, %i a page", async (layout) => {

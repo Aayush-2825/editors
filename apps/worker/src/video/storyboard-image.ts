@@ -52,7 +52,7 @@ export async function renderImage(inputPath: string, outDir: string) {
 
 export function createStoryboardImageProcessor(deps: {
   db: Database;
-  storage: Pick<StorageClient, "getObjectToFile" | "putObjectFromFile">;
+  storage: Pick<StorageClient, "getObjectToFile" | "putObjectFromFile" | "deleteObjects">;
   tmpRootDir: string;
 }) {
   return async (job: Pick<Job<StoryboardImageJobPayload>, "id" | "data" | "attemptsMade" | "opts">) => {
@@ -64,6 +64,12 @@ export function createStoryboardImageProcessor(deps: {
     const settle = (set: Partial<typeof storyboardImages.$inferInsert>) =>
       repo.update(storyboardImages).set(set).where(and(eq(storyboardImages.id, imageId), not(eq(storyboardImages.status, "ready"))));
 
+    const keys = buildStoryboardImageKeys(workspaceId, image.storyboardId, imageId);
+    // A row that is not ready names no rendition, so one already written would have no owner.
+    const fail = async () => {
+      await settle({ status: "failed" });
+      await deps.storage.deleteObjects([keys.display, keys.thumb]);
+    };
     const workDir = path.join(deps.tmpRootDir, `image-${imageId}-${job.id ?? "run"}`);
     const inputPath = path.join(workDir, "input");
     try {
@@ -71,18 +77,17 @@ export function createStoryboardImageProcessor(deps: {
       await mkdir(workDir, { recursive: true });
       await deps.storage.getObjectToFile(image.originalObjectKey, inputPath);
       const size = await renderImage(inputPath, workDir);
-      const keys = buildStoryboardImageKeys(workspaceId, image.storyboardId, imageId);
       await deps.storage.putObjectFromFile(keys.display, path.join(workDir, "display.webp"), "image/webp");
       await deps.storage.putObjectFromFile(keys.thumb, path.join(workDir, "thumb.webp"), "image/webp");
       await settle({ ...size, status: "ready", displayObjectKey: keys.display, thumbObjectKey: keys.thumb });
       return { imageId };
     } catch (err) {
       if (err instanceof ImageRejectedError) {
-        await settle({ status: "failed" });
+        await fail();
         return { imageId, rejected: true as const };
       }
       // The frame says it failed once no attempt is left.
-      if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) await settle({ status: "failed" });
+      if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) await fail();
       throw err;
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);

@@ -1,10 +1,10 @@
 /**
- * What clients and guests receive of boards (STORYBOARDS-PLAN ง3, ง5): a published version shown
+ * What clients and guests receive of boards (STORYBOARDS-PLAN ยง3, ยง5): a published version shown
  * to them, its frames with their renditions, and the notes written to them. Every object comes
  * from `toClientView` / `toGuestView`, which ask `authorize`.
  */
 import { loadViewData, toClientView, toGuestView, type ClientStoryboardCommentView } from "@repo/authz";
-import { inArray, storyboardImages, type ScopedRepository } from "@repo/db";
+import { inArray, storyboardExports, storyboardImages, type ScopedRepository } from "@repo/db";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
 import type { RequestAuthz } from "../middleware/authz.js";
 
@@ -57,4 +57,11 @@ export async function outsideStoryboardComments(authz: RequestAuthz, commentIds:
   const [policy, data] = await Promise.all([authz.load(refs), loadViewData(authz.repo, refs)]);
   const [view, shown] = [viewOf(authz), new Set(frames.map((frame) => frame.id))];
   return commentIds.map((id) => view.storyboardComment(policy, data, id, shown)).filter(present);
+}
+
+/** An export as whoever asked for it sees it: never who that was. */
+export async function storyboardExportWire(row: typeof storyboardExports.$inferSelect, storage: StorageClient | undefined) {
+  const { id, storyboardId, storyboardVersionId, audience, layout, status, objectKey, expiresAt } = row;
+  const url = status === "ready" && objectKey && storage ? await storage.presignGetObject(objectKey, getQuantizedPresignTtl()) : null;
+  return { id, storyboardId, versionId: storyboardVersionId, audience, layout, status, expiresAt, url };
 }

@@ -134,6 +134,10 @@ const SET_NULL_COLUMN_FKS: Record<string, string> = {
   script_approvals_ws_version_fk: "version_id",
   scripts_ws_converted_project_fk: "converted_project_id",
   scripts_ws_project_fk: "project_id",
+  storyboard_frames_ws_deliverable_fk: "deliverable_id",
+  storyboard_frames_ws_script_fk: "script_id",
+  storyboard_frames_ws_task_fk: "task_id",
+  storyboards_ws_deliverable_fk: "deliverable_id",
   workspace_members_ws_client_fk: "client_id",
 };
 
@@ -236,10 +240,10 @@ describe("composite tenant foreign keys", () => {
     }
   });
 
-  it("keeps the deferred current-version key", async () => {
+  it.each(["deliverables_current_version_fk", "storyboards_current_version_fk"])("keeps the deferred current-version key %s", async (name) => {
     const [row] = await query<{ def: string }>(
-      `select pg_get_constraintdef(oid) as def from pg_constraint
-       where conname = 'deliverables_current_version_fk'`,
+      `select pg_get_constraintdef(oid) as def from pg_constraint where conname = $1`,
+      [name],
     );
     expect(row?.def).toContain("DEFERRABLE INITIALLY DEFERRED");
   });

@@ -3,12 +3,15 @@ import { randomUUID } from "node:crypto";
 import {
   asc,
   deliverables,
+  editorLedgerEntries,
   eq,
   projects,
   workflowStatuses,
   reviewRequestReviewers,
   reviewRequests,
   scripts,
+  shareLinks,
+  storyboardExports,
   storyboardFrames,
   storyboards,
   storyboardVersionFrames,
@@ -173,6 +176,17 @@ describe("notes on a board", () => {
     // A frame added after the version is none of its frames.
     const later = ok(await as("pm", "POST", `/storyboards/${b.boardId}/frames`, {}), 201).frame.id as string;
     expect(outcome(await onVersion("pm", { body: "x", frameId: later }))).toEqual([404, "FRAME_NOT_FOUND"]);
+  });
+});
+
+describe("what the database itself refuses of a version", () => {
+  it.each([
+    ["a blank label", { label: "   " }, "storyboard_versions_label_check"],
+    ["a blank title", { title: " " }, "storyboard_versions_title_check"],
+    ["a shape that does not exist", { aspectRatio: "2:1" as never }, "storyboard_versions_aspect_ratio_check"],
+  ])("refuses %s", async (_name, set, constraint) => {
+    const versionId = await published((await board()).boardId);
+    await expect(handle.db.update(storyboardVersions).set(set).where(eq(storyboardVersions.id, versionId))).rejects.toMatchObject({ cause: { constraint } });
   });
 });
 
@@ -395,6 +409,81 @@ describe("taking a board out as a file", () => {
   });
 });
 
+describe("how many PDFs may be waiting", () => {
+  it("refuses a fourth of one person on one board, and no one else's", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const ask = (who: Who) => as(who, "POST", `/storyboards/${b.boardId}/exports`, { versionId, layout: 1 });
+    const answers = await Promise.all([1, 2, 3, 4].map(() => ask("editor")));
+    expect(answers.map((a) => a.statusCode).sort()).toEqual([202, 202, 202, 429]);
+    expect(outcome(await ask("editor"))).toEqual([429, "STORYBOARD_EXPORT_PENDING"]);
+    expect((await ask("pm")).statusCode).toBe(202);
+    await handle.db.update(storyboardExports).set({ status: "ready" }).where(eq(storyboardExports.storyboardId, b.boardId));
+    expect((await ask("editor")).statusCode).toBe(202);
+  });
+});
+
+describe("how often a PDF may be asked for", () => {
+  it.each([
+    ["the team's and clients' route", "/api/v1/workspace/storyboards/x/exports"],
+    ["the guests' route", "/api/v1/share/x/storyboard-versions/y/exports"],
+  ])("is bounded on %s", async (_name, url) => {
+    const send = () => app.inject({ method: "POST", url, payload: { versionId: randomUUID(), layout: 1 }, remoteAddress: `10.9.${url.length}.1`, headers: HEADERS });
+    for (let at = 0; at < 30; at++) expect((await send()).statusCode).not.toBe(429);
+    expect((await send()).statusCode).toBe(429);
+  });
+});
+
+describe("a guest's PDF", () => {
+  async function sharedBoard(canDownload = true) {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const flip = async (path: string, set: object) => ok(await as("pm", "PATCH", `/storyboard-versions/${versionId}/${path}`, { ...set, expectedRowVersion: (await versionRow(versionId)).rowVersion }));
+    await flip("visibility", { isClientVisible: true });
+    const made = ok(await as("pm", "POST", "/share-links", { scope: "storyboard", storyboardId: b.boardId, canDownload }), 201);
+    return { ...b, versionId, flip, token: made.token as string, linkId: made.shareLink.id as string };
+  }
+  async function guest(token: string, name = "Gina") {
+    const browser = new Browser();
+    expect((await browser.enter(token, { name, email: `${name.toLowerCase()}@client.test` })).statusCode).toBe(200);
+    return {
+      ask: (versionId: string) => browser.send("POST", `/api/v1/share/${token}/storyboard-versions/${versionId}/exports`, { layout: 4 }),
+      read: (exportId: string) => browser.send("GET", `/api/v1/share/${token}/storyboard-exports/${exportId}`),
+    };
+  }
+
+  it("needs both the link and the version to allow downloading", async () => {
+    const closed = await sharedBoard(false);
+    await closed.flip("download-access", { clientDownloadEnabled: true });
+    expect((await (await guest(closed.token)).ask(closed.versionId)).statusCode).toBe(403);
+    const b = await sharedBoard();
+    const gina = await guest(b.token);
+    expect((await gina.ask(b.versionId)).statusCode).toBe(403);
+    await b.flip("download-access", { clientDownloadEnabled: true });
+    const made = ok(await gina.ask(b.versionId), 202).export;
+    expect(made).toMatchObject({ audience: "client", status: "pending" });
+    expect(made).not.toHaveProperty("requestedById");
+    expect(ok(await gina.read(made.id)).export.id).toBe(made.id);
+    await b.flip("download-access", { clientDownloadEnabled: false });
+    expect((await gina.read(made.id)).statusCode).toBe(403);
+  });
+
+  it("is read by the session that asked, through that link, and by nobody else", async () => {
+    const [b, other] = [await sharedBoard(), await sharedBoard()];
+    for (const each of [b, other]) await each.flip("download-access", { clientDownloadEnabled: true });
+    const gina = await guest(b.token);
+    const made = ok(await gina.ask(b.versionId), 202).export;
+    expect((await (await guest(b.token, "Hal")).read(made.id)).statusCode).toBe(404);
+    expect((await (await guest(other.token)).read(made.id)).statusCode).toBe(404);
+    expect((await (await guest(other.token)).ask(b.versionId)).statusCode).toBe(404);
+    for (const who of ["pm", "editor", "client"] as const) expect((await as(who, "GET", `/storyboard-exports/${made.id}`)).statusCode, who).toBe(404);
+    const [link] = await handle.db.select().from(shareLinks).where(eq(shareLinks.id, b.linkId));
+    ok(await as("pm", "DELETE", `/share-links/${b.linkId}`, { expectedRowVersion: link!.rowVersion }));
+    expect((await gina.read(made.id)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await gina.ask(b.versionId)).statusCode).toBeGreaterThanOrEqual(400);
+  });
+});
+
 describe("the client's word on a board", () => {
   const GINA = { name: "Gina", email: "gina@client.test" };
 
@@ -403,8 +492,14 @@ describe("the client's word on a board", () => {
     const versionId = await published(b.boardId);
     const requestId = await openOn(versionId, { stage: "client", makeClientVisible: true, reviewers: [{ userId: ids.client }] });
     expect(ok(await as("client", "GET", `/portal/storyboard-versions/${versionId}`)).version).toMatchObject({ reviewStatus: "awaiting_review", openRequest: { id: requestId } });
+    // A board pays nobody and is not a video to be reviewed in the queue.
+    const ledger = () => handle.db.select().from(editorLedgerEntries).orderBy(asc(editorLedgerEntries.id));
+    const before = await ledger();
+    const queue = ok(await as("pm", "GET", "/review-queue"));
+    expect(JSON.stringify(queue)).not.toContain(requestId);
     expect(ok(await decide("client", requestId), 201)).toEqual({ version: { id: versionId, reviewStatus: "approved" } });
     expect((await boardRow(b.boardId)).status).toBe("approved");
+    expect(await ledger()).toEqual(before);
   });
 
   it("is taken from a guest whose address is proved, through the board's link and no other", async () => {
@@ -458,6 +553,8 @@ describe("what the new lists cost", () => {
       ["editor", (b) => `/storyboards/${b.boardId}/shot-list.csv`],
       ["client", (b) => `/portal/storyboard-versions/${b.versionId}`],
       ["client", (b) => `/storyboard-versions/${b.versionId}/comments`],
+      ["editor", () => "/projects/project-a/storyboards"],
+      ["client", () => "/portal/storyboards"],
     ];
     for (const [who, url] of reads) {
       const cost = (b: typeof one) => queriesOf(async () => expect((await as(who, "GET", url(b))).statusCode).toBe(200));

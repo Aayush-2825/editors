@@ -281,6 +281,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@repo/authz':
+        specifier: workspace:*
+        version: link:../../packages/authz
       '@repo/billing':
         specifier: workspace:*
         version: link:../../packages/billing
@@ -484,6 +487,9 @@ importers:
       '@repo/shared':
         specifier: workspace:*
         version: link:../shared
+      '@repo/storage':
+        specifier: workspace:*
+        version: link:../storage
     devDependencies:
       '@repo/eslint-config':
         specifier: workspace:*

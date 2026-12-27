@@ -7,6 +7,7 @@ import { createWriteStream } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { authorize, loadActor, loadPolicyContext } from "@repo/authz";
 import {
   and,
   asc,
@@ -14,6 +15,7 @@ import {
   deliverables,
   eq,
   inArray,
+  isNull,
   not,
   scripts,
   storyboardExports,
@@ -22,6 +24,7 @@ import {
   storyboardVersions,
   tasks,
   type Database,
+  type ScopedRepository,
 } from "@repo/db";
 import { STORYBOARD_EXPORT_QUEUE } from "@repo/events";
 import { buildStoryboardExportKey, isWorkspaceObjectKey, type StorageClient } from "@repo/storage";
@@ -76,6 +79,31 @@ export async function writeStoryboardPdf(outPath: string, input: { title: string
   await written;
 }
 
+/**
+ * Names of what the frames are linked to, for the team's export only, and only what whoever
+ * asked may open now. The client's export, and one nobody is left to answer for, name nothing.
+ */
+async function linkNames(
+  repo: ScopedRepository,
+  wanted: typeof storyboardExports.$inferSelect,
+  refs: { scriptIds: string[]; taskIds: string[]; deliverableIds: string[] },
+): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  if (wanted.audience !== "internal" || !wanted.requestedById) return names;
+  const actor = await loadActor(repo, { userId: wanted.requestedById });
+  if (actor?.kind !== "member") return names;
+  const policy = await loadPolicyContext(repo, actor, refs);
+  const add = (kind: "script" | "task" | "deliverable", label: string, rows: readonly { id: string; name: string }[]) => {
+    for (const { id, name } of rows) if (authorize(policy, { kind, id }, "view").allow) names.set(id, `${label}: ${name}`);
+  };
+  const { scriptIds, taskIds, deliverableIds } = refs;
+  if (scriptIds.length > 0) add("script", "Script", await repo.select({ id: scripts.id, name: scripts.title }).from(scripts).where(and(inArray(scripts.id, scriptIds), isNull(scripts.deletedAt))));
+  if (taskIds.length > 0) add("task", "Task", await repo.select({ id: tasks.id, name: tasks.title }).from(tasks).where(inArray(tasks.id, taskIds)));
+  if (deliverableIds.length > 0)
+    add("deliverable", "Video", await repo.select({ id: deliverables.id, name: deliverables.name }).from(deliverables).where(and(inArray(deliverables.id, deliverableIds), isNull(deliverables.deletedAt))));
+  return names;
+}
+
 export function createStoryboardExportProcessor(deps: {
   db: Database;
   storage: Pick<StorageClient, "getObjectToFile" | "putObjectFromFile">;
@@ -114,13 +142,11 @@ export function createStoryboardExportProcessor(deps: {
         pictures.set(id, jpeg);
       }
 
-      const names = new Map<string, string>();
-      if (wanted.audience === "internal") {
-        const [scriptIds, taskIds, videoIds] = [idsOf((frame) => frame.scriptId), idsOf((frame) => frame.taskId), idsOf((frame) => frame.deliverableId)];
-        if (scriptIds.length > 0) for (const row of await repo.select({ id: scripts.id, name: scripts.title }).from(scripts).where(inArray(scripts.id, scriptIds))) names.set(row.id, `Script: ${row.name}`);
-        if (taskIds.length > 0) for (const row of await repo.select({ id: tasks.id, name: tasks.title }).from(tasks).where(inArray(tasks.id, taskIds))) names.set(row.id, `Task: ${row.name}`);
-        if (videoIds.length > 0) for (const row of await repo.select({ id: deliverables.id, name: deliverables.name }).from(deliverables).where(inArray(deliverables.id, videoIds))) names.set(row.id, `Video: ${row.name}`);
-      }
+      const links = await linkNames(repo, wanted, {
+        scriptIds: idsOf((frame) => frame.scriptId),
+        taskIds: idsOf((frame) => frame.taskId),
+        deliverableIds: idsOf((frame) => frame.deliverableId),
+      });
 
       const file = path.join(workDir, "export.pdf");
       await writeStoryboardPdf(file, {
@@ -132,7 +158,7 @@ export function createStoryboardExportProcessor(deps: {
           caption: frame.caption,
           durationMs: frame.durationMs,
           imagePath: (frame.imageId && pictures.get(frame.imageId)) || null,
-          links: [frame.scriptId, frame.taskId, frame.deliverableId].flatMap((linked) => (linked && names.get(linked)) || []),
+          links: [frame.scriptId, frame.taskId, frame.deliverableId].flatMap((linked) => (linked && links.get(linked)) || []),
         })),
       });
       const objectKey = buildStoryboardExportKey(workspaceId, wanted.storyboardId, exportId);

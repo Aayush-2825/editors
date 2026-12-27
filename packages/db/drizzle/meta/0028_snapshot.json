@@ -1,5 +1,5 @@
 {
-  "id": "467c4e54-404d-426f-95f6-7a12db595dc3",
+  "id": "e120f227-81af-4f23-82d4-64074bae0b21",
   "prevId": "88b45ded-a964-46ed-90a8-787fa3c787a7",
   "version": "7",
   "dialect": "postgresql",
@@ -3577,6 +3577,15 @@
           "nullsNotDistinct": false,
           "columns": [
             "token_hash"
+          ]
+        },
+        "guest_sessions_ws_link_id_key": {
+          "name": "guest_sessions_ws_link_id_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id",
+            "share_link_id",
+            "id"
           ]
         }
       },
@@ -10166,6 +10175,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "share_link_id": {
+          "name": "share_link_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "guest_session_id": {
+          "name": "guest_session_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -10246,6 +10267,23 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "storyboard_exports_ws_guest_session_fk": {
+          "name": "storyboard_exports_ws_guest_session_fk",
+          "tableFrom": "storyboard_exports",
+          "tableTo": "guest_sessions",
+          "columnsFrom": [
+            "workspace_id",
+            "share_link_id",
+            "guest_session_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "share_link_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -10255,6 +10293,10 @@
         "storyboard_exports_id_uuid_check": {
           "name": "storyboard_exports_id_uuid_check",
           "value": "\"storyboard_exports\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
+        },
+        "storyboard_exports_guest_check": {
+          "name": "storyboard_exports_guest_check",
+          "value": "num_nonnulls(\"storyboard_exports\".\"share_link_id\", \"storyboard_exports\".\"guest_session_id\") IN (0, 2) AND (\"storyboard_exports\".\"guest_session_id\" IS NULL OR (\"storyboard_exports\".\"requested_by_id\" IS NULL AND \"storyboard_exports\".\"audience\" = 'client'))"
         },
         "storyboard_exports_audience_check": {
           "name": "storyboard_exports_audience_check",
@@ -11036,7 +11078,15 @@
         },
         "storyboard_versions_label_check": {
           "name": "storyboard_versions_label_check",
-          "value": "char_length(\"storyboard_versions\".\"label\") <= 200"
+          "value": "char_length(btrim(\"storyboard_versions\".\"label\")) >= 1 AND char_length(\"storyboard_versions\".\"label\") <= 200"
+        },
+        "storyboard_versions_title_check": {
+          "name": "storyboard_versions_title_check",
+          "value": "char_length(btrim(\"storyboard_versions\".\"title\")) BETWEEN 1 AND 200"
+        },
+        "storyboard_versions_aspect_ratio_check": {
+          "name": "storyboard_versions_aspect_ratio_check",
+          "value": "\"storyboard_versions\".\"aspect_ratio\" IN ('16:9', '9:16', '1:1', '4:5')"
         },
         "storyboard_versions_review_status_check": {
           "name": "storyboard_versions_review_status_check",

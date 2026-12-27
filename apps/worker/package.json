@@ -16,6 +16,7 @@
     "events:replay": "node --env-file-if-exists=../../.env dist/scripts/events-replay-cli.js"
   },
   "dependencies": {
+    "@repo/authz": "workspace:*",
     "@repo/billing": "workspace:*",
     "@repo/commands": "workspace:*",
     "@repo/db": "workspace:*",

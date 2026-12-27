@@ -23,7 +23,8 @@
     "@repo/db": "workspace:*",
     "@repo/domain": "workspace:*",
     "@repo/events": "workspace:*",
-    "@repo/shared": "workspace:*"
+    "@repo/shared": "workspace:*",
+    "@repo/storage": "workspace:*"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",

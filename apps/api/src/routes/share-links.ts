@@ -24,6 +24,7 @@ import {
   latestShownStoryboardVersion,
   scripts,
   scriptVersions,
+  storyboardExports,
   storyboards,
   storyboardVersions,
   shareLinks,
@@ -39,6 +40,7 @@ import {
   pageQuerySchema,
   createScriptVersionCommentSchema,
   createStoryboardCommentSchema,
+  createStoryboardExportSchema,
   createVideoCommentSchema,
   decideReviewRequestSchema,
   guestCodeSchema,
@@ -66,8 +68,8 @@ import { assertLinkOpen, hashShareToken, noteOpened } from "../commands/share-li
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
 import { versionGone } from "../commands/scripts.js";
-import { storyboardVersionGone } from "../commands/storyboards.js";
-import { outsideStoryboardComments, outsideStoryboardVersion } from "../lib/outside-storyboards.js";
+import { storyboardCommands, storyboardVersionGone } from "../commands/storyboards.js";
+import { outsideStoryboardComments, outsideStoryboardVersion, storyboardExportWire } from "../lib/outside-storyboards.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
 import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
@@ -927,6 +929,60 @@ export function createShareLinkRoutes(
         });
         const frames = (await outsideStoryboardVersion(authz, ref.id, undefined))?.frames ?? [];
         return reply.status(201).send({ comment: (await outsideStoryboardComments(authz, [comment.id], frames))[0] });
+      },
+    );
+
+    /** A board version this guest may download now: the link and the version both allow it. */
+    async function downloadableBoard(request: FastifyRequest, link: ShareLinkRow, repo: ScopedRepository, versionId: string) {
+      const authz = await shareAuthz(request, link, repo);
+      const ref = { kind: "storyboard_version", id: versionId } as const;
+      const policy = await authz.load({ storyboardVersionIds: [versionId] });
+      if (!authorize(policy, ref, "view").allow) throw storyboardVersionGone();
+      authz.assert(policy, ref, "download");
+      return { storyboardId: policy.storyboardVersions.get(versionId)!.storyboardId };
+    }
+
+    // A guest's PDF is the client's: it names no script, task or video.
+    app.post(
+      "/api/v1/share/:token/storyboard-versions/:versionId/exports",
+      {
+        schema: { params: z.object({ token: z.string().min(1), versionId: z.string().min(1) }), body: createStoryboardExportSchema.pick({ layout: true }) },
+        config: { rateLimit: { max: 30, timeWindow: 60_000 } },
+      },
+      async (request, reply) => {
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
+        const { sessionId } = await requireGuestSession(request, link, repo);
+        const { versionId } = request.params;
+        const { storyboardId } = await downloadableBoard(request, link, repo, versionId);
+        const made = await storyboardCommands.requestExport(
+          repo,
+          { audit: { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) }, guest: { shareLinkId: link.id, sessionId } },
+          { storyboardId, versionId, layout: request.body.layout, audience: "client" },
+        );
+        return reply.status(202).send({ export: await storyboardExportWire(made, deps.storage) });
+      },
+    );
+
+    app.get(
+      "/api/v1/share/:token/storyboard-exports/:exportId",
+      { schema: { params: z.object({ token: z.string().min(1), exportId: z.string().min(1) }) } },
+      async (request) => {
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
+        const { sessionId } = await requireGuestSession(request, link, repo);
+        const [row] = await repo
+          .select()
+          .from(storyboardExports)
+          .where(
+            and(
+              eq(storyboardExports.id, request.params.exportId),
+              eq(storyboardExports.shareLinkId, link.id),
+              eq(storyboardExports.guestSessionId, sessionId),
+              gt(storyboardExports.expiresAt, new Date()),
+            ),
+          );
+        if (!row) throw new ApiHttpError(404, "EXPORT_NOT_FOUND", "Export not found.");
+        await downloadableBoard(request, link, repo, row.storyboardVersionId);
+        return { export: await storyboardExportWire(row, deps.storage) };
       },
     );
 

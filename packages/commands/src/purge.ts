@@ -34,6 +34,7 @@ import {
   writeAuditLog,
   type ScopedRepository,
 } from "@repo/db";
+import { buildStoryboardImageKeys } from "@repo/storage";
 
 export interface PurgedMedia {
   /** Uploaded originals. */
@@ -112,7 +113,7 @@ async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteM
   const cut = await tx.select().from(versions).where(inArray(versions.deliverableId, deliverableIds));
   const files = await tx.select().from(projectFiles).where(eq(projectFiles.projectId, id));
   const pictures = await tx
-    .select({ original: storyboardImages.originalObjectKey, display: storyboardImages.displayObjectKey, thumb: storyboardImages.thumbObjectKey })
+    .select({ id: storyboardImages.id, storyboardId: storyboardImages.storyboardId, original: storyboardImages.originalObjectKey })
     .from(storyboardImages)
     .innerJoin(storyboards, eq(storyboards.id, storyboardImages.storyboardId))
     .where(eq(storyboards.projectId, id));
@@ -123,7 +124,10 @@ async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteM
     .where(eq(storyboards.projectId, id));
   const media = await mediaOf(tx, cut, files);
   // Exact keys, each checked against the workspace's own root like an original.
-  const pictureKeys = pictures.flatMap((row) => [row.original, row.display, row.thumb]).filter((key) => key !== null);
+  const pictureKeys = pictures.flatMap((row) => {
+    const { display, thumb } = buildStoryboardImageKeys(tx.workspaceId, row.storyboardId, row.id);
+    return [row.original, display, thumb];
+  });
   pictureKeys.push(...exported.flatMap((row) => row.key ?? []));
   await deleteMedia({ ...media, originals: [...media.originals, ...pictureKeys] });
   await tx.delete(projects).where(eq(projects.id, id));
@@ -203,7 +207,9 @@ async function purgeImage(tx: ScopedRepository, id: string, deleteMedia: DeleteM
   if (!image) return false;
   const [shown] = await tx.select({ id: storyboardFrames.id }).from(storyboardFrames).where(eq(storyboardFrames.imageId, id)).limit(1);
   if (shown) return false;
-  await deleteMedia({ originals: [image.originalObjectKey], derived: [], ids: [] });
+  // The renditions too: a job that died between them left one the row does not name.
+  const { display, thumb } = buildStoryboardImageKeys(tx.workspaceId, image.storyboardId, id);
+  await deleteMedia({ originals: [image.originalObjectKey, display, thumb], derived: [], ids: [] });
   await tx.delete(storyboardImages).where(eq(storyboardImages.id, id));
   return true;
 }
