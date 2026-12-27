@@ -12,6 +12,7 @@ import {
   versions,
   workflowStatuses,
   workspaceInvoices,
+  workspaceMembers,
   workspaces,
   eq,
   type DbClientHandle,
@@ -20,7 +21,7 @@ import {
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { computeWorkspaceStorageUsage, enforceOverdueGracePeriods } from "./billing/metering.js";
-import { collectDailyDigests } from "./digest/digest-service.js";
+import { runDailyDigests, type Digest } from "@repo/events/consumers";
 import { createVideoTranscodeProcessor } from "./video/video-worker.js";
 
 // ffmpeg itself is covered by transcode.test.ts; here only the status writes matter.
@@ -55,6 +56,7 @@ beforeAll(async () => {
   await db.insert(users).values({ id: "u1", name: "Maya", email: "maya@starship.test" });
   for (const ws of ["a", "b"]) {
     await db.insert(workspaces).values({ id: ws, name: `Studio ${ws}`, slug: `studio-${ws}` });
+    await db.insert(workspaceMembers).values({ id: `m-${ws}`, workspaceId: ws, userId: "u1", role: "agency_owner" });
     await db.insert(projects).values({ id: `p-${ws}`, workspaceId: ws, name: `Film ${ws}` });
     await db.insert(workflowStatuses).values({
       id: `s-${ws}`,
@@ -84,7 +86,7 @@ beforeAll(async () => {
       uploadedBy: "u1",
     });
   }
-  // Only workspace A has the digest switched on for this person.
+  // A preferences row in A only; in B the team's default, on, applies.
   await db
     .insert(notificationPreferences)
     .values({
@@ -115,11 +117,11 @@ afterAll(async () => {
 });
 
 describe("daily digest", () => {
-  it("lists only tasks of the workspace whose preferences asked for it", async () => {
-    const digests = await collectDailyDigests(handle.db, now);
-    expect(digests).toHaveLength(1);
-    expect(digests[0]!.workspaceId).toBe("a");
-    expect(digests[0]!.lines.map((line) => line.title)).toEqual(["Cut a"]);
+  it("builds each workspace's own, from its own rows", async () => {
+    const sent: Digest[] = [];
+    await runDailyDigests({ db: handle.db, now: () => now, send: async (digest) => void sent.push(digest) });
+    for (const digest of sent) expect(digest.lines.map((line) => line.text).join()).not.toContain(digest.workspaceId === "a" ? "Cut b" : "Cut a");
+    expect(sent.filter((digest) => digest.workspaceId === "a").flatMap((digest) => digest.lines.map((line) => line.text)).join()).toContain("Cut a");
   });
 });
 
