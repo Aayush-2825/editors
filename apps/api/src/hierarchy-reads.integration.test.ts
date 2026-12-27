@@ -270,7 +270,7 @@ describe("the header of a Production Project", () => {
         ...steps.map((f) => ({ nodeType: "container", id: f.id, name: f.name })),
       ],
       people: expect.arrayContaining([{ name: "Person editor", role: "editor" }]),
-      tabs: ["normal"],
+      tabs: ["normal", "canvas"],
       sections: ["edited", "raw", "script"],
       canManageShares: false,
     });
