@@ -78,3 +78,28 @@ describe("a version as a client or guest reads it", () => {
     expect(JSON.stringify(shown)).not.toContain("SECRET");
   });
 });
+
+describe("inline content a client or guest reads", () => {
+  const plain = (text: string) => ({ type: "text" as const, text, styles: {} });
+  // A node of a later kind, such as a mention: it has no `styles` and names a person.
+  const mention = { type: "mention", props: { userId: "SECRET" } } as unknown as ReturnType<typeof plain>;
+  const shownContent = (content: ScriptBlock["content"]) => outsideScriptBlocks([block("p", "paragraph", { content })], nothing)[0]!.content;
+
+  it("drops an inline node it does not know, in a paragraph, a link and a table cell", () => {
+    const link = { type: "link" as const, href: "https://x.test", content: [mention, plain("there")] };
+    expect(shownContent([plain("Hi "), mention, link])).toEqual([plain("Hi "), { ...link, content: [plain("there")] }]);
+    const table = (content: (typeof link | ReturnType<typeof plain>)[]) => ({
+      type: "tableContent" as const,
+      rows: [{ cells: [{ type: "tableCell" as const, props: {}, content }] }],
+    });
+    expect(shownContent(table([mention, plain("Shot")]))).toEqual(table([plain("Shot")]));
+  });
+
+  it("keeps a link only to the web or to mail, and otherwise keeps its words", () => {
+    const link = (href: string) => ({ type: "link" as const, href, content: [plain("here")] });
+    for (const href of ["http://x.test", "https://x.test/a", "HTTPS://x.test", "mailto:a@x.test"]) expect(shownContent([link(href)])).toEqual([link(href)]);
+    for (const href of ["javascript:alert(1)", " JavaScript:alert(1)", "java\tscript:alert(1)", "data:text/html,x", "vbscript:x", "file:///etc/passwd", "/projects/p1", "//x.test", ""]) {
+      expect(shownContent([link(href)]), href).toEqual([plain("here")]);
+    }
+  });
+});

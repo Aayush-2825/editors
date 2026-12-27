@@ -8,3 +8,4 @@ export * from "./deliveries.js";
 export * from "./email.js";
 export * from "./envelope.js";
 export * from "./inbox.js";
+export * from "./digest.js";

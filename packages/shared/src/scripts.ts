@@ -100,8 +100,16 @@ const OUTSIDE_PROPS: ReadonlyMap<string, readonly string[]> = new Map([
 const only = (props: ScriptBlockProps, names: readonly string[]): ScriptBlockProps =>
   Object.fromEntries(Object.entries(props).filter(([name]) => names.includes(name)));
 const outsideText = ({ text, styles }: ScriptText): ScriptText => ({ type: "text", text, styles: only(styles, STYLES) });
+/** A link may lead to the web or to mail. */
+const OUTSIDE_HREF = /^(https?|mailto):/i;
+/** Text and links; an inline node of any other kind stays inside, as an unknown block does. */
 const outsideInline = (parts: readonly ScriptInline[]): ScriptInline[] =>
-  parts.map((part) => (part.type === "link" ? { type: "link", href: part.href, content: part.content.map(outsideText) } : outsideText(part)));
+  parts.flatMap((part): ScriptInline[] => {
+    if (part.type === "text") return [outsideText(part)];
+    if (part.type !== "link") return [];
+    const content = part.content.filter((inner) => inner.type === "text").map(outsideText);
+    return OUTSIDE_HREF.test(part.href) ? [{ type: "link", href: part.href, content }] : content;
+  });
 const outsideContent = (content: readonly ScriptInline[] | ScriptTableContent): readonly ScriptInline[] | ScriptTableContent =>
   "rows" in content
     ? {
