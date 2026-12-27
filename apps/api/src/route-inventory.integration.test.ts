@@ -135,6 +135,10 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`PUT ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks", payload: { lens: "list" } },
   [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
   [`GET ${VERSION}/comments`]: { url: "/videos/versions/version-a/comments" },
+  [`GET ${VERSION}/mention-candidates`]: { url: "/videos/versions/version-a/mention-candidates" },
+  [`GET ${WORKSPACE}/tasks/:taskId/mention-candidates`]: { url: "/tasks/task-a/mention-candidates" },
+  [`GET ${WORKSPACE}/scripts/:scriptId/mention-candidates`]: { url: "/scripts/script-a/mention-candidates" },
+  [`GET ${WORKSPACE}/script-versions/:versionId/mention-candidates`]: { url: "/script-versions/script-version-a/mention-candidates" },
   [`GET ${VERSION}/reviewer-candidates`]: { url: "/videos/versions/version-a/reviewer-candidates?stage=internal" },
   [`GET ${VERSION}/download`]: { url: "/videos/versions/version-a/download" },
   [`GET ${VERSION}/hls/master.m3u8`]: { url: "/videos/versions/version-a/hls/master.m3u8" },
@@ -146,6 +150,7 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   },
   [`POST ${WORKSPACE}/comments/:commentId/resolve`]: { url: "/comments/comment-a-client/resolve", payload: {} },
   [`POST ${WORKSPACE}/comments/:commentId/reopen`]: { url: "/comments/comment-a-client/reopen", payload: {} },
+  [`POST ${WORKSPACE}/comments/:commentId/discuss`]: { url: "/comments/comment-a-client/discuss", payload: { body: "note" } },
   [`PATCH ${WORKSPACE}/comments/:commentId/audience`]: { url: "/comments/comment-a-client/audience", payload: { audience: "internal" } },
   [`PATCH ${VERSION}/visibility`]: {
     url: "/videos/versions/version-a/visibility",

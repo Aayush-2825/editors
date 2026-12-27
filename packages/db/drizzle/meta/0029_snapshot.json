@@ -1,6 +1,6 @@
 {
-  "id": "59a2f24f-a53e-421f-9426-75d357d20cbf",
-  "prevId": "e120f227-81af-4f23-82d4-64074bae0b21",
+  "id": "035e1431-f040-4823-ad0a-453489c0ae37",
+  "prevId": "2f7a706b-7868-4b89-b898-62294f4d3da5",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -578,1218 +578,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.canvas_edges": {
-      "name": "canvas_edges",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "canvas_id": {
-          "name": "canvas_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "from_item_id": {
-          "name": "from_item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "to_item_id": {
-          "name": "to_item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "style": {
-          "name": "style",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'arrow'"
-        },
-        "row_version": {
-          "name": "row_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "event_seq": {
-          "name": "event_seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "canvas_edges_ws_canvas_idx": {
-          "name": "canvas_edges_ws_canvas_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "canvas_edges_workspace_id_workspaces_id_fk": {
-          "name": "canvas_edges_workspace_id_workspaces_id_fk",
-          "tableFrom": "canvas_edges",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_edges_ws_canvas_fk": {
-          "name": "canvas_edges_ws_canvas_fk",
-          "tableFrom": "canvas_edges",
-          "tableTo": "canvases",
-          "columnsFrom": [
-            "workspace_id",
-            "canvas_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_edges_ws_from_fk": {
-          "name": "canvas_edges_ws_from_fk",
-          "tableFrom": "canvas_edges",
-          "tableTo": "canvas_items",
-          "columnsFrom": [
-            "workspace_id",
-            "canvas_id",
-            "from_item_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "canvas_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_edges_ws_to_fk": {
-          "name": "canvas_edges_ws_to_fk",
-          "tableFrom": "canvas_edges",
-          "tableTo": "canvas_items",
-          "columnsFrom": [
-            "workspace_id",
-            "canvas_id",
-            "to_item_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "canvas_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "canvas_edges_id_uuid_check": {
-          "name": "canvas_edges_id_uuid_check",
-          "value": "\"canvas_edges\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        },
-        "canvas_edges_ends_check": {
-          "name": "canvas_edges_ends_check",
-          "value": "\"canvas_edges\".\"from_item_id\" <> \"canvas_edges\".\"to_item_id\""
-        },
-        "canvas_edges_label_check": {
-          "name": "canvas_edges_label_check",
-          "value": "char_length(\"canvas_edges\".\"label\") <= 120"
-        },
-        "canvas_edges_style_check": {
-          "name": "canvas_edges_style_check",
-          "value": "\"canvas_edges\".\"style\" IN ('line', 'arrow')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.canvas_items": {
-      "name": "canvas_items",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "canvas_id": {
-          "name": "canvas_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "x": {
-          "name": "x",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "y": {
-          "name": "y",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "width": {
-          "name": "width",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "height": {
-          "name": "height",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "stack_key": {
-          "name": "stack_key",
-          "type": "text COLLATE \"C\"",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "deliverable_id": {
-          "name": "deliverable_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_id": {
-          "name": "version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "project_file_id": {
-          "name": "project_file_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_id": {
-          "name": "script_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_block_id": {
-          "name": "script_block_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "storyboard_frame_id": {
-          "name": "storyboard_frame_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "comment_id": {
-          "name": "comment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "note_text": {
-          "name": "note_text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tone": {
-          "name": "tone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'neutral'"
-        },
-        "created_by_id": {
-          "name": "created_by_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "row_version": {
-          "name": "row_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "event_seq": {
-          "name": "event_seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "canvas_items_ws_canvas_idx": {
-          "name": "canvas_items_ws_canvas_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "canvas_items_workspace_id_workspaces_id_fk": {
-          "name": "canvas_items_workspace_id_workspaces_id_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_created_by_id_users_id_fk": {
-          "name": "canvas_items_created_by_id_users_id_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_canvas_fk": {
-          "name": "canvas_items_ws_canvas_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "canvases",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id",
-            "canvas_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_deliverable_fk": {
-          "name": "canvas_items_ws_deliverable_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "deliverables",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id",
-            "deliverable_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_version_fk": {
-          "name": "canvas_items_ws_version_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "versions",
-          "columnsFrom": [
-            "workspace_id",
-            "deliverable_id",
-            "version_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "deliverable_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_file_fk": {
-          "name": "canvas_items_ws_file_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "project_files",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id",
-            "project_file_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_task_fk": {
-          "name": "canvas_items_ws_task_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "tasks",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id",
-            "task_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_script_fk": {
-          "name": "canvas_items_ws_script_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "scripts",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id",
-            "script_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_storyboard_fk": {
-          "name": "canvas_items_ws_storyboard_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "storyboards",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id",
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_frame_fk": {
-          "name": "canvas_items_ws_frame_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "storyboard_frames",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "storyboard_frame_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_items_ws_comment_fk": {
-          "name": "canvas_items_ws_comment_fk",
-          "tableFrom": "canvas_items",
-          "tableTo": "comments",
-          "columnsFrom": [
-            "workspace_id",
-            "comment_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "canvas_items_ws_canvas_id_key": {
-          "name": "canvas_items_ws_canvas_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "canvas_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "canvas_items_id_uuid_check": {
-          "name": "canvas_items_id_uuid_check",
-          "value": "\"canvas_items\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        },
-        "canvas_items_kind_check": {
-          "name": "canvas_items_kind_check",
-          "value": "CASE \"canvas_items\".\"kind\"\n    WHEN 'deliverable' THEN num_nonnulls(\"canvas_items\".\"deliverable_id\") = 1 AND num_nonnulls(\"canvas_items\".\"project_file_id\", \"canvas_items\".\"task_id\", \"canvas_items\".\"script_id\", \"canvas_items\".\"script_block_id\", \"canvas_items\".\"storyboard_id\", \"canvas_items\".\"storyboard_frame_id\", \"canvas_items\".\"comment_id\", \"canvas_items\".\"note_text\") = 0\n    WHEN 'project_file' THEN num_nonnulls(\"canvas_items\".\"project_file_id\") = 1 AND num_nonnulls(\"canvas_items\".\"deliverable_id\", \"canvas_items\".\"version_id\", \"canvas_items\".\"task_id\", \"canvas_items\".\"script_id\", \"canvas_items\".\"script_block_id\", \"canvas_items\".\"storyboard_id\", \"canvas_items\".\"storyboard_frame_id\", \"canvas_items\".\"comment_id\", \"canvas_items\".\"note_text\") = 0\n    WHEN 'storyboard_frame' THEN num_nonnulls(\"canvas_items\".\"storyboard_id\", \"canvas_items\".\"storyboard_frame_id\") = 2 AND num_nonnulls(\"canvas_items\".\"deliverable_id\", \"canvas_items\".\"version_id\", \"canvas_items\".\"project_file_id\", \"canvas_items\".\"task_id\", \"canvas_items\".\"script_id\", \"canvas_items\".\"script_block_id\", \"canvas_items\".\"comment_id\", \"canvas_items\".\"note_text\") = 0\n    WHEN 'script' THEN num_nonnulls(\"canvas_items\".\"script_id\") = 1 AND num_nonnulls(\"canvas_items\".\"deliverable_id\", \"canvas_items\".\"version_id\", \"canvas_items\".\"project_file_id\", \"canvas_items\".\"task_id\", \"canvas_items\".\"script_block_id\", \"canvas_items\".\"storyboard_id\", \"canvas_items\".\"storyboard_frame_id\", \"canvas_items\".\"comment_id\", \"canvas_items\".\"note_text\") = 0\n    WHEN 'script_block' THEN num_nonnulls(\"canvas_items\".\"script_id\", \"canvas_items\".\"script_block_id\") = 2 AND num_nonnulls(\"canvas_items\".\"deliverable_id\", \"canvas_items\".\"version_id\", \"canvas_items\".\"project_file_id\", \"canvas_items\".\"task_id\", \"canvas_items\".\"storyboard_id\", \"canvas_items\".\"storyboard_frame_id\", \"canvas_items\".\"comment_id\", \"canvas_items\".\"note_text\") = 0\n    WHEN 'task' THEN num_nonnulls(\"canvas_items\".\"task_id\") = 1 AND num_nonnulls(\"canvas_items\".\"deliverable_id\", \"canvas_items\".\"version_id\", \"canvas_items\".\"project_file_id\", \"canvas_items\".\"script_id\", \"canvas_items\".\"script_block_id\", \"canvas_items\".\"storyboard_id\", \"canvas_items\".\"storyboard_frame_id\", \"canvas_items\".\"comment_id\", \"canvas_items\".\"note_text\") = 0\n    WHEN 'comment' THEN num_nonnulls(\"canvas_items\".\"comment_id\") = 1 AND num_nonnulls(\"canvas_items\".\"deliverable_id\", \"canvas_items\".\"version_id\", \"canvas_items\".\"project_file_id\", \"canvas_items\".\"task_id\", \"canvas_items\".\"script_id\", \"canvas_items\".\"script_block_id\", \"canvas_items\".\"storyboard_id\", \"canvas_items\".\"storyboard_frame_id\", \"canvas_items\".\"note_text\") = 0\n    WHEN 'note' THEN num_nonnulls(\"canvas_items\".\"note_text\") = 1 AND num_nonnulls(\"canvas_items\".\"deliverable_id\", \"canvas_items\".\"version_id\", \"canvas_items\".\"project_file_id\", \"canvas_items\".\"task_id\", \"canvas_items\".\"script_id\", \"canvas_items\".\"script_block_id\", \"canvas_items\".\"storyboard_id\", \"canvas_items\".\"storyboard_frame_id\", \"canvas_items\".\"comment_id\") = 0\n    ELSE false END"
-        },
-        "canvas_items_place_check": {
-          "name": "canvas_items_place_check",
-          "value": "abs(\"canvas_items\".\"x\") <= 1000000 AND abs(\"canvas_items\".\"y\") <= 1000000"
-        },
-        "canvas_items_size_check": {
-          "name": "canvas_items_size_check",
-          "value": "\"canvas_items\".\"width\" BETWEEN 40 AND 4000 AND \"canvas_items\".\"height\" BETWEEN 40 AND 4000"
-        },
-        "canvas_items_note_check": {
-          "name": "canvas_items_note_check",
-          "value": "char_length(\"canvas_items\".\"note_text\") <= 4000"
-        },
-        "canvas_items_block_check": {
-          "name": "canvas_items_block_check",
-          "value": "char_length(\"canvas_items\".\"script_block_id\") BETWEEN 1 AND 120"
-        },
-        "canvas_items_tone_check": {
-          "name": "canvas_items_tone_check",
-          "value": "\"canvas_items\".\"tone\" IN ('neutral', 'one', 'two', 'three')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.canvas_publication_edges": {
-      "name": "canvas_publication_edges",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "publication_id": {
-          "name": "publication_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "from_ordinal": {
-          "name": "from_ordinal",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "to_ordinal": {
-          "name": "to_ordinal",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "style": {
-          "name": "style",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "canvas_publication_edges_workspace_id_workspaces_id_fk": {
-          "name": "canvas_publication_edges_workspace_id_workspaces_id_fk",
-          "tableFrom": "canvas_publication_edges",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publication_edges_ws_publication_fk": {
-          "name": "canvas_publication_edges_ws_publication_fk",
-          "tableFrom": "canvas_publication_edges",
-          "tableTo": "canvas_publications",
-          "columnsFrom": [
-            "workspace_id",
-            "publication_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publication_edges_from_fk": {
-          "name": "canvas_publication_edges_from_fk",
-          "tableFrom": "canvas_publication_edges",
-          "tableTo": "canvas_publication_items",
-          "columnsFrom": [
-            "publication_id",
-            "from_ordinal"
-          ],
-          "columnsTo": [
-            "publication_id",
-            "ordinal"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publication_edges_to_fk": {
-          "name": "canvas_publication_edges_to_fk",
-          "tableFrom": "canvas_publication_edges",
-          "tableTo": "canvas_publication_items",
-          "columnsFrom": [
-            "publication_id",
-            "to_ordinal"
-          ],
-          "columnsTo": [
-            "publication_id",
-            "ordinal"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "canvas_publication_edges_pkey": {
-          "name": "canvas_publication_edges_pkey",
-          "columns": [
-            "publication_id",
-            "from_ordinal",
-            "to_ordinal"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "canvas_publication_edges_style_check": {
-          "name": "canvas_publication_edges_style_check",
-          "value": "\"canvas_publication_edges\".\"style\" IN ('line', 'arrow')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.canvas_publication_items": {
-      "name": "canvas_publication_items",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "publication_id": {
-          "name": "publication_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ordinal": {
-          "name": "ordinal",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "x": {
-          "name": "x",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "y": {
-          "name": "y",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "width": {
-          "name": "width",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "height": {
-          "name": "height",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "deliverable_id": {
-          "name": "deliverable_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_id": {
-          "name": "version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "storyboard_version_id": {
-          "name": "storyboard_version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "storyboard_frame_id": {
-          "name": "storyboard_frame_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_id": {
-          "name": "script_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_version_id": {
-          "name": "script_version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_block_id": {
-          "name": "script_block_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "canvas_publication_items_workspace_id_workspaces_id_fk": {
-          "name": "canvas_publication_items_workspace_id_workspaces_id_fk",
-          "tableFrom": "canvas_publication_items",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publication_items_ws_publication_fk": {
-          "name": "canvas_publication_items_ws_publication_fk",
-          "tableFrom": "canvas_publication_items",
-          "tableTo": "canvas_publications",
-          "columnsFrom": [
-            "workspace_id",
-            "publication_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publication_items_ws_version_fk": {
-          "name": "canvas_publication_items_ws_version_fk",
-          "tableFrom": "canvas_publication_items",
-          "tableTo": "versions",
-          "columnsFrom": [
-            "workspace_id",
-            "deliverable_id",
-            "version_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "deliverable_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publication_items_ws_board_version_fk": {
-          "name": "canvas_publication_items_ws_board_version_fk",
-          "tableFrom": "canvas_publication_items",
-          "tableTo": "storyboard_versions",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "storyboard_version_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publication_items_ws_frame_fk": {
-          "name": "canvas_publication_items_ws_frame_fk",
-          "tableFrom": "canvas_publication_items",
-          "tableTo": "storyboard_frames",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "storyboard_frame_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publication_items_ws_script_version_fk": {
-          "name": "canvas_publication_items_ws_script_version_fk",
-          "tableFrom": "canvas_publication_items",
-          "tableTo": "script_versions",
-          "columnsFrom": [
-            "workspace_id",
-            "script_id",
-            "script_version_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "script_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "canvas_publication_items_pkey": {
-          "name": "canvas_publication_items_pkey",
-          "columns": [
-            "publication_id",
-            "ordinal"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "canvas_publication_items_kind_check": {
-          "name": "canvas_publication_items_kind_check",
-          "value": "CASE \"canvas_publication_items\".\"kind\"\n        WHEN 'deliverable' THEN num_nonnulls(\"canvas_publication_items\".\"deliverable_id\", \"canvas_publication_items\".\"version_id\") = 2 AND num_nonnulls(\"canvas_publication_items\".\"storyboard_id\", \"canvas_publication_items\".\"storyboard_version_id\", \"canvas_publication_items\".\"storyboard_frame_id\", \"canvas_publication_items\".\"script_id\", \"canvas_publication_items\".\"script_version_id\", \"canvas_publication_items\".\"script_block_id\") = 0\n        WHEN 'storyboard_frame' THEN num_nonnulls(\"canvas_publication_items\".\"storyboard_id\", \"canvas_publication_items\".\"storyboard_version_id\", \"canvas_publication_items\".\"storyboard_frame_id\") = 3 AND num_nonnulls(\"canvas_publication_items\".\"deliverable_id\", \"canvas_publication_items\".\"version_id\", \"canvas_publication_items\".\"script_id\", \"canvas_publication_items\".\"script_version_id\", \"canvas_publication_items\".\"script_block_id\") = 0\n        WHEN 'script_block' THEN num_nonnulls(\"canvas_publication_items\".\"script_id\", \"canvas_publication_items\".\"script_version_id\", \"canvas_publication_items\".\"script_block_id\") = 3 AND num_nonnulls(\"canvas_publication_items\".\"deliverable_id\", \"canvas_publication_items\".\"version_id\", \"canvas_publication_items\".\"storyboard_id\", \"canvas_publication_items\".\"storyboard_version_id\", \"canvas_publication_items\".\"storyboard_frame_id\") = 0\n        ELSE false END"
-        },
-        "canvas_publication_items_size_check": {
-          "name": "canvas_publication_items_size_check",
-          "value": "\"canvas_publication_items\".\"width\" BETWEEN 40 AND 4000 AND \"canvas_publication_items\".\"height\" BETWEEN 40 AND 4000"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.canvas_publications": {
-      "name": "canvas_publications",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "canvas_id": {
-          "name": "canvas_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "number": {
-          "name": "number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "published_by_id": {
-          "name": "published_by_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "withdrawn_at": {
-          "name": "withdrawn_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "canvas_publications_workspace_id_workspaces_id_fk": {
-          "name": "canvas_publications_workspace_id_workspaces_id_fk",
-          "tableFrom": "canvas_publications",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvas_publications_published_by_id_users_id_fk": {
-          "name": "canvas_publications_published_by_id_users_id_fk",
-          "tableFrom": "canvas_publications",
-          "tableTo": "users",
-          "columnsFrom": [
-            "published_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "canvas_publications_ws_canvas_fk": {
-          "name": "canvas_publications_ws_canvas_fk",
-          "tableFrom": "canvas_publications",
-          "tableTo": "canvases",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id",
-            "canvas_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "canvas_publications_number_key": {
-          "name": "canvas_publications_number_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "canvas_id",
-            "number"
-          ]
-        },
-        "canvas_publications_ws_id_key": {
-          "name": "canvas_publications_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
-        },
-        "canvas_publications_ws_canvas_id_key": {
-          "name": "canvas_publications_ws_canvas_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "canvas_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "canvas_publications_id_uuid_check": {
-          "name": "canvas_publications_id_uuid_check",
-          "value": "\"canvas_publications\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.canvases": {
-      "name": "canvases",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "current_publication_id": {
-          "name": "current_publication_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by_id": {
-          "name": "created_by_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "row_version": {
-          "name": "row_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "event_seq": {
-          "name": "event_seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "canvases_workspace_id_workspaces_id_fk": {
-          "name": "canvases_workspace_id_workspaces_id_fk",
-          "tableFrom": "canvases",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "canvases_created_by_id_users_id_fk": {
-          "name": "canvases_created_by_id_users_id_fk",
-          "tableFrom": "canvases",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "canvases_ws_project_fk": {
-          "name": "canvases_ws_project_fk",
-          "tableFrom": "canvases",
-          "tableTo": "projects",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "canvases_ws_project_key": {
-          "name": "canvases_ws_project_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "project_id"
-          ]
-        },
-        "canvases_ws_id_key": {
-          "name": "canvases_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
-        },
-        "canvases_ws_project_id_key": {
-          "name": "canvases_ws_project_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "canvases_id_uuid_check": {
-          "name": "canvases_id_uuid_check",
-          "value": "\"canvases\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.channel_members": {
@@ -2382,6 +1170,122 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.comment_mentions": {
+      "name": "comment_mentions",
+      "schema": "",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "comment_id": {
+          "name": "comment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "comment_mentions_ws_user_created_idx": {
+          "name": "comment_mentions_ws_user_created_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "comment_mentions_workspace_id_workspaces_id_fk": {
+          "name": "comment_mentions_workspace_id_workspaces_id_fk",
+          "tableFrom": "comment_mentions",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "comment_mentions_user_id_users_id_fk": {
+          "name": "comment_mentions_user_id_users_id_fk",
+          "tableFrom": "comment_mentions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "comment_mentions_ws_comment_fk": {
+          "name": "comment_mentions_ws_comment_fk",
+          "tableFrom": "comment_mentions",
+          "tableTo": "comments",
+          "columnsFrom": [
+            "workspace_id",
+            "comment_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "comment_mentions_comment_id_user_id_pk": {
+          "name": "comment_mentions_comment_id_user_id_pk",
+          "columns": [
+            "comment_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.comments": {
       "name": "comments",
       "schema": "",
@@ -2446,50 +1350,14 @@
           "primaryKey": false,
           "notNull": false
         },
-        "canvas_id": {
-          "name": "canvas_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "canvas_publication_id": {
-          "name": "canvas_publication_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "canvas_item_id": {
-          "name": "canvas_item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "canvas_ordinal": {
-          "name": "canvas_ordinal",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pin_x": {
-          "name": "pin_x",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pin_y": {
-          "name": "pin_y",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pin_space": {
-          "name": "pin_space",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "parent_id": {
           "name": "parent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "about_comment_id": {
+          "name": "about_comment_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2570,8 +1438,8 @@
         }
       },
       "indexes": {
-        "comments_workspace_canvas_created_idx": {
-          "name": "comments_workspace_canvas_created_idx",
+        "comments_ws_about_uidx": {
+          "name": "comments_ws_about_uidx",
           "columns": [
             {
               "expression": "workspace_id",
@@ -2580,20 +1448,14 @@
               "nulls": "last"
             },
             {
-              "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
+              "expression": "about_comment_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
-          "isUnique": false,
-          "where": "\"comments\".\"canvas_id\" IS NOT NULL",
+          "isUnique": true,
+          "where": "\"comments\".\"about_comment_id\" IS NOT NULL AND \"comments\".\"deleted_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -2929,55 +1791,6 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "comments_ws_canvas_fk": {
-          "name": "comments_ws_canvas_fk",
-          "tableFrom": "comments",
-          "tableTo": "canvases",
-          "columnsFrom": [
-            "workspace_id",
-            "canvas_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "comments_ws_canvas_publication_fk": {
-          "name": "comments_ws_canvas_publication_fk",
-          "tableFrom": "comments",
-          "tableTo": "canvas_publications",
-          "columnsFrom": [
-            "workspace_id",
-            "canvas_id",
-            "canvas_publication_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "canvas_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "comments_ws_canvas_parent_fk": {
-          "name": "comments_ws_canvas_parent_fk",
-          "tableFrom": "comments",
-          "tableTo": "comments",
-          "columnsFrom": [
-            "workspace_id",
-            "canvas_id",
-            "parent_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "canvas_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
         "comments_ws_guest_identity_fk": {
           "name": "comments_ws_guest_identity_fk",
           "tableFrom": "comments",
@@ -2985,6 +1798,21 @@
           "columnsFrom": [
             "workspace_id",
             "guest_identity_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "comments_ws_about_fk": {
+          "name": "comments_ws_about_fk",
+          "tableFrom": "comments",
+          "tableTo": "comments",
+          "columnsFrom": [
+            "workspace_id",
+            "about_comment_id"
           ],
           "columnsTo": [
             "workspace_id",
@@ -3039,15 +1867,6 @@
             "storyboard_id",
             "id"
           ]
-        },
-        "comments_ws_canvas_id_id_key": {
-          "name": "comments_ws_canvas_id_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "canvas_id",
-            "id"
-          ]
         }
       },
       "policies": {},
@@ -3062,19 +1881,19 @@
         },
         "comments_subject_check": {
           "name": "comments_subject_check",
-          "value": "num_nonnulls(\"comments\".\"version_id\", \"comments\".\"task_id\", \"comments\".\"script_id\", \"comments\".\"storyboard_id\", \"comments\".\"canvas_id\") = 1\n        AND (\"comments\".\"canvas_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"canvas_publication_id\", \"comments\".\"canvas_item_id\", \"comments\".\"canvas_ordinal\", \"comments\".\"pin_x\", \"comments\".\"pin_y\", \"comments\".\"pin_space\") = 0)\n        AND num_nonnulls(\"comments\".\"pin_x\", \"comments\".\"pin_y\", \"comments\".\"pin_space\") IN (0, 3)\n        AND (\"comments\".\"version_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"frame\", \"comments\".\"frame_end\") = 0)\n        AND (\"comments\".\"script_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"script_version_id\", \"comments\".\"script_block_id\") = 0)\n        AND (\"comments\".\"storyboard_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"storyboard_version_id\", \"comments\".\"storyboard_frame_id\") = 0)\n        AND (\"comments\".\"script_block_id\" IS NULL OR char_length(\"comments\".\"script_block_id\") BETWEEN 1 AND 120)"
+          "value": "num_nonnulls(\"comments\".\"version_id\", \"comments\".\"task_id\", \"comments\".\"script_id\", \"comments\".\"storyboard_id\") = 1\n        AND (\"comments\".\"version_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"frame\", \"comments\".\"frame_end\") = 0)\n        AND (\"comments\".\"script_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"script_version_id\", \"comments\".\"script_block_id\") = 0)\n        AND (\"comments\".\"storyboard_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"storyboard_version_id\", \"comments\".\"storyboard_frame_id\") = 0)\n        AND (\"comments\".\"script_block_id\" IS NULL OR char_length(\"comments\".\"script_block_id\") BETWEEN 1 AND 120)"
         },
         "comments_client_subject_check": {
           "name": "comments_client_subject_check",
-          "value": "\"comments\".\"audience\" <> 'client' OR num_nonnulls(\"comments\".\"version_id\", \"comments\".\"script_version_id\", \"comments\".\"storyboard_version_id\", \"comments\".\"canvas_publication_id\") = 1"
-        },
-        "comments_pin_space_check": {
-          "name": "comments_pin_space_check",
-          "value": "\"comments\".\"pin_space\" IN ('board', 'item')"
+          "value": "\"comments\".\"audience\" <> 'client' OR num_nonnulls(\"comments\".\"version_id\", \"comments\".\"script_version_id\", \"comments\".\"storyboard_version_id\") = 1"
         },
         "comments_guest_name_check": {
           "name": "comments_guest_name_check",
           "value": "CASE WHEN \"comments\".\"guest_identity_id\" IS NOT NULL THEN \"comments\".\"guest_name\" IS NOT NULL AND char_length(\"comments\".\"guest_name\") BETWEEN 1 AND 100\n        ELSE \"comments\".\"guest_name\" IS NULL END"
+        },
+        "comments_about_internal_check": {
+          "name": "comments_about_internal_check",
+          "value": "\"comments\".\"about_comment_id\" IS NULL OR \"comments\".\"audience\" = 'internal'"
         }
       },
       "isRLSEnabled": false
@@ -5823,6 +4642,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "time_zone": {
+          "name": "time_zone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "digest_sent_for": {
+          "name": "digest_sent_for",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
         "unsubscribe_token": {
           "name": "unsubscribe_token",
           "type": "text",
@@ -5891,7 +4722,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "notification_preferences_time_zone_check": {
+          "name": "notification_preferences_time_zone_check",
+          "value": "char_length(\"notification_preferences\".\"time_zone\") BETWEEN 1 AND 64"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.notifications": {
@@ -11028,12 +9864,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "canvas_id": {
-          "name": "canvas_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "passcode_hash": {
           "name": "passcode_hash",
           "type": "text",
@@ -11165,28 +9995,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "share_links_workspace_canvas_idx": {
-          "name": "share_links_workspace_canvas_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"share_links\".\"canvas_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -11334,21 +10142,6 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "share_links_ws_canvas_fk": {
-          "name": "share_links_ws_canvas_fk",
-          "tableFrom": "share_links",
-          "tableTo": "canvases",
-          "columnsFrom": [
-            "workspace_id",
-            "canvas_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "share_links_ws_storyboard_fk": {
           "name": "share_links_ws_storyboard_fk",
           "tableFrom": "share_links",
@@ -11391,7 +10184,7 @@
         },
         "share_links_scope_type_check": {
           "name": "share_links_scope_type_check",
-          "value": "\"share_links\".\"scope_type\" IN ('deliverable', 'folder', 'project', 'script', 'storyboard', 'canvas')"
+          "value": "\"share_links\".\"scope_type\" IN ('deliverable', 'folder', 'project', 'script', 'storyboard')"
         },
         "share_links_label_check": {
           "name": "share_links_label_check",
@@ -11403,7 +10196,7 @@
         },
         "share_links_scope_check": {
           "name": "share_links_scope_check",
-          "value": "CASE \"share_links\".\"scope_type\"\n        WHEN 'deliverable' THEN \"share_links\".\"deliverable_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL AND \"share_links\".\"canvas_id\" IS NULL\n        WHEN 'folder' THEN \"share_links\".\"project_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NOT NULL AND \"share_links\".\"deliverable_id\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL AND \"share_links\".\"canvas_id\" IS NULL\n        WHEN 'project' THEN \"share_links\".\"project_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NULL AND \"share_links\".\"deliverable_id\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL AND \"share_links\".\"canvas_id\" IS NULL\n        WHEN 'script' THEN \"share_links\".\"script_id\" IS NOT NULL AND num_nonnulls(\"share_links\".\"deliverable_id\", \"share_links\".\"project_id\", \"share_links\".\"folder_name\", \"share_links\".\"storyboard_id\", \"share_links\".\"canvas_id\") = 0\n        WHEN 'storyboard' THEN \"share_links\".\"storyboard_id\" IS NOT NULL AND num_nonnulls(\"share_links\".\"deliverable_id\", \"share_links\".\"project_id\", \"share_links\".\"folder_name\", \"share_links\".\"script_id\", \"share_links\".\"canvas_id\") = 0\n        WHEN 'canvas' THEN \"share_links\".\"canvas_id\" IS NOT NULL AND num_nonnulls(\"share_links\".\"deliverable_id\", \"share_links\".\"project_id\", \"share_links\".\"folder_name\", \"share_links\".\"script_id\", \"share_links\".\"storyboard_id\") = 0\n        ELSE false END"
+          "value": "CASE \"share_links\".\"scope_type\"\n        WHEN 'deliverable' THEN \"share_links\".\"deliverable_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL\n        WHEN 'folder' THEN \"share_links\".\"project_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NOT NULL AND \"share_links\".\"deliverable_id\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL\n        WHEN 'project' THEN \"share_links\".\"project_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NULL AND \"share_links\".\"deliverable_id\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL\n        WHEN 'script' THEN \"share_links\".\"script_id\" IS NOT NULL AND num_nonnulls(\"share_links\".\"deliverable_id\", \"share_links\".\"project_id\", \"share_links\".\"folder_name\", \"share_links\".\"storyboard_id\") = 0\n        WHEN 'storyboard' THEN \"share_links\".\"storyboard_id\" IS NOT NULL AND num_nonnulls(\"share_links\".\"deliverable_id\", \"share_links\".\"project_id\", \"share_links\".\"folder_name\", \"share_links\".\"script_id\") = 0\n        ELSE false END"
         }
       },
       "isRLSEnabled": false
@@ -13161,15 +11954,6 @@
           "nullsNotDistinct": false,
           "columns": [
             "workspace_id",
-            "id"
-          ]
-        },
-        "tasks_ws_project_id_key": {
-          "name": "tasks_ws_project_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "project_id",
             "id"
           ]
         }

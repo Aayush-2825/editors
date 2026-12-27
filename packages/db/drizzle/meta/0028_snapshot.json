@@ -1,5 +1,5 @@
 {
-  "id": "e120f227-81af-4f23-82d4-64074bae0b21",
+  "id": "2f7a706b-7868-4b89-b898-62294f4d3da5",
   "prevId": "88b45ded-a964-46ed-90a8-787fa3c787a7",
   "version": "7",
   "dialect": "postgresql",
@@ -1170,6 +1170,122 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.comment_mentions": {
+      "name": "comment_mentions",
+      "schema": "",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "comment_id": {
+          "name": "comment_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "comment_mentions_ws_user_created_idx": {
+          "name": "comment_mentions_ws_user_created_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "comment_mentions_workspace_id_workspaces_id_fk": {
+          "name": "comment_mentions_workspace_id_workspaces_id_fk",
+          "tableFrom": "comment_mentions",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "comment_mentions_user_id_users_id_fk": {
+          "name": "comment_mentions_user_id_users_id_fk",
+          "tableFrom": "comment_mentions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "comment_mentions_ws_comment_fk": {
+          "name": "comment_mentions_ws_comment_fk",
+          "tableFrom": "comment_mentions",
+          "tableTo": "comments",
+          "columnsFrom": [
+            "workspace_id",
+            "comment_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "comment_mentions_comment_id_user_id_pk": {
+          "name": "comment_mentions_comment_id_user_id_pk",
+          "columns": [
+            "comment_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.comments": {
       "name": "comments",
       "schema": "",
@@ -1216,26 +1332,14 @@
           "primaryKey": false,
           "notNull": false
         },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "storyboard_version_id": {
-          "name": "storyboard_version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "storyboard_frame_id": {
-          "name": "storyboard_frame_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "parent_id": {
           "name": "parent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "about_comment_id": {
+          "name": "about_comment_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1316,6 +1420,28 @@
         }
       },
       "indexes": {
+        "comments_ws_about_uidx": {
+          "name": "comments_ws_about_uidx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "about_comment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"comments\".\"about_comment_id\" IS NOT NULL AND \"comments\".\"deleted_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "comments_workspace_version_frame_idx": {
           "name": "comments_workspace_version_frame_idx",
           "columns": [
@@ -1395,34 +1521,6 @@
           ],
           "isUnique": false,
           "where": "\"comments\".\"script_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "comments_workspace_storyboard_created_idx": {
-          "name": "comments_workspace_storyboard_created_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "storyboard_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"comments\".\"storyboard_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1581,72 +1679,6 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "comments_ws_storyboard_fk": {
-          "name": "comments_ws_storyboard_fk",
-          "tableFrom": "comments",
-          "tableTo": "storyboards",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "comments_ws_storyboard_version_fk": {
-          "name": "comments_ws_storyboard_version_fk",
-          "tableFrom": "comments",
-          "tableTo": "storyboard_versions",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "storyboard_version_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "comments_ws_storyboard_frame_fk": {
-          "name": "comments_ws_storyboard_frame_fk",
-          "tableFrom": "comments",
-          "tableTo": "storyboard_frames",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "storyboard_frame_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "comments_ws_storyboard_parent_fk": {
-          "name": "comments_ws_storyboard_parent_fk",
-          "tableFrom": "comments",
-          "tableTo": "comments",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "parent_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
         "comments_ws_guest_identity_fk": {
           "name": "comments_ws_guest_identity_fk",
           "tableFrom": "comments",
@@ -1654,6 +1686,21 @@
           "columnsFrom": [
             "workspace_id",
             "guest_identity_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "comments_ws_about_fk": {
+          "name": "comments_ws_about_fk",
+          "tableFrom": "comments",
+          "tableTo": "comments",
+          "columnsFrom": [
+            "workspace_id",
+            "about_comment_id"
           ],
           "columnsTo": [
             "workspace_id",
@@ -1699,15 +1746,6 @@
             "script_id",
             "id"
           ]
-        },
-        "comments_ws_storyboard_id_id_key": {
-          "name": "comments_ws_storyboard_id_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ]
         }
       },
       "policies": {},
@@ -1722,15 +1760,19 @@
         },
         "comments_subject_check": {
           "name": "comments_subject_check",
-          "value": "num_nonnulls(\"comments\".\"version_id\", \"comments\".\"task_id\", \"comments\".\"script_id\", \"comments\".\"storyboard_id\") = 1\n        AND (\"comments\".\"version_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"frame\", \"comments\".\"frame_end\") = 0)\n        AND (\"comments\".\"script_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"script_version_id\", \"comments\".\"script_block_id\") = 0)\n        AND (\"comments\".\"storyboard_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"storyboard_version_id\", \"comments\".\"storyboard_frame_id\") = 0)\n        AND (\"comments\".\"script_block_id\" IS NULL OR char_length(\"comments\".\"script_block_id\") BETWEEN 1 AND 120)"
+          "value": "num_nonnulls(\"comments\".\"version_id\", \"comments\".\"task_id\", \"comments\".\"script_id\") = 1\n        AND (\"comments\".\"version_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"frame\", \"comments\".\"frame_end\") = 0)\n        AND (\"comments\".\"script_id\" IS NOT NULL OR num_nonnulls(\"comments\".\"script_version_id\", \"comments\".\"script_block_id\") = 0)\n        AND (\"comments\".\"script_block_id\" IS NULL OR char_length(\"comments\".\"script_block_id\") BETWEEN 1 AND 120)"
         },
         "comments_client_subject_check": {
           "name": "comments_client_subject_check",
-          "value": "\"comments\".\"audience\" <> 'client' OR num_nonnulls(\"comments\".\"version_id\", \"comments\".\"script_version_id\", \"comments\".\"storyboard_version_id\") = 1"
+          "value": "\"comments\".\"audience\" <> 'client' OR num_nonnulls(\"comments\".\"version_id\", \"comments\".\"script_version_id\") = 1"
         },
         "comments_guest_name_check": {
           "name": "comments_guest_name_check",
           "value": "CASE WHEN \"comments\".\"guest_identity_id\" IS NOT NULL THEN \"comments\".\"guest_name\" IS NOT NULL AND char_length(\"comments\".\"guest_name\") BETWEEN 1 AND 100\n        ELSE \"comments\".\"guest_name\" IS NULL END"
+        },
+        "comments_about_internal_check": {
+          "name": "comments_about_internal_check",
+          "value": "\"comments\".\"about_comment_id\" IS NULL OR \"comments\".\"audience\" = 'internal'"
         }
       },
       "isRLSEnabled": false
@@ -3578,15 +3620,6 @@
           "columns": [
             "token_hash"
           ]
-        },
-        "guest_sessions_ws_link_id_key": {
-          "name": "guest_sessions_ws_link_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "share_link_id",
-            "id"
-          ]
         }
       },
       "policies": {},
@@ -4479,6 +4512,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "time_zone": {
+          "name": "time_zone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "digest_sent_for": {
+          "name": "digest_sent_for",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
         "unsubscribe_token": {
           "name": "unsubscribe_token",
           "type": "text",
@@ -4547,7 +4592,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "notification_preferences_time_zone_check": {
+          "name": "notification_preferences_time_zone_check",
+          "value": "char_length(\"notification_preferences\".\"time_zone\") BETWEEN 1 AND 64"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.notifications": {
@@ -7868,18 +7918,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "storyboard_version_id": {
-          "name": "storyboard_version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "stage": {
           "name": "stage",
           "type": "text",
@@ -8001,44 +8039,6 @@
           ],
           "isUnique": true,
           "where": "\"review_requests\".\"status\" = 'open'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "rr_one_open_per_storyboard_version": {
-          "name": "rr_one_open_per_storyboard_version",
-          "columns": [
-            {
-              "expression": "storyboard_version_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"review_requests\".\"status\" = 'open'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "rr_storyboard_idx": {
-          "name": "rr_storyboard_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "storyboard_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"review_requests\".\"storyboard_id\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -8187,40 +8187,6 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "rr_storyboard_version_consistent": {
-          "name": "rr_storyboard_version_consistent",
-          "tableFrom": "review_requests",
-          "tableTo": "storyboard_versions",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "storyboard_version_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "rr_storyboard_project_consistent": {
-          "name": "rr_storyboard_project_consistent",
-          "tableFrom": "review_requests",
-          "tableTo": "storyboards",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id",
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -8246,7 +8212,7 @@
         },
         "rr_subject_check": {
           "name": "rr_subject_check",
-          "value": "CASE \"review_requests\".\"subject_kind\"\n        WHEN 'version' THEN num_nonnulls(\"review_requests\".\"deliverable_id\", \"review_requests\".\"version_id\") = 2 AND num_nonnulls(\"review_requests\".\"script_id\", \"review_requests\".\"script_version_id\", \"review_requests\".\"storyboard_id\", \"review_requests\".\"storyboard_version_id\") = 0\n        WHEN 'script_version' THEN num_nonnulls(\"review_requests\".\"script_id\", \"review_requests\".\"script_version_id\") = 2 AND num_nonnulls(\"review_requests\".\"deliverable_id\", \"review_requests\".\"version_id\", \"review_requests\".\"storyboard_id\", \"review_requests\".\"storyboard_version_id\") = 0\n        WHEN 'storyboard_version' THEN num_nonnulls(\"review_requests\".\"storyboard_id\", \"review_requests\".\"storyboard_version_id\") = 2 AND num_nonnulls(\"review_requests\".\"deliverable_id\", \"review_requests\".\"version_id\", \"review_requests\".\"script_id\", \"review_requests\".\"script_version_id\") = 0\n        ELSE false END"
+          "value": "CASE \"review_requests\".\"subject_kind\"\n        WHEN 'version' THEN num_nonnulls(\"review_requests\".\"deliverable_id\", \"review_requests\".\"version_id\") = 2 AND num_nonnulls(\"review_requests\".\"script_id\", \"review_requests\".\"script_version_id\") = 0\n        WHEN 'script_version' THEN num_nonnulls(\"review_requests\".\"script_id\", \"review_requests\".\"script_version_id\") = 2 AND num_nonnulls(\"review_requests\".\"deliverable_id\", \"review_requests\".\"version_id\") = 0\n        ELSE false END"
         },
         "review_requests_stage_check": {
           "name": "review_requests_stage_check",
@@ -9678,12 +9644,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "passcode_hash": {
           "name": "passcode_hash",
           "type": "text",
@@ -9819,28 +9779,6 @@
           "method": "btree",
           "with": {}
         },
-        "share_links_workspace_storyboard_idx": {
-          "name": "share_links_workspace_storyboard_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "storyboard_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"share_links\".\"storyboard_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "share_links_workspace_script_idx": {
           "name": "share_links_workspace_script_idx",
           "columns": [
@@ -9961,21 +9899,6 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
-        },
-        "share_links_ws_storyboard_fk": {
-          "name": "share_links_ws_storyboard_fk",
-          "tableFrom": "share_links",
-          "tableTo": "storyboards",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -10004,7 +9927,7 @@
         },
         "share_links_scope_type_check": {
           "name": "share_links_scope_type_check",
-          "value": "\"share_links\".\"scope_type\" IN ('deliverable', 'folder', 'project', 'script', 'storyboard')"
+          "value": "\"share_links\".\"scope_type\" IN ('deliverable', 'folder', 'project', 'script')"
         },
         "share_links_label_check": {
           "name": "share_links_label_check",
@@ -10016,7 +9939,7 @@
         },
         "share_links_scope_check": {
           "name": "share_links_scope_check",
-          "value": "CASE \"share_links\".\"scope_type\"\n        WHEN 'deliverable' THEN \"share_links\".\"deliverable_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL\n        WHEN 'folder' THEN \"share_links\".\"project_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NOT NULL AND \"share_links\".\"deliverable_id\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL\n        WHEN 'project' THEN \"share_links\".\"project_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NULL AND \"share_links\".\"deliverable_id\" IS NULL AND \"share_links\".\"script_id\" IS NULL AND \"share_links\".\"storyboard_id\" IS NULL\n        WHEN 'script' THEN \"share_links\".\"script_id\" IS NOT NULL AND num_nonnulls(\"share_links\".\"deliverable_id\", \"share_links\".\"project_id\", \"share_links\".\"folder_name\", \"share_links\".\"storyboard_id\") = 0\n        WHEN 'storyboard' THEN \"share_links\".\"storyboard_id\" IS NOT NULL AND num_nonnulls(\"share_links\".\"deliverable_id\", \"share_links\".\"project_id\", \"share_links\".\"folder_name\", \"share_links\".\"script_id\") = 0\n        ELSE false END"
+          "value": "CASE \"share_links\".\"scope_type\"\n        WHEN 'deliverable' THEN \"share_links\".\"deliverable_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NULL AND \"share_links\".\"script_id\" IS NULL\n        WHEN 'folder' THEN \"share_links\".\"project_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NOT NULL AND \"share_links\".\"deliverable_id\" IS NULL AND \"share_links\".\"script_id\" IS NULL\n        WHEN 'project' THEN \"share_links\".\"project_id\" IS NOT NULL AND \"share_links\".\"folder_name\" IS NULL AND \"share_links\".\"deliverable_id\" IS NULL AND \"share_links\".\"script_id\" IS NULL\n        WHEN 'script' THEN \"share_links\".\"script_id\" IS NOT NULL AND num_nonnulls(\"share_links\".\"deliverable_id\", \"share_links\".\"project_id\", \"share_links\".\"folder_name\") = 0\n        ELSE false END"
         }
       },
       "isRLSEnabled": false
@@ -10114,1205 +10037,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.storyboard_exports": {
-      "name": "storyboard_exports",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "storyboard_version_id": {
-          "name": "storyboard_version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "audience": {
-          "name": "audience",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "layout": {
-          "name": "layout",
-          "type": "smallint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "object_key": {
-          "name": "object_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "requested_by_id": {
-          "name": "requested_by_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "share_link_id": {
-          "name": "share_link_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "guest_session_id": {
-          "name": "guest_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "storyboard_exports_expiry_idx": {
-          "name": "storyboard_exports_expiry_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "storyboard_exports_workspace_id_workspaces_id_fk": {
-          "name": "storyboard_exports_workspace_id_workspaces_id_fk",
-          "tableFrom": "storyboard_exports",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboard_exports_requested_by_id_users_id_fk": {
-          "name": "storyboard_exports_requested_by_id_users_id_fk",
-          "tableFrom": "storyboard_exports",
-          "tableTo": "users",
-          "columnsFrom": [
-            "requested_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "storyboard_exports_ws_version_fk": {
-          "name": "storyboard_exports_ws_version_fk",
-          "tableFrom": "storyboard_exports",
-          "tableTo": "storyboard_versions",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "storyboard_version_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboard_exports_ws_guest_session_fk": {
-          "name": "storyboard_exports_ws_guest_session_fk",
-          "tableFrom": "storyboard_exports",
-          "tableTo": "guest_sessions",
-          "columnsFrom": [
-            "workspace_id",
-            "share_link_id",
-            "guest_session_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "share_link_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "storyboard_exports_id_uuid_check": {
-          "name": "storyboard_exports_id_uuid_check",
-          "value": "\"storyboard_exports\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        },
-        "storyboard_exports_guest_check": {
-          "name": "storyboard_exports_guest_check",
-          "value": "num_nonnulls(\"storyboard_exports\".\"share_link_id\", \"storyboard_exports\".\"guest_session_id\") IN (0, 2) AND (\"storyboard_exports\".\"guest_session_id\" IS NULL OR (\"storyboard_exports\".\"requested_by_id\" IS NULL AND \"storyboard_exports\".\"audience\" = 'client'))"
-        },
-        "storyboard_exports_audience_check": {
-          "name": "storyboard_exports_audience_check",
-          "value": "\"storyboard_exports\".\"audience\" IN ('internal', 'client')"
-        },
-        "storyboard_exports_layout_check": {
-          "name": "storyboard_exports_layout_check",
-          "value": "\"storyboard_exports\".\"layout\" IN (1, 4, 6)"
-        },
-        "storyboard_exports_status_check": {
-          "name": "storyboard_exports_status_check",
-          "value": "\"storyboard_exports\".\"status\" IN ('pending', 'ready', 'failed')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.storyboard_frames": {
-      "name": "storyboard_frames",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "text COLLATE \"C\"",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "shot_number": {
-          "name": "shot_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "caption": {
-          "name": "caption",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "notes": {
-          "name": "notes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "duration_ms": {
-          "name": "duration_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "image_id": {
-          "name": "image_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_id": {
-          "name": "script_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_block_id": {
-          "name": "script_block_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deliverable_id": {
-          "name": "deliverable_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "row_version": {
-          "name": "row_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "event_seq": {
-          "name": "event_seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "storyboard_frames_board_position_idx": {
-          "name": "storyboard_frames_board_position_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "storyboard_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "position",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "storyboard_frames_task_idx": {
-          "name": "storyboard_frames_task_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"storyboard_frames\".\"task_id\" IS NOT NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "storyboard_frames_workspace_id_workspaces_id_fk": {
-          "name": "storyboard_frames_workspace_id_workspaces_id_fk",
-          "tableFrom": "storyboard_frames",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboard_frames_ws_board_fk": {
-          "name": "storyboard_frames_ws_board_fk",
-          "tableFrom": "storyboard_frames",
-          "tableTo": "storyboards",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboard_frames_ws_image_fk": {
-          "name": "storyboard_frames_ws_image_fk",
-          "tableFrom": "storyboard_frames",
-          "tableTo": "storyboard_images",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "image_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "storyboard_frames_ws_board_id_key": {
-          "name": "storyboard_frames_ws_board_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "storyboard_frames_id_uuid_check": {
-          "name": "storyboard_frames_id_uuid_check",
-          "value": "\"storyboard_frames\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        },
-        "storyboard_frames_shot_number_check": {
-          "name": "storyboard_frames_shot_number_check",
-          "value": "char_length(\"storyboard_frames\".\"shot_number\") <= 20"
-        },
-        "storyboard_frames_caption_check": {
-          "name": "storyboard_frames_caption_check",
-          "value": "char_length(\"storyboard_frames\".\"caption\") <= 2000"
-        },
-        "storyboard_frames_notes_check": {
-          "name": "storyboard_frames_notes_check",
-          "value": "char_length(\"storyboard_frames\".\"notes\") <= 4000"
-        },
-        "storyboard_frames_duration_check": {
-          "name": "storyboard_frames_duration_check",
-          "value": "\"storyboard_frames\".\"duration_ms\" BETWEEN 0 AND 600000"
-        },
-        "storyboard_frames_script_link_check": {
-          "name": "storyboard_frames_script_link_check",
-          "value": "(\"storyboard_frames\".\"script_id\" IS NULL) = (\"storyboard_frames\".\"script_block_id\" IS NULL)\n        AND (\"storyboard_frames\".\"script_block_id\" IS NULL OR char_length(\"storyboard_frames\".\"script_block_id\") BETWEEN 1 AND 120)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.storyboard_images": {
-      "name": "storyboard_images",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "original_object_key": {
-          "name": "original_object_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "display_object_key": {
-          "name": "display_object_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "thumb_object_key": {
-          "name": "thumb_object_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'uploading'"
-        },
-        "size_bytes": {
-          "name": "size_bytes",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "width": {
-          "name": "width",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "height": {
-          "name": "height",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "uploaded_by_id": {
-          "name": "uploaded_by_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "storyboard_images_workspace_id_workspaces_id_fk": {
-          "name": "storyboard_images_workspace_id_workspaces_id_fk",
-          "tableFrom": "storyboard_images",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboard_images_uploaded_by_id_users_id_fk": {
-          "name": "storyboard_images_uploaded_by_id_users_id_fk",
-          "tableFrom": "storyboard_images",
-          "tableTo": "users",
-          "columnsFrom": [
-            "uploaded_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "storyboard_images_ws_board_fk": {
-          "name": "storyboard_images_ws_board_fk",
-          "tableFrom": "storyboard_images",
-          "tableTo": "storyboards",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "storyboard_images_ws_board_id_key": {
-          "name": "storyboard_images_ws_board_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "storyboard_images_id_uuid_check": {
-          "name": "storyboard_images_id_uuid_check",
-          "value": "\"storyboard_images\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        },
-        "storyboard_images_status_check": {
-          "name": "storyboard_images_status_check",
-          "value": "\"storyboard_images\".\"status\" IN ('uploading', 'ready', 'failed')"
-        },
-        "storyboard_images_size_check": {
-          "name": "storyboard_images_size_check",
-          "value": "\"storyboard_images\".\"size_bytes\" BETWEEN 1 AND 26214400"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.storyboard_version_frames": {
-      "name": "storyboard_version_frames",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "storyboard_version_id": {
-          "name": "storyboard_version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "frame_id": {
-          "name": "frame_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ordinal": {
-          "name": "ordinal",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "shot_number": {
-          "name": "shot_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "caption": {
-          "name": "caption",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "duration_ms": {
-          "name": "duration_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "image_id": {
-          "name": "image_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_id": {
-          "name": "script_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "script_block_id": {
-          "name": "script_block_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deliverable_id": {
-          "name": "deliverable_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "storyboard_version_frames_workspace_id_workspaces_id_fk": {
-          "name": "storyboard_version_frames_workspace_id_workspaces_id_fk",
-          "tableFrom": "storyboard_version_frames",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboard_version_frames_ws_version_fk": {
-          "name": "storyboard_version_frames_ws_version_fk",
-          "tableFrom": "storyboard_version_frames",
-          "tableTo": "storyboard_versions",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "storyboard_version_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboard_version_frames_ws_frame_fk": {
-          "name": "storyboard_version_frames_ws_frame_fk",
-          "tableFrom": "storyboard_version_frames",
-          "tableTo": "storyboard_frames",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "frame_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "storyboard_version_frames_ws_image_fk": {
-          "name": "storyboard_version_frames_ws_image_fk",
-          "tableFrom": "storyboard_version_frames",
-          "tableTo": "storyboard_images",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id",
-            "image_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "storyboard_version_frames_storyboard_version_id_frame_id_pk": {
-          "name": "storyboard_version_frames_storyboard_version_id_frame_id_pk",
-          "columns": [
-            "storyboard_version_id",
-            "frame_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "storyboard_version_frames_ordinal_key": {
-          "name": "storyboard_version_frames_ordinal_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "storyboard_version_id",
-            "ordinal"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.storyboard_versions": {
-      "name": "storyboard_versions",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "storyboard_id": {
-          "name": "storyboard_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version_number": {
-          "name": "version_number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "aspect_ratio": {
-          "name": "aspect_ratio",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "review_status": {
-          "name": "review_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'draft'"
-        },
-        "is_client_visible": {
-          "name": "is_client_visible",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "client_download_enabled": {
-          "name": "client_download_enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "published_by_id": {
-          "name": "published_by_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "row_version": {
-          "name": "row_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "event_seq": {
-          "name": "event_seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "storyboard_versions_workspace_id_workspaces_id_fk": {
-          "name": "storyboard_versions_workspace_id_workspaces_id_fk",
-          "tableFrom": "storyboard_versions",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboard_versions_published_by_id_users_id_fk": {
-          "name": "storyboard_versions_published_by_id_users_id_fk",
-          "tableFrom": "storyboard_versions",
-          "tableTo": "users",
-          "columnsFrom": [
-            "published_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "storyboard_versions_ws_board_fk": {
-          "name": "storyboard_versions_ws_board_fk",
-          "tableFrom": "storyboard_versions",
-          "tableTo": "storyboards",
-          "columnsFrom": [
-            "workspace_id",
-            "storyboard_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "storyboard_versions_board_number_key": {
-          "name": "storyboard_versions_board_number_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "storyboard_id",
-            "version_number"
-          ]
-        },
-        "storyboard_versions_ws_id_key": {
-          "name": "storyboard_versions_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
-        },
-        "storyboard_versions_ws_board_id_key": {
-          "name": "storyboard_versions_ws_board_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "storyboard_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "storyboard_versions_id_uuid_check": {
-          "name": "storyboard_versions_id_uuid_check",
-          "value": "\"storyboard_versions\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        },
-        "storyboard_versions_label_check": {
-          "name": "storyboard_versions_label_check",
-          "value": "char_length(btrim(\"storyboard_versions\".\"label\")) >= 1 AND char_length(\"storyboard_versions\".\"label\") <= 200"
-        },
-        "storyboard_versions_title_check": {
-          "name": "storyboard_versions_title_check",
-          "value": "char_length(btrim(\"storyboard_versions\".\"title\")) BETWEEN 1 AND 200"
-        },
-        "storyboard_versions_aspect_ratio_check": {
-          "name": "storyboard_versions_aspect_ratio_check",
-          "value": "\"storyboard_versions\".\"aspect_ratio\" IN ('16:9', '9:16', '1:1', '4:5')"
-        },
-        "storyboard_versions_review_status_check": {
-          "name": "storyboard_versions_review_status_check",
-          "value": "\"storyboard_versions\".\"review_status\" IN ('draft', 'in_review', 'changes_requested', 'internal_approved', 'approved', 'superseded')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.storyboards": {
-      "name": "storyboards",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "deliverable_id": {
-          "name": "deliverable_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'draft'"
-        },
-        "current_version_id": {
-          "name": "current_version_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "aspect_ratio": {
-          "name": "aspect_ratio",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'16:9'"
-        },
-        "created_by_id": {
-          "name": "created_by_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "row_version": {
-          "name": "row_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "event_seq": {
-          "name": "event_seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "storyboards_ws_project_updated_idx": {
-          "name": "storyboards_ws_project_updated_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "storyboards_workspace_id_workspaces_id_fk": {
-          "name": "storyboards_workspace_id_workspaces_id_fk",
-          "tableFrom": "storyboards",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "storyboards_created_by_id_users_id_fk": {
-          "name": "storyboards_created_by_id_users_id_fk",
-          "tableFrom": "storyboards",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "storyboards_ws_project_fk": {
-          "name": "storyboards_ws_project_fk",
-          "tableFrom": "storyboards",
-          "tableTo": "projects",
-          "columnsFrom": [
-            "workspace_id",
-            "project_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "storyboards_ws_id_key": {
-          "name": "storyboards_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
-        },
-        "storyboards_ws_project_id_key": {
-          "name": "storyboards_ws_project_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "project_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "storyboards_id_uuid_check": {
-          "name": "storyboards_id_uuid_check",
-          "value": "\"storyboards\".\"id\" ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
-        },
-        "storyboards_title_check": {
-          "name": "storyboards_title_check",
-          "value": "char_length(btrim(\"storyboards\".\"title\")) BETWEEN 1 AND 200"
-        },
-        "storyboards_status_check": {
-          "name": "storyboards_status_check",
-          "value": "\"storyboards\".\"status\" IN ('draft', 'in_review', 'changes_requested', 'internal_approved', 'approved', 'superseded')"
-        },
-        "storyboards_aspect_ratio_check": {
-          "name": "storyboards_aspect_ratio_check",
-          "value": "\"storyboards\".\"aspect_ratio\" IN ('16:9', '9:16', '1:1', '4:5')"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.studio_guides": {

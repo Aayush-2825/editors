@@ -18,6 +18,7 @@ import {
   and,
   asc,
   comments,
+  commentMentionList,
   count,
   deliverables,
   desc,
@@ -35,6 +36,7 @@ import {
 } from "@repo/db";
 import {
   changeCommentAudienceSchema,
+  discussCommentSchema,
   createVideoCommentSchema,
   setPayableEditorSchema,
   updateDownloadAccessSchema,
@@ -62,7 +64,7 @@ import { externalMedia } from "../lib/external-media.js";
 import { outsideDocument, outsideScriptComments } from "../lib/outside-scripts.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
-import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
+import { toAssetWire, toCommentWire, toVersionCommentWire, toVersionWire } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { assertAllowed, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
@@ -72,6 +74,9 @@ import {
   rewriteVttSprite,
 } from "../services/hls-rewriter.js";
 import type { VideoQueueHandle } from "../services/video-queue.js";
+import { mentionCandidates, mentionsBy, shownMentions, withMentions } from "../commands/mentions.js";
+import { mentionCandidatesQuerySchema } from "@repo/shared";
+import type { MentionAuthor } from "@repo/authz";
 
 export interface VideoRoutesDeps {
   db: Database;
@@ -555,7 +560,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           ...request.query,
         });
         const rows = await repo
-          .select({ comment: comments, authorName: users.name, cursorKey: keys.key })
+          .select({ comment: comments, authorName: users.name, mentioned: commentMentionList(), cursorKey: keys.key })
           .from(comments)
           .leftJoin(users, eq(comments.authorUserId, users.id))
           .where(
@@ -582,8 +587,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         return {
           comments: items
             .filter(({ comment }) => may(comment.id))
-            .map(({ comment, authorName }) => ({
-              ...toCommentWire(comment, row.version),
+            .map(({ comment, authorName, mentioned }) => ({
+              ...withMentions(toCommentWire(comment, row.version), shownMentions(mentioned)),
               authorName,
               authorDisplayName: authorName ?? comment.guestName ?? "Reviewer",
               _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })),
@@ -724,6 +729,17 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
       },
     );
 
+    app.get(
+      "/api/v1/workspace/videos/versions/:versionId/mention-candidates",
+      { schema: { params: z.object({ versionId: z.string().min(1) }), querystring: mentionCandidatesQuerySchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const ref = { kind: "version", id: request.params.versionId } as const;
+        await authz.authorize(ref, "comment");
+        return mentionCandidates(authz.repo, authz.actor as MentionAuthor, ref, request.query);
+      },
+    );
+
     app.post(
       "/api/v1/workspace/videos/versions/:versionId/comments",
       {
@@ -740,7 +756,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         refuseAnnotation(request.body);
         const row = await versionRow(repo, ref.id);
         const userId = actorUserId(actor)!;
-        const { comment } = await createComment(repo, {
+        const { comment, mentions } = await createComment(repo, {
           subject: { kind: "version", id: ref.id, durationFrames: row.version.durationFrames },
           author:
             actor.kind === "client"
@@ -754,6 +770,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           frame: request.body.frame,
           parentId: request.body.parentId,
           requestedAudience: request.body.visibility,
+          mentions: mentionsBy(authz, request.body.mentions),
         });
         const commentId = comment.id;
         if (actor.kind === "client") {
@@ -769,7 +786,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
         return reply
           .status(201)
-          .send({ comment: toCommentWire(comment, row.version), annotation: null });
+          .send({ comment: withMentions(toCommentWire(comment, row.version), mentions), annotation: null });
       },
     );
 
@@ -801,8 +818,44 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const id = request.params.commentId;
         await authz.authorize({ kind: "comment", id }, "change_audience");
         const { audience, replyIds = [] } = request.body;
-        await changeCommentAudience(authz.repo, { commentId: id, audience, replyIds, audit: auditSource(request, authz) });
+        await changeCommentAudience(authz.repo, { commentId: id, audience, replyIds, audit: auditSource(request, authz), by: authz.actor as MentionAuthor });
         return { comment: await commentNow(authz, id) };
+      },
+    );
+
+    // "Discuss with team": an internal thread about a note the client reads. The team's only.
+    app.post(
+      "/api/v1/workspace/comments/:commentId/discuss",
+      { schema: { params: z.object({ commentId: z.string().min(1) }), body: discussCommentSchema } },
+      async (request, reply) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const id = request.params.commentId;
+        await authz.authorize({ kind: "comment", id }, "view");
+        const [note] = await authz.repo
+          .select({ versionId: comments.versionId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId })
+          .from(comments)
+          .where(eq(comments.id, id))
+          .limit(1);
+        const subject = note?.versionId
+          ? ({ kind: "version", id: note.versionId } as const)
+          : note?.scriptVersionId
+            ? ({ kind: "script_version", id: note.scriptVersionId, scriptId: note.scriptId!, blockId: null } as const)
+            : null;
+        // A comment on a task or beside a draft was never the client's.
+        if (!subject) throw new ApiHttpError(409, "NOT_CLIENT_COMMENT", "Only a note the client can read has a team thread.");
+        await authz.authorize({ kind: subject.kind, id: subject.id }, "comment_internal");
+        const userId = actorUserId(authz.actor)!;
+        const { comment, mentions } = await createComment(authz.repo, {
+          ...(subject.kind === "version" ? { subject, frame: null } : { subject }),
+          author: { kind: "staff", userId, mayChooseAudience: false },
+          body: request.body.body,
+          about: id,
+          mentions: mentionsBy(authz, request.body.mentions),
+        });
+        const wire = comment.versionId
+          ? toCommentWire(comment, await versionRow(authz.repo, comment.versionId).then((row) => row.version))
+          : toVersionCommentWire(comment, authz.signedIn!.user.name);
+        return reply.status(201).send({ comment: withMentions(wire, mentions) });
       },
     );
 

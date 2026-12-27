@@ -18,7 +18,7 @@ const { schedulePurge } = await import("./purge/purge-worker.js");
 describe("the daily schedules name their time zone", () => {
   it.each([
     ["storage-snapshot", "5 8 * * *", scheduleStorageSnapshot],
-    ["daily-digest", "0 8 * * *", scheduleDailyDigest],
+    ["daily-digest", "*/15 * * * *", scheduleDailyDigest],
     ["media-purge", "20 3 * * *", schedulePurge],
   ] as const)("%s", async (id, pattern, schedule) => {
     upserts.length = 0;

@@ -70,7 +70,10 @@ export function commentContent(data: ViewData, row: CommentRow) {
         aspectRatio: a.aspectRatio,
         elements: a.elements,
       }));
+  const mentions = deleted ? undefined : data.mentions.get(row.id);
   return {
+    // Only where someone is named: a comment without is what it always was.
+    ...(mentions ? { mentions } : {}),
     id: row.id,
     versionId: row.versionId,
     parentId: row.parentId,

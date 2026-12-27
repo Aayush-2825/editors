@@ -38,6 +38,7 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "billing_webhook_events.event_id": "identifier issued by the billing provider",
   "channel_members.user_id": GLOBAL_USER,
   "channels.created_by_id": GLOBAL_USER,
+  "comment_mentions.user_id": GLOBAL_USER,
   "comments.author_user_id": GLOBAL_USER,
   "canvas_items.created_by_id": GLOBAL_USER,
   "canvas_items.script_block_id": BLOCK,

@@ -183,6 +183,9 @@ ALTER TABLE "share_links" ADD CONSTRAINT "share_links_ws_canvas_fk" FOREIGN KEY 
 CREATE INDEX "comments_workspace_canvas_created_idx" ON "comments" USING btree ("workspace_id","canvas_id","created_at") WHERE "comments"."canvas_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "share_links_workspace_canvas_idx" ON "share_links" USING btree ("workspace_id","canvas_id") WHERE "share_links"."canvas_id" IS NOT NULL;--> statement-breakpoint
 ALTER TABLE "comments" ADD CONSTRAINT "comments_pin_space_check" CHECK ("comments"."pin_space" IN ('board', 'item'));--> statement-breakpoint
+ALTER TABLE "comments" ADD CONSTRAINT "comments_pin_range_check" CHECK (("comments"."pin_space" <> 'item' OR ("comments"."pin_x" BETWEEN 0 AND 1 AND "comments"."pin_y" BETWEEN 0 AND 1))
+        AND ("comments"."pin_space" <> 'board' OR (abs("comments"."pin_x") <= 1000000 AND abs("comments"."pin_y") <= 1000000)));--> statement-breakpoint
+ALTER TABLE "comments" ADD CONSTRAINT "comments_canvas_ordinal_check" CHECK ("comments"."canvas_ordinal" >= 0);--> statement-breakpoint
 ALTER TABLE "comments" ADD CONSTRAINT "comments_subject_check" CHECK (num_nonnulls("comments"."version_id", "comments"."task_id", "comments"."script_id", "comments"."storyboard_id", "comments"."canvas_id") = 1
         AND ("comments"."canvas_id" IS NOT NULL OR num_nonnulls("comments"."canvas_publication_id", "comments"."canvas_item_id", "comments"."canvas_ordinal", "comments"."pin_x", "comments"."pin_y", "comments"."pin_space") = 0)
         AND num_nonnulls("comments"."pin_x", "comments"."pin_y", "comments"."pin_space") IN (0, 3)

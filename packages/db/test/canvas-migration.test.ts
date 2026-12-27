@@ -61,6 +61,16 @@ describe("canvas tables", () => {
     await expect(comment({ canvas_id: ids.other, parent_id: parent })).rejects.toMatchObject({ constraint: "comments_ws_canvas_parent_fk" });
   });
 
+  it.each([
+    ["off its card", { pin_x: 1.5, pin_y: 0.5, pin_space: "item" }, "comments_pin_range_check"],
+    ["before its card", { pin_x: 0.5, pin_y: -0.1, pin_space: "item" }, "comments_pin_range_check"],
+    ["off the board", { pin_x: 1_000_001, pin_y: 0, pin_space: "board" }, "comments_pin_range_check"],
+    ["that is no number", { pin_x: "NaN", pin_y: 0, pin_space: "board" }, "comments_pin_range_check"],
+    ["on a card numbered below zero", { canvas_publication_id: ids.publication, canvas_ordinal: -1 }, "comments_canvas_ordinal_check"],
+  ])("refuses a pin %s", async (_name, over, constraint) => {
+    await expect(comment({ canvas_id: ids.canvas, ...over })).rejects.toMatchObject({ constraint });
+  });
+
   it("keeps a comment, unpinned, when its card goes", async () => {
     const card = randomUUID();
     const id = randomUUID();
@@ -73,7 +83,10 @@ describe("canvas tables", () => {
 
   it("publishes only what a client could be shown, and never rewrites it", async () => {
     const row = { workspace_id: "w", publication_id: ids.publication, x: 0, y: 0, width: 200, height: 100 };
-    await expect(insert("canvas_publication_items", { ...row, ordinal: 0, kind: "note" })).rejects.toMatchObject({ constraint: "canvas_publication_items_kind_check" });
+    // Nothing that is the team's alone has a kind a publication can name.
+    for (const kind of ["note", "task", "raw_file", "project_file", "person"]) {
+      await expect(insert("canvas_publication_items", { ...row, ordinal: 0, kind }), kind).rejects.toMatchObject({ constraint: "canvas_publication_items_kind_check" });
+    }
     for (const statement of [
       "UPDATE canvas_publication_items SET x = 1",
       "DELETE FROM canvas_publication_items",

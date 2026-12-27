@@ -9,6 +9,7 @@
 import {
   and,
   auditLogs,
+  commentMentions,
   comments,
   canvases,
   canvasItems,
@@ -37,12 +38,15 @@ import {
   workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
+import type { MentionAuthor, MentionSubject } from "@repo/authz";
 import { appendEvent } from "@repo/commands";
 import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { canvasGone, cardGone, publicationGone } from "./canvas.js";
 import type { CanvasPinInput } from "@repo/shared";
 import { guestIdentityFor } from "./guests.js";
+import { mentionable, mentionDoc, mentionsForAudience } from "./mentions.js";
+import { versionGone as videoGone } from "./deliverables.js";
 import { scriptArchived, versionGone } from "./scripts.js";
 import { frameGone, storyboardGone, storyboardVersionGone } from "./storyboards.js";
 import type { AuditSource } from "./support.js";
@@ -55,6 +59,10 @@ export type CommentAuthor =
 interface CommentText {
   readonly body: string;
   readonly parentId?: string | null;
+  /** People named in the text, and who is naming them. A guest names nobody. */
+  readonly mentions?: { readonly ids: readonly string[]; readonly by: MentionAuthor };
+  /** Opens the team's thread about this note of the client's (CONVERSATIONS-PLAN §3). */
+  readonly about?: string;
 }
 
 export interface VersionComment extends CommentText {
@@ -202,6 +210,36 @@ async function holdCanvas(tx: ScopedRepository, { subject, author }: CanvasComme
   if (!card) throw cardGone();
 }
 
+/**
+ * The note a team thread is about, held for update: the client reads it, and no thread
+ * is about it yet. Two who ask at once queue here, and the second finds the first's.
+ */
+async function holdClientNote(tx: ScopedRepository, subject: CreateCommentInput["subject"], noteId: string) {
+  if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("share");
+  const [note] = await tx
+    .select({ audience: comments.audience, frame: comments.frame, scriptBlockId: comments.scriptBlockId })
+    .from(comments)
+    .where(and(eq(comments.id, noteId), eq(SUBJECT_COLUMN[subject.kind], subject.id), isNull(comments.deletedAt)))
+    .for("update");
+  if (!note) throw commentNotFound();
+  if (note.audience !== "client") {
+    throw new ApiHttpError(409, "NOT_CLIENT_COMMENT", "Only a note the client can read has a team thread.");
+  }
+  const [thread] = await tx.select({ id: comments.id }).from(comments).where(and(eq(comments.aboutCommentId, noteId), isNull(comments.deletedAt))).limit(1);
+  if (thread) throw new ApiHttpError(409, "THREAD_EXISTS", "This note already has a team thread.");
+  return note;
+}
+
+/** As `holdScriptVersion`, for a video: what a client writes on must be theirs to see by now. */
+async function assertStillShown(tx: ScopedRepository, versionId: string): Promise<void> {
+  const [shown] = await tx
+    .select({ id: versions.id })
+    .from(versions)
+    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+    .where(and(eq(versions.id, versionId), eq(versions.isClientVisible, true), isNull(versions.deletedAt), eq(deliverables.isArchived, false)));
+  if (!shown) throw videoGone();
+}
+
 /** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
 export function refuseAnnotation(body: { annotation?: unknown }): void {
   if (body.annotation !== undefined) {
@@ -216,7 +254,7 @@ const toRichText = (text: string) => ({
 });
 
 export async function createComment(repo: ScopedRepository, input: CreateCommentInput) {
-  const { subject, author } = input;
+  const { subject, author, about } = input;
   const authorUserId = author.kind === "guest" ? null : author.userId;
   const place = placeOf(input);
 
@@ -224,6 +262,12 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
     // Locks (MASTER §5): guest identity → script, version or task → the parent, whose audience a manager may be changing.
     const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
     let inherited: CommentAudience | undefined;
+    const named = input.mentions?.ids.length ? input.mentions : undefined;
+    // Who sees a version is asked below: hidden meanwhile, its client may not be named (§4).
+    if (named && subject.kind === "version") {
+      await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("share");
+      if (author.kind !== "staff") await assertStillShown(tx, subject.id);
+    }
     if (subject.kind === "task") {
       const [task] = await tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, subject.id)).for("key share");
       if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
@@ -235,8 +279,11 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
     if (subject.kind === "script_version") await holdScriptVersion(tx, input as ScriptVersionComment);
     if (subject.kind === "storyboard" || subject.kind === "storyboard_version") await holdStoryboard(tx, input as StoryboardComment | StoryboardVersionComment);
     if (subject.kind === "canvas" || subject.kind === "canvas_publication") await holdCanvas(tx, input as CanvasComment | CanvasPublicationComment);
+    // As an audience change locks them: the version, then the note.
+    const note = about === undefined ? undefined : await holdClientNote(tx, subject, about);
     if (input.parentId) {
-      if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
+      // Named people already hold the version.
+      if (subject.kind === "version" && !named) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
         .select({ audience: comments.audience, parentId: comments.parentId })
         .from(comments)
@@ -262,6 +309,10 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       inherited = parent.audience;
     }
 
+    const audience = note ? "internal" : (inherited ?? place.audience);
+    // Boards and canvases take no mentions: their request schemas refuse the field.
+    const people = named ? await mentionable(tx, { by: named.by, subject: subject as MentionSubject, audience, ids: named.ids }) : [];
+
     const [comment] = await tx
       .insert(comments)
       .values({
@@ -271,7 +322,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         taskId: subject.kind === "task" ? subject.id : null,
         scriptId: subject.kind === "script" ? subject.id : subject.kind === "script_version" ? subject.scriptId : null,
         scriptVersionId: subject.kind === "script_version" ? subject.id : null,
-        scriptBlockId: subject.kind === "script" || subject.kind === "script_version" ? subject.blockId : null,
+        scriptBlockId: note ? note.scriptBlockId : subject.kind === "script" || subject.kind === "script_version" ? subject.blockId : null,
         storyboardId: subject.kind === "storyboard" ? subject.id : subject.kind === "storyboard_version" ? subject.storyboardId : null,
         storyboardVersionId: subject.kind === "storyboard_version" ? subject.id : null,
         storyboardFrameId: subject.kind === "storyboard" || subject.kind === "storyboard_version" ? subject.frameId : null,
@@ -282,24 +333,35 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         pinX: subject.kind === "canvas" || subject.kind === "canvas_publication" ? (subject.pin?.x ?? null) : null,
         pinY: subject.kind === "canvas" || subject.kind === "canvas_publication" ? (subject.pin?.y ?? null) : null,
         pinSpace: subject.kind === "canvas" || subject.kind === "canvas_publication" ? (subject.pin?.space ?? null) : null,
+        aboutCommentId: about ?? null,
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
         guestName: author.kind === "guest" ? author.name : null,
-        frame: place.frame,
-        body: toRichText(input.body),
+        frame: note ? note.frame : place.frame,
+        body: people.length > 0 ? mentionDoc(input.body, people) : toRichText(input.body),
         plainText: input.body,
-        audience: inherited ?? place.audience,
+        audience,
       })
       .returning();
 
-    if (subject.kind === "version" && !(input as VersionComment).silent) await announce(tx, comment!, author);
-    return { comment: comment! };
+    if (people.length > 0) await tx.insert(commentMentions).values(people.map(({ userId }) => ({ workspaceId: tx.workspaceId, commentId: comment!.id, userId })));
+    const mentionedUserIds = people.map(({ userId }) => userId);
+    if (subject.kind === "version" && !(input as VersionComment).silent) await announce(tx, comment!, author, mentionedUserIds);
+    if (mentionedUserIds.length > 0 && author.kind !== "guest") {
+      await appendEvent(tx, {
+        type: "comment.mentioned",
+        aggregate: { id: comment!.id, seq: 0 },
+        actor: { kind: author.kind === "client" ? "client" : "member", id: author.userId },
+        payload: { commentId: comment!.id, mentionedUserIds },
+      });
+    }
+    return { comment: comment!, mentions: people };
   });
 }
 
-/** Tells the outbox. A guest's comment and one on a task or a script notify nobody yet, so they have no event. */
-async function announce(tx: ScopedRepository, comment: typeof comments.$inferSelect, author: CommentAuthor): Promise<void> {
+/** Tells the outbox. A guest's comment and one on a task or a script notify nobody this way, so they have no event. */
+async function announce(tx: ScopedRepository, comment: typeof comments.$inferSelect, author: CommentAuthor, mentionedUserIds: string[]): Promise<void> {
   if (author.kind === "guest" || comment.versionId === null) return;
   const [video] = await tx
     .select({ id: deliverables.id, projectId: deliverables.projectId })
@@ -318,6 +380,7 @@ async function announce(tx: ScopedRepository, comment: typeof comments.$inferSel
       projectId: video!.projectId,
       audience: comment.audience,
       parentId: comment.parentId,
+      ...(mentionedUserIds.length > 0 ? { mentionedUserIds } : {}),
     },
   });
 }
@@ -350,12 +413,14 @@ const commentNotFound = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Commen
  * opened the version since. When a script was opened is not written down, so a note on one
  * never goes back. Setting what is set changes nothing.
  *
+ * Whoever is named must still fit the new audience (`mentionsForAudience`).
+ *
  * Locks (MASTER §5): version (or script) FOR SHARE, which an opening waits for → the first note
  * of the thread → its replies.
  */
 export async function changeCommentAudience(
   repo: ScopedRepository,
-  input: { commentId: string; audience: CommentAudience; replyIds: readonly string[]; audit: AuditSource },
+  input: { commentId: string; audience: CommentAudience; replyIds: readonly string[]; audit: AuditSource; by: MentionAuthor },
 ): Promise<void> {
   const { commentId, audience, audit } = input;
   await repo.transaction(async (tx) => {
@@ -377,6 +442,9 @@ export async function changeCommentAudience(
     if (audience === "client" && note !== first && first.audience !== "client") {
       throw new ApiHttpError(409, "THREAD_INTERNAL", "Share the first note of this thread before its reply.");
     }
+    if (audience === "client" && first.aboutCommentId !== null) {
+      throw new ApiHttpError(409, "TEAM_THREAD", "A team thread about a client's note stays with the team.");
+    }
     const going = note !== first ? [note] : [note, ...(audience === "client" ? chosen : replies)];
     const changed = going.filter((row) => row.audience !== audience);
     if (changed.length === 0) return;
@@ -389,6 +457,8 @@ export async function changeCommentAudience(
       );
     }
 
+    const subject = versionId !== null ? { kind: "version" as const, id: versionId } : { kind: "script_version" as const, id: scriptVersionId! };
+    await mentionsForAudience(tx, { by: input.by, subject, audience, commentIds: ids });
     await tx.update(comments).set({ audience, updatedAt: new Date() }).where(inArray(comments.id, ids));
     await tx.insert(auditLogs).values({
       id: generateId(),

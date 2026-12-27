@@ -15,6 +15,7 @@ import {
   channelMembers,
   channels,
   clientProjectAccess,
+  commentMentions,
   comments,
   deliverables,
   desc,
@@ -35,6 +36,7 @@ import {
   reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
+  scripts,
   scriptVersions,
   storyboardVersions,
   shareLinks,
@@ -90,15 +92,19 @@ export function conversationOf(event: { readonly type: string; readonly payload:
 }
 
 interface Place {
-  readonly projectId: string;
+  /** Null for a script outside any project, which is opened by its own address. */
+  readonly projectId: string | null;
   readonly versionId: string | null;
   /** A script's version; `versionId` is a video's. */
   readonly script?: { readonly id: string; readonly versionId: string };
   readonly storyboard?: { readonly id: string; readonly versionId: string };
+  /** A script's live draft, which only the team reads. */
+  readonly draftOf?: string;
 }
 
 /** A version's page; without a version, the project's (only staff hear of those). */
-const linkFor = (audience: Audience, { projectId, versionId, script, storyboard }: Place) => {
+const linkFor = (audience: Audience, { projectId, versionId, script, storyboard, draftOf }: Place) => {
+  if (draftOf) return `/scripts/${encodeURIComponent(draftOf)}`;
   if (storyboard) {
     const version = encodeURIComponent(storyboard.versionId);
     return audience === "client" ? `/portal/storyboards/${version}` : `/storyboards/${encodeURIComponent(storyboard.id)}?version=${version}`;
@@ -107,10 +113,10 @@ const linkFor = (audience: Audience, { projectId, versionId, script, storyboard 
     const version = encodeURIComponent(script.versionId);
     return audience === "client" ? `/portal/scripts/${version}` : `/scripts/${encodeURIComponent(script.id)}?version=${version}`;
   }
-  if (versionId === null) return `/projects/${encodeURIComponent(projectId)}`;
+  if (versionId === null) return `/projects/${encodeURIComponent(projectId!)}`;
   return audience === "client"
     ? `/portal/videos/${encodeURIComponent(versionId)}`
-    : `/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(versionId)}`;
+    : `/projects/${encodeURIComponent(projectId!)}/videos/${encodeURIComponent(versionId)}`;
 };
 
 interface ReviewFacts {
@@ -306,8 +312,65 @@ async function commentCreated(repo: ScopedRepository, event: ConsumerEvent<"comm
   return {
     resource: { kind: "comment", id: commentId },
     refs: { projectId, versionId, targetType: "comment", targetId: commentId, groupKey: conversationOf(event)! },
-    list: unique([row.uploadedBy, row.createdById]).map((userId) => ({ userId, type: "video_comment", email: true, text: () => text })),
+    // Whoever the comment names gets the mention, and is left out of this.
+    list: unique([row.uploadedBy, row.createdById])
+      .filter((userId) => !event.payload.mentionedUserIds?.includes(userId))
+      .map((userId) => ({ userId, type: "video_comment", email: true, text: () => text })),
   };
+}
+
+/**
+ * The people a comment names, while it still names them: an audience change takes a
+ * client's mention away. Whether each may still read the comment is asked with the rest.
+ */
+async function commentMentioned(repo: ScopedRepository, { payload }: ConsumerEvent<"comment.mentioned">): Promise<Plan | null> {
+  const { commentId, mentionedUserIds } = payload;
+  const [row] = await repo
+    .select({ text: comments.plainText, authorId: comments.authorUserId, versionId: comments.versionId, taskId: comments.taskId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId })
+    .from(comments)
+    .where(and(eq(comments.id, commentId), isNull(comments.deletedAt)))
+    .limit(1);
+  if (!row) return null;
+  const about = await subjectOf(repo, row);
+  if (!about) return null;
+  const named = await repo
+    .select({ userId: commentMentions.userId })
+    .from(commentMentions)
+    .where(and(eq(commentMentions.commentId, commentId), inArray(commentMentions.userId, [...mentionedUserIds])));
+  const text = { title: `${await userName(repo, row.authorId)} mentioned you on ${about.name}`, body: excerpt(row.text) };
+  return {
+    resource: { kind: "comment", id: commentId },
+    // Its own group: a mention is not folded into the talk around it.
+    refs: { ...about.place, targetType: "comment", targetId: commentId, groupKey: `mention:${commentId}` },
+    list: named.map(({ userId }) => ({ userId, type: "mention", email: true, text: () => text })),
+  };
+}
+
+/** What a comment is on: its name as its readers know it, and where it is opened. */
+async function subjectOf(
+  repo: ScopedRepository,
+  row: { versionId: string | null; taskId: string | null; scriptId: string | null; scriptVersionId: string | null },
+): Promise<{ name: string; place: Place } | null> {
+  if (row.versionId) {
+    const [video] = await repo
+      .select({ name: deliverables.name, projectId: deliverables.projectId })
+      .from(versions)
+      .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+      .where(eq(versions.id, row.versionId))
+      .limit(1);
+    return video ? { name: video.name, place: { projectId: video.projectId, versionId: row.versionId } } : null;
+  }
+  if (row.taskId) {
+    const [task] = await repo.select({ name: tasks.title, projectId: tasks.projectId }).from(tasks).where(eq(tasks.id, row.taskId)).limit(1);
+    return task ? { name: task.name, place: { projectId: task.projectId, versionId: null } } : null;
+  }
+  const [script] = await repo.select({ name: scripts.title, projectId: scripts.projectId }).from(scripts).where(eq(scripts.id, row.scriptId!)).limit(1);
+  if (!script) return null;
+  const place = { projectId: script.projectId, versionId: null };
+  if (!row.scriptVersionId) return { name: script.name, place: { ...place, draftOf: row.scriptId! } };
+  // A version goes by what it was published as: a client reads this.
+  const [version] = await repo.select({ name: scriptVersions.title }).from(scriptVersions).where(eq(scriptVersions.id, row.scriptVersionId)).limit(1);
+  return version ? { name: version.name, place: { ...place, script: { id: row.scriptId!, versionId: row.scriptVersionId } } } : null;
 }
 
 /** Footage that is still theirs and still there. */
@@ -344,6 +407,7 @@ async function rawAssigned(repo: ScopedRepository, { payload, actor }: ConsumerE
 async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Plan | null> {
   if (isEvent(event, "task.assigned")) return taskAssigned(repo, event);
   if (isEvent(event, "comment.created")) return commentCreated(repo, event);
+  if (isEvent(event, "comment.mentioned")) return commentMentioned(repo, event);
   if (isEvent(event, "raw.assigned")) return rawAssigned(repo, event);
   if (isEvent(event, "version.ready") || isEvent(event, "version.failed")) {
     const p = event.payload;

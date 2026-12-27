@@ -3,8 +3,10 @@
  * the page size, and one more for versions of scripts. Rows here are unfiltered: only the `to*View` functions, which
  * check `authorize` and pick fields, may turn them into a response.
  */
+import { shownName } from "./mention-candidates.js";
 import {
   and,
+  commentMentionList,
   comments,
   deliverables,
   eq,
@@ -210,6 +212,7 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
           comment: comments,
           authorName: users.name,
           authorRole: workspaceMembers.role,
+          mentioned: commentMentionList(),
           annotationId: videoAnnotations.id,
           annotationFrame: videoAnnotations.frameNumber,
           annotationAspectRatio: videoAnnotations.aspectRatio,
@@ -249,7 +252,9 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
   }
 
   const commentMap = new Map<string, (typeof commentRows)[number]["comment"] & { annotations: Annotation[] }>();
+  const mentions = new Map<string, { userId: string; name: string }[]>();
   for (const row of commentRows) {
+    if (row.mentioned) mentions.set(row.comment.id, row.mentioned.map(({ userId, name }) => ({ userId, name: shownName(name) })));
     addPerson(row.comment.authorUserId, row.authorName, row.authorRole);
     let comment = commentMap.get(row.comment.id);
     if (!comment) {
@@ -267,6 +272,7 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
   }
 
   return {
+    mentions,
     projects: new Map(projectRows.map((row) => [row.id, row])),
     deliverables: new Map(deliverableRows.map((row) => [row.id, row])),
     versions: versionMap,

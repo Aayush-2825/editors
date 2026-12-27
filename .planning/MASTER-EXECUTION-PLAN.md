@@ -36,6 +36,37 @@ Where the rest of the old project page goes: **Tasks** becomes its own page (`/t
 
 ## 2. Rules for every PR in this plan
 
+### FAST-TRACK RULES (27 Dec 2026)
+
+Where these disagree with the rest of this section, or with the splits written in §3 and §6, they win.
+
+**Packing**
+
+| PR | What it is | Migrations |
+|---|---|---|
+| **P4-B1** | mentions, server | 0028 |
+| **P4-B2** | scripts, web; the mention composer is its last commit | none |
+| **P5-A** | **one** PR for storyboards and canvas (was P5-A1 and P5-A2) | 0029 and 0030 |
+| **P6-A** | chat, server | 0031 |
+| **P7-A** | **three** PRs: customisation · billing automation · comparison and drawings | from 0032, in merge order |
+| **P7-B** | launch hardening, **last** | the next free slot after P7-A |
+
+P5-B and P6-B are unchanged.
+
+**Checks**
+
+- In each window run **only the changed suites and their direct neighbours**, plus type checks and an uncached lint.
+- The **full API suite runs once, at the end of the PR**. CI is the second run.
+- The **golden test and the mutations run once, at the end of a window**. Mutations stay for authorization, lock and money code.
+- No browser run.
+
+**Size**
+
+- About **4,000 added non-test lines between review stops**, and up to **14,000 in all** when the stops match.
+- **One migration for each commit.** Slots follow the order of merging.
+
+**Never relaxed:** a failing test first, shown red · leak and oracle tests · races forced in both orderings with held locks · the golden test · never commit to `main` · no amend, rebase or force-push · a person merges.
+
 ### Migration numbers
 
 | Slot | PR | Content |
@@ -47,16 +78,16 @@ Where the rest of the old project page goes: **Tasks** becomes its own page (`/t
 | 0026 | P3-A2 | soft delete, view preferences, time zone |
 | 0027 | P4-A | scripts, review subjects |
 | 0028 | P4-B1 | mentions, digest |
-| 0029 | P5-A1 | storyboards |
-| 0030 | P5-A2 | canvas |
+| 0029 | P5-A | storyboards |
+| 0030 | P5-A | canvas |
 | 0031 | P6-A | chat |
-| 0032 | P7-A | statuses, fields, templates, branding, domains, billing automation |
-| 0033 | P7-B | row-level security |
-| 0034 | the import lane, if it is built | import tables |
+| 0032 onwards | P7-A (three PRs) | statuses, fields, templates, branding, domains; billing automation; drawings |
+| next free | P7-B | row-level security |
+| after P7-B | the import lane, if it is built | import tables |
 
 PRs without a line here have no migration, B7d and SV1b of C0 and P4-B2 included. Plans written before 26 Dec 2026 still name the older numbers for P5-A to P7-B and the import lane; this table wins.
 
-- **One migration for each PR.** It is generated last, after `main` is merged into the branch: `drizzle-kit generate`, `drizzle-kit check`, then a run from an empty database.
+- **One migration for each commit** that changes the schema; a PR has one unless the packing above gives it two. It is generated last, after `main` is merged into the branch: `drizzle-kit generate`, `drizzle-kit check`, then a run from an empty database.
 - **The slots follow the order of merging, not of starting.** If P1-A is ready before B6a is merged, P1-A becomes 0022. The PR that merges second deletes its own unmerged migration and snapshot, restores the journal with `git checkout origin/main -- packages/db/drizzle/meta/_journal.json` so that no orphaned entry remains, and then **generates it again**. Nobody renames a file or edits a snapshot or the journal by hand.
 - At most two PRs with a migration are open at once. A merged migration is never changed.
 - Dropping an old column or table stays a separate step that needs an explicit yes.
@@ -103,7 +134,7 @@ At a review point the agent pushes, asks for a review and **does not start the n
 
 ### Size cap
 
-A PR **splits** when it passes roughly **25 commits or 8,000 added non-test lines** (generated snapshots and the lockfile are not counted). Split at a review point: the finished part is reviewed and merged, the rest goes to a new branch with the suffix `-2`. The one migration stays in the first part. The split is written into this file and the PR count goes up.
+A PR stops for review about every **4,000 added non-test lines**, and may reach **14,000** in all when its stops match (generated snapshots and the lockfile are not counted). Past that it **splits** at a review point: the finished part is reviewed and merged, the rest goes to a new branch with the suffix `-2`, and a merged migration stays where it is. The split is written into this file and the PR count goes up.
 
 ### Frozen contracts
 

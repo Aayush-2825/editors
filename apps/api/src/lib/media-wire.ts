@@ -120,8 +120,29 @@ export function toCommentWire(
     resolvedAt: row.resolvedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    ...aboutOf(row),
   };
 }
+
+/** Which note the team's thread is about. Such a row is internal, so only staff ever get it. */
+const aboutOf = (row: typeof comments.$inferSelect) => (row.aboutCommentId !== null ? { aboutCommentId: row.aboutCommentId } : {});
+
+/** A note on a script version, as staff read it. */
+export const toVersionCommentWire = (row: typeof comments.$inferSelect, authorName: string | null) => ({
+  id: row.id,
+  scriptVersionId: row.scriptVersionId,
+  parentId: row.parentId,
+  blockId: row.scriptBlockId,
+  authorUserId: row.authorUserId,
+  authorName,
+  authorDisplayName: authorName ?? row.guestName ?? "Reviewer",
+  body: row.plainText,
+  visibility: row.audience,
+  resolvedAt: row.resolvedAt,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+  ...aboutOf(row),
+});
 
 /**
  * The `scope` the API has always returned. A project-wide link was stored as

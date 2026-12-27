@@ -29,7 +29,9 @@ import {
   generateId,
   gt,
   inArray,
+  isNotNull,
   notificationPreferences,
+  notifications,
   outboxEvents,
   users,
   workspaceMembers,
@@ -122,11 +124,22 @@ async function justMailed(repo: ScopedRepository, event: ConsumerEvent, userIds:
   return new Set(rows.filter((row) => conversationOf(row) === conversation).map((row) => `${row.recipient}:${row.template}`));
 }
 
-function toMember(repo: ScopedRepository, delivery: ResolvedDelivery, now: Date, mailed: ReadonlySet<string>): Wanted {
+/** Whose Inbox item of this mention was read while the mail waited. */
+async function readMeanwhile(repo: ScopedRepository, event: ConsumerEvent): Promise<Set<string>> {
+  if (event.type !== "comment.mentioned") return new Set();
+  const rows = await repo
+    .select({ userId: notifications.userId })
+    .from(notifications)
+    .where(and(eq(notifications.sourceEventId, BigInt(event.eventId)), isNotNull(notifications.readAt)));
+  return new Set(rows.map((row) => row.userId));
+}
+
+function toMember(repo: ScopedRepository, delivery: ResolvedDelivery, now: Date, mailed: ReadonlySet<string>, read: ReadonlySet<string>): Wanted {
   const { userId } = delivery;
   return {
     row: { recipientKind: "user", recipient: userId, template: delivery.type },
     prepare: async () => {
+      if (read.has(userId)) return "read in the Inbox before the mail was due";
       if (mailed.has(`${userId}:${delivery.type}`)) return "mailed about this conversation in the last ten minutes";
       const [user] = await repo
         .select({ email: users.email, name: users.name, deletedAt: users.deletedAt })
@@ -175,8 +188,9 @@ async function claim(repo: ScopedRepository, event: ConsumerEvent, now: Date): P
   const eventId = BigInt(event.eventId);
   const members = (await resolveDeliveries(repo, event)).filter((delivery) => delivery.email);
   const mailed = await justMailed(repo, event, members.map((delivery) => delivery.userId), now);
+  const read = await readMeanwhile(repo, event);
   const mails = [
-    ...members.map((delivery) => toMember(repo, delivery, now, mailed)),
+    ...members.map((delivery) => toMember(repo, delivery, now, mailed, read)),
     ...(await resolveGuestMails(repo, event)).map((mail) => toGuest(repo, mail)),
   ];
   const wanted = new Map(mails.map((mail) => [`${mail.row.recipient}:${mail.row.template}`, mail]));

@@ -10,6 +10,7 @@ import type { NamedSortKey } from "./pagination.js";
 import { canvases, storyboards, storyboardVersions,
   auditLogs,
   clients,
+  commentMentions,
   comments,
   deliverables,
   emailDeliveries,
@@ -146,6 +147,16 @@ export function hasVersion(): SQL {
  */
 export function inLiveProject(projectId: AnyColumn): SQL {
   return sql`(select ${projects.deletedAt} from ${projects} where ${projects.id} = ${projectId}) is null`;
+}
+
+/**
+ * Who the outer `comments` row names, or null for nobody: beside the comment, so that reading
+ * names costs no query of its own. Only in a query that joins (see `scriptWasReviewed`).
+ */
+export function commentMentionList(): SQL<{ userId: string; name: string }[] | null> {
+  return sql`(select jsonb_agg(jsonb_build_object('userId', ${users.id}, 'name', ${users.name}) order by ${commentMentions.createdAt}, ${commentMentions.userId})
+    from ${commentMentions} inner join ${users} on ${users.id} = ${commentMentions.userId}
+    where ${commentMentions.workspaceId} = ${comments.workspaceId} and ${commentMentions.commentId} = ${comments.id})`;
 }
 
 /** The outer `scripts` row is shared with this person by name; for nobody, false. */
