@@ -7,6 +7,7 @@ import { OutsideScript } from "@/components/review/script-outside";
 import { DraftNotes, VersionNotes } from "@/components/scripts/script-notes";
 import { TaskComments } from "@/components/tasks/task-comments";
 import { CommentComposer } from "@/components/ui/comment-composer";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { MentionText } from "@/components/ui/mention-text";
 import { ApiClientError, type ClientCommentRow, type VideoCommentRow } from "@/lib/api-client";
 import { mentionAt, mentionedIds } from "@/lib/mentions";
@@ -175,6 +176,9 @@ describe("the list in a composer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Post note" }));
     expect((await screen.findByRole("alert")).textContent).toBe(REFUSAL);
     expect(words(box)).toBe("@Sam hello");
+    // It was about who would read it.
+    fireEvent.click(screen.getByText("Client can see"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says when the list cannot be loaded", async () => {
@@ -196,6 +200,27 @@ describe("a task, a draft and a version", () => {
     expect(words(box)).toBe("@Sam ");
     expect(JSON.parse(mocks.request.mock.calls.at(-1)![1].body as string)).toEqual({ body: "@Sam", mentions: ["u-sam"] });
     expect(mocks.listMentionCandidates).toHaveBeenLastCalledWith({ kind: "task", id: "t1" }, "internal", "", expect.anything());
+  });
+
+  // A dialog hears Escape before the box does, unless the list takes it first.
+  it("closes the list, not the panel around it, on Escape", async () => {
+    const onOpenChange = vi.fn();
+    renderWithTooltips(
+      <Dialog open onOpenChange={onOpenChange}>
+        <DialogContent flat title="Task">
+          <TaskComments taskId="t1" />
+        </DialogContent>
+      </Dialog>,
+    );
+    const box = await screen.findByRole("textbox", { name: "Comment" });
+    box.focus();
+    type(box, "@");
+    await screen.findByRole("listbox");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("names people beside a draft, and shows the refusal there", async () => {

@@ -307,7 +307,14 @@ export function VersionNotes({
           <div className="flex flex-wrap items-center justify-between gap-2">
             {mayChoose && !replyTo ? (
               <label className="flex min-h-11 items-center gap-2 text-body-sm text-fg-primary">
-                <Checkbox checked={forClient} onCheckedChange={(next) => (next === true ? setConfirming("draft") : setForClient(false))} />
+                <Checkbox
+                  checked={forClient}
+                  onCheckedChange={(next) => {
+                    setRefusal(null);
+                    if (next === true) setConfirming("draft");
+                    else setForClient(false);
+                  }}
+                />
                 Client can see
               </label>
             ) : (

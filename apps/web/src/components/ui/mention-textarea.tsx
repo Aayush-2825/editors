@@ -83,6 +83,32 @@ export const MentionTextarea = React.forwardRef<HTMLTextAreaElement, MentionText
     document.getElementById(`${listId}-${current}`)?.scrollIntoView?.({ block: "nearest" });
   }, [listId, current]);
 
+  const note = !isOpen
+    ? null
+    : isFull
+      ? `A comment can name up to ${COMMENT_MENTIONS_LIMIT} people.`
+      : found.isError
+        ? "Could not load who can be mentioned."
+        : found.data && !found.isPlaceholderData && people.length === 0 && !query.includes(" ")
+          ? "Nobody who can see this comment matches."
+          : null;
+
+  // A dialog around the box hears Escape on the document before the box does, so the list
+  // takes it on the window: the key closes the list alone.
+  const isShown = options.length > 0 || note !== null;
+  const tokenAt = token?.at;
+  React.useEffect(() => {
+    if (!isShown || tokenAt === undefined) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.target !== box.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setClosed({ at: tokenAt, query });
+    };
+    window.addEventListener("keydown", dismiss, true);
+    return () => window.removeEventListener("keydown", dismiss, true);
+  }, [isShown, tokenAt, query]);
+
   const take = (person: MentionCandidate) => {
     if (!token) return;
     const head = `${value.slice(0, token.at)}@${person.name} `;
@@ -98,13 +124,6 @@ export const MentionTextarea = React.forwardRef<HTMLTextAreaElement, MentionText
   const keys = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented || !isOpen || event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      // Of the list alone: a dialog or a panel around it stays.
-      event.preventDefault();
-      event.stopPropagation();
-      setClosed(token);
-      return;
-    }
     if (options.length === 0 || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -114,16 +133,6 @@ export const MentionTextarea = React.forwardRef<HTMLTextAreaElement, MentionText
       take(options[current]!);
     }
   };
-
-  const note = !isOpen
-    ? null
-    : isFull
-      ? `A comment can name up to ${COMMENT_MENTIONS_LIMIT} people.`
-      : found.isError
-        ? "Could not load who can be mentioned."
-        : found.data && !found.isPlaceholderData && people.length === 0 && !query.includes(" ")
-          ? "Nobody who can see this comment matches."
-          : null;
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-1">
@@ -165,7 +174,8 @@ export const MentionTextarea = React.forwardRef<HTMLTextAreaElement, MentionText
               aria-selected={index === current}
               // The box keeps the focus, and with it the list.
               onMouseDown={(event) => event.preventDefault()}
-              onMouseEnter={() => setActive(index)}
+              // A move, not an arrival: the list may open under a resting pointer.
+              onMouseMove={() => setActive(index)}
               onClick={() => take(person)}
               className={cn("flex min-h-11 cursor-pointer items-center px-3 text-body-sm text-fg-primary", index === current && "bg-raised text-fg-strong")}
             >

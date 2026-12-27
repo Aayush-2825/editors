@@ -135,6 +135,8 @@ export function CommentComposer({
             value={audience}
             onChange={(next) => {
               setAudience(next);
+              // The refusal was about who would read it.
+              setRefusal(null);
               onAudienceChange?.(next);
             }}
           />
