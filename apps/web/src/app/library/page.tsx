@@ -21,10 +21,12 @@ import {
   Skeleton,
   toast,
 } from "@repo/ui";
+import { useWorkspaceSession } from "@/components/providers";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
+import { Button as ReasonButton } from "@/components/ui/button";
 import { api, type Perm } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
-import { errorCopy } from "@/lib/reason-copy";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 
 type ResourceRow = Awaited<
   ReturnType<typeof api.listLibraryResources>
@@ -41,6 +43,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 };
 
 export default function LibraryPage() {
+  const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const [resources, setResources] = React.useState<ResourceRow[]>([]);
   const [category, setCategory] = React.useState<string>("all");
   const [search, setSearch] = React.useState("");
@@ -134,15 +137,16 @@ export default function LibraryPage() {
       pageTitle="Resource Library"
       headerActions={
         canManage ? (
-          <Button
-            variant="brand"
+          <ReasonButton
+            flat
+            variant="primary"
             size="sm"
-            disabled={locked(perm, "manage_library")}
+            disabledReason={locked(perm, "manage_library") ? readOnlyReason(isOwner) : undefined}
             onClick={() => setAddOpen(true)}
           >
             <PlusIcon className="size-4" />
             <span>Add resource</span>
-          </Button>
+          </ReasonButton>
         ) : null
       }
     >
@@ -264,15 +268,16 @@ export default function LibraryPage() {
                       <span>Open / Download</span>
                     </a>
                     {canManage ? (
-                      <Button
-                        size="icon-sm"
+                      <ReasonButton
+                        flat
+                        size="sm"
                         variant="ghost"
                         aria-label={`Delete ${res.title}`}
-                        disabled={locked(perm, "manage_library")}
+                        disabledReason={locked(perm, "manage_library") ? readOnlyReason(isOwner) : undefined}
                         onClick={() => void handleDelete(res.id)}
                       >
                         <Trash2Icon className="size-3.5" />
-                      </Button>
+                      </ReasonButton>
                     ) : null}
                   </div>
                 </div>
