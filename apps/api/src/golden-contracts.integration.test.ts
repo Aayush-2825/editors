@@ -318,7 +318,7 @@ function anyTieOrder(url: string, answer: string): string {
   const body = JSON.parse(answer.slice(4)) as Record<string, { id: string }[]>;
   for (const kind of ["projects", "tasks", "videos"]) {
     const sorted: { id: string }[] = [];
-    let run: { id: string }[] = [];
+    const run: { id: string }[] = [];
     const flush = () => sorted.push(...run.splice(0).sort((a, b) => (a.id < b.id ? -1 : 1)));
     for (const row of body[kind] ?? []) {
       expect(changedAt.has(row.id), row.id).toBe(true);
