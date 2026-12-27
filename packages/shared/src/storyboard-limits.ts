@@ -16,3 +16,9 @@ export type StoryboardExportAudience = (typeof STORYBOARD_EXPORT_AUDIENCES)[numb
 export const STORYBOARD_EXPORT_LAYOUTS = [1, 4, 6] as const;
 export const STORYBOARD_EXPORT_STATUSES = ["pending", "ready", "failed"] as const;
 export type StoryboardExportStatus = (typeof STORYBOARD_EXPORT_STATUSES)[number];
+/** What may be sent. The worker judges the bytes, whatever the request declared. */
+export const STORYBOARD_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+/** Refused before it is decoded: a small file can claim an enormous picture. */
+export const STORYBOARD_IMAGE_MAX_PIXELS = 50_000_000;
+export const STORYBOARD_IMAGE_DISPLAY_PX = 1600;
+export const STORYBOARD_IMAGE_THUMB_PX = 320;

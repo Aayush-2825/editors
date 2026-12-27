@@ -138,6 +138,11 @@ export const EVENT_CATALOGUE = {
     aggregateType: "project_file",
     payload: z.strictObject({ workspaceId: id, projectFileId: id }),
   },
+  /** An upload is in place: the worker reads it and makes its renditions. */
+  "storyboard.image_uploaded": {
+    aggregateType: "storyboard",
+    payload: z.strictObject({ workspaceId: id, imageId: id }),
+  },
   "version.ready": {
     aggregateType: "version",
     payload: z.strictObject({

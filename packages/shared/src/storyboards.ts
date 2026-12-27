@@ -4,6 +4,8 @@ import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./pagination.js";
 import {
   STORYBOARD_ASPECT_RATIOS,
   STORYBOARD_CAPTION_LENGTH,
+  STORYBOARD_IMAGE_MAX_BYTES,
+  STORYBOARD_IMAGE_TYPES,
   STORYBOARD_MAX_DURATION_MS,
   STORYBOARD_NOTES_LENGTH,
   STORYBOARD_SHOT_NUMBER_LENGTH,
@@ -35,7 +37,7 @@ const frameFields = {
   durationMs: z.number().int().min(0).max(STORYBOARD_MAX_DURATION_MS).nullable(),
 };
 export const createFrameSchema = z
-  .object({ shotNumber: frameFields.shotNumber, caption: frameFields.caption, notes: frameFields.notes, durationMs: frameFields.durationMs })
+  .object({ shotNumber: frameFields.shotNumber, caption: frameFields.caption, notes: frameFields.notes, durationMs: frameFields.durationMs, imageId: id.nullable() })
   .partial()
   .strict();
 export const updateFrameSchema = createFrameSchema.extend({ expectedRowVersion: rowVersion }).strict();
@@ -47,3 +49,7 @@ export type UpdateStoryboardInput = z.infer<typeof updateStoryboardSchema>;
 export type CreateFrameInput = z.infer<typeof createFrameSchema>;
 export type UpdateFrameInput = z.infer<typeof updateFrameSchema>;
 export type ReorderFrameInput = z.infer<typeof reorderFrameSchema>;
+export const createStoryboardImageSchema = z
+  .object({ contentType: z.enum(STORYBOARD_IMAGE_TYPES), size: z.number().int().min(1).max(STORYBOARD_IMAGE_MAX_BYTES) })
+  .strict();
+export type CreateStoryboardImageInput = z.infer<typeof createStoryboardImageSchema>;

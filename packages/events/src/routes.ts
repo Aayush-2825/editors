@@ -16,6 +16,9 @@ export const TRANSCODE_QUEUE = "video-transcode" as const;
 /** Previews of raw footage; behind the transcodes (apps/worker `preview-worker.ts`). */
 export const PREVIEW_QUEUE = "raw-preview" as const;
 
+/** Renditions of storyboard frame images (apps/worker `storyboard-image.ts`). */
+export const STORYBOARD_IMAGE_QUEUE = "storyboard-image" as const;
+
 export const INBOX_QUEUE = "inbox" as const;
 export const EMAIL_QUEUE = "email" as const;
 export const REALTIME_ACCESS_QUEUE = "realtime-access" as const;
@@ -63,6 +66,10 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
       jobId: (event) => String(event.payload.projectFileId),
       data: (event) => event.payload,
     },
+  ],
+  // One job for each upload or retry, so a retry is not folded into the job that failed.
+  "storyboard.image_uploaded": [
+    { queue: STORYBOARD_IMAGE_QUEUE, jobName: "render", jobId: eventJobId, data: (event) => event.payload },
   ],
   "review.requested": [inbox, email],
   // Guests only: a client contact is told by their seat, through `review.requested`.
