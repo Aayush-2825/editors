@@ -17,11 +17,11 @@ export const referenceSchema = z
     id,
     /** Of a video or a script: a version of another one is not available. */
     versionId: id.optional(),
-    /** Of that version of a script. The blocks of a live draft are not looked up here. */
+    /** A block of a script: of that version of it, or with none of the script as it was last saved. */
     blockId: id.max(SCRIPT_BLOCK_ID_LENGTH).optional(),
   })
   .refine((ref) => ref.versionId === undefined || ref.kind === "deliverable" || ref.kind === "script", { path: ["versionId"], message: "Only a video or a script has versions." })
-  .refine((ref) => ref.blockId === undefined || (ref.kind === "script" && ref.versionId !== undefined), { path: ["blockId"], message: "A block is one of a script's version." });
+  .refine((ref) => ref.blockId === undefined || ref.kind === "script", { path: ["blockId"], message: "Only a script has blocks." });
 export const resolveReferencesSchema = z.object({ refs: z.array(referenceSchema).min(1).max(REFERENCES_LIMIT) });
 export type Reference = z.infer<typeof referenceSchema>;
 

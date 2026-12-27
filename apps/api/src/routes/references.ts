@@ -26,10 +26,11 @@ import {
   workspaceResources,
   type ScopedRepository,
 } from "@repo/db";
+import { liveScriptBlocks } from "@repo/domain/script-yjs";
 import { eachScriptBlock, resolveReferencesSchema, scriptBlockText, type Reference, type ReferenceKind, type ReferenceViews, type ResolvedReference, type ScriptBlock } from "@repo/shared";
 import { getQuantizedPresignTtl, isWorkspaceObjectKey, type StorageClient } from "@repo/storage";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import { derivedKeyOrNull } from "../lib/derived-keys.js";
+import { derivedKeyOrNull, ownObjectKeyOrNull } from "../lib/derived-keys.js";
 import { durationMsOf } from "../lib/media-wire.js";
 import { requireRequestAuthz, type AuthzDeps } from "../middleware/authz.js";
 
@@ -44,6 +45,15 @@ type Loader<Kind extends ReferenceKind> = (refs: readonly Reference[]) => Promis
 const idsOf = (refs: readonly Reference[]) => [...new Set(refs.map((ref) => ref.id))];
 const versionIdsOf = (refs: readonly Reference[]) => [...new Set(refs.flatMap((ref) => ref.versionId ?? []))];
 const byId = <Row extends { id: string }>(rows: readonly Row[]) => new Map(rows.map((row) => [row.id, row]));
+
+/** The blocks of a stored document, or none where it cannot be read: one bad row is not the whole answer's. */
+function readable(bytes: Uint8Array | null, base64: string | null) {
+  try {
+    return liveScriptBlocks([bytes, base64 === null ? null : Buffer.from(base64, "base64")]);
+  } catch {
+    return null;
+  }
+}
 
 /** What `view` is asked of: the thing, and the version when one is named. That the two belong together is the loader's. */
 const REFERS_TO: Record<Exclude<ReferenceKind, "library_item" | "storyboard_frame">, (ref: Reference) => ResourceRef[]> = {
@@ -112,7 +122,7 @@ function loaders(repo: ScopedRepository, storage: StorageClient | undefined): { 
         const row = rows.get(id);
         if (!row) return null;
         const { imageKey, ...frame } = row;
-        return { ...frame, imageUrl: await signed(derivedKeyOrNull(imageKey, repo.workspaceId)) };
+        return { ...frame, imageUrl: await signed(ownObjectKeyOrNull(imageKey, repo.workspaceId)) };
       };
     },
 
@@ -189,6 +199,10 @@ function loaders(repo: ScopedRepository, storage: StorageClient | undefined): { 
         .leftJoin(scriptVersions, and(eq(scriptVersions.scriptId, scripts.id), inArray(scriptVersions.id, versionIdsOf(refs))))
         .where(and(inArray(scripts.id, idsOf(refs)), isNull(scripts.deletedAt)));
       // Whole documents: read only when one of their blocks is asked for.
+      // A block with no version is of the script as last saved. Only those who may open it get here.
+      const drafted = idsOf(refs.filter((ref) => ref.blockId !== undefined && ref.versionId === undefined));
+      const states = drafted.length === 0 ? [] : await repo.select({ id: scripts.id, bytes: scripts.yjsStateBin, base64: scripts.yjsState }).from(scripts).where(inArray(scripts.id, drafted));
+      const live = new Map(states.map((row) => [row.id, readable(row.bytes, row.base64)]));
       const inside = versionIdsOf(refs.filter((ref) => ref.blockId !== undefined));
       const documents = inside.length === 0 ? [] : await repo.select({ id: scriptVersions.id, content: scriptVersions.content }).from(scriptVersions).where(inArray(scriptVersions.id, inside));
       const blocks = new Map(documents.map(({ id, content }) => [id, new Map([...eachScriptBlock((content ?? []) as ScriptBlock[])].map((block) => [block.id, block]))]));
@@ -198,10 +212,16 @@ function loaders(repo: ScopedRepository, storage: StorageClient | undefined): { 
         if (!script) return null;
         const version = versionId === undefined ? null : (own.find((row) => row.version?.id === versionId)?.version ?? null);
         if (versionId !== undefined && !version) return null;
-        const block = blockId === undefined ? null : blocks.get(versionId!)?.get(blockId);
-        if (block === undefined) return null;
+        if (blockId !== undefined && versionId === undefined) {
+          const draft = live.get(id)?.get(blockId);
+          if (!draft) return null;
+          const { projectId, title, productionStatus, archivedAt } = script;
+          return { id, projectId, title, productionStatus, isArchived: archivedAt !== null, version, block: draft };
+        }
+        const found = blockId === undefined ? null : blocks.get(versionId!)?.get(blockId);
+        if (found === undefined) return null;
         const { projectId, title, productionStatus, archivedAt } = script;
-        return { id, projectId, title, productionStatus, isArchived: archivedAt !== null, version, block: block && { id: block.id, type: block.type, text: scriptBlockText(block) } };
+        return { id, projectId, title, productionStatus, isArchived: archivedAt !== null, version, block: found && { id: found.id, type: found.type, text: scriptBlockText(found) } };
       };
     },
   };

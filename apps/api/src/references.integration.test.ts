@@ -16,10 +16,12 @@ import {
   comments,
   storyboards,
   storyboardFrames,
+  storyboardImages,
 } from "@repo/db/testing";
 import type { Reference, ResolvedReference } from "@repo/shared";
 import type { PresignWindow, StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
 import { analyzeTestDatabase, handle, stopHarness } from "../test/fixtures.js";
 import { as, memberOf, startHierarchyHarnessWith, userIds, WHO, type Who } from "../test/hierarchy-harness.js";
 import { queriesOf } from "../test/queries.js";
@@ -126,6 +128,44 @@ describe("what is shown", () => {
   });
 });
 
+describe("a block of the script as it is being written", () => {
+  /** The stored state of a document with one paragraph. */
+  function stateOf(text: string) {
+    const doc = new Y.Doc();
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText(text)]);
+    const container = new Y.XmlElement("blockContainer");
+    container.setAttribute("id", "live-1");
+    container.insert(0, [paragraph]);
+    const group = new Y.XmlElement("blockGroup");
+    group.insert(0, [container]);
+    doc.getXmlFragment("document-store").insert(0, [group]);
+    return Buffer.from(Y.encodeStateAsUpdate(doc));
+  }
+  const live = (project: string, blockId = "live-1"): Reference => ({ kind: "script", id: `script-${project}`, blockId });
+
+  it("is read from what is stored, by whoever may open the script, and by no client", async () => {
+    const { db } = handle;
+    await db.update(scripts).set({ yjsStateBin: stateOf("Aurora draft") }).where(eq(scripts.id, "script-mine"));
+    // The old column alone, as a script not saved since has it.
+    await db.update(scripts).set({ yjsState: stateOf("Zanzibar draft").toString("base64"), yjsStateBin: null }).where(eq(scripts.id, "script-hidden"));
+    const block = (text: string) => ({ available: true, kind: "script", view: { version: null, block: { id: "live-1", type: "paragraph", text } } });
+    expect((await resolve("pm", [live("mine"), live("hidden")])).items).toMatchObject([block("Aurora draft"), block("Zanzibar draft")]);
+    const editors = await resolve("editor", [live("mine"), live("hidden"), live("mine", "gone")]);
+    expect(editors.items).toMatchObject([block("Aurora draft"), NOTHING, NOTHING]);
+    expect(editors.body).not.toContain("Zanzibar");
+    const client = await as("client", "POST", "/references/resolve", { refs: [live("mine")] });
+    expect(client.statusCode).toBe(403);
+    expect(client.body).not.toContain("Aurora");
+  });
+
+  it("is not there for a script whose stored state cannot be read", async () => {
+    await handle.db.update(scripts).set({ yjsStateBin: Buffer.from([255, 255, 255, 255]) }).where(eq(scripts.id, "script-mine"));
+    expect((await resolve("pm", [live("mine"), { kind: "script", id: "script-mine" }])).items).toMatchObject([NOTHING, { available: true }]);
+    await handle.db.update(scripts).set({ yjsStateBin: null }).where(eq(scripts.id, "script-mine"));
+  });
+});
+
 describe("what is not", () => {
   /** Hidden, deleted, of another workspace, never there, and pairs that do not belong together. */
   const unavailable = async (): Promise<Reference[]> => {
@@ -181,6 +221,19 @@ describe("what is not", () => {
     expect(items.map((item) => item.available)).toEqual([false, false, false, true, true]);
   });
 
+  it("signs a frame's picture under its workspace, and no other", async () => {
+    const { db } = handle;
+    const [boardId, frameId, imageId] = [randomUUID(), randomUUID(), randomUUID()];
+    const thumb = `workspaces/a/storyboards/${boardId}/${imageId}/thumb.webp`;
+    await db.insert(storyboards).values({ id: boardId, workspaceId: "a", projectId: "mine", title: "Board" });
+    await db.insert(storyboardImages).values({ id: imageId, workspaceId: "a", storyboardId: boardId, originalObjectKey: `workspaces/a/storyboards/${boardId}/${imageId}/original`, thumbObjectKey: thumb, sizeBytes: 1, status: "ready" });
+    await db.insert(storyboardFrames).values({ id: frameId, workspaceId: "a", storyboardId: boardId, position: "a0", imageId });
+    const ask = async () => (await resolve("pm", [{ kind: "storyboard_frame", id: frameId }])).items;
+    expect(await ask()).toMatchObject([{ view: { imageUrl: expect.stringContaining(thumb) } }]);
+    await db.update(storyboardImages).set({ thumbObjectKey: thumb.replace("workspaces/a/", "workspaces/b/") }).where(eq(storyboardImages.id, imageId));
+    expect(await ask()).toMatchObject([{ view: { imageUrl: null } }]);
+  });
+
   it("nor a poster that lies in another workspace", async () => {
     await fill("poisoned", "Poisoned");
     await handle.db.update(versions).set({ posterKey: "workspaces/b/derived/x/v1/poster.jpg" }).where(eq(versions.deliverableId, "video-poisoned"));
@@ -204,7 +257,7 @@ describe("what is not", () => {
   it("a client has no such route, and a request is 1 to 100 references that make sense", async () => {
     expect((await as("client", "POST", "/references/resolve", { refs: refsOf("mine") })).statusCode).toBe(403);
     const one = { kind: "task", id: "x" };
-    for (const refs of [[], Array(101).fill(one), [{ kind: "note", id: "x" }], [{ ...one, versionId: "v" }], [{ kind: "script", id: "x", blockId: "b" }]]) {
+    for (const refs of [[], Array(101).fill(one), [{ kind: "note", id: "x" }], [{ ...one, versionId: "v" }], [{ ...one, blockId: "b" }]]) {
       expect((await as("pm", "POST", "/references/resolve", { refs })).statusCode).toBe(400);
     }
   });

@@ -10,6 +10,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./dist/index.js"
+    },
+    "./script-yjs": {
+      "types": "./src/script-yjs.ts",
+      "default": "./dist/script-yjs.js"
     }
   },
   "scripts": {
@@ -20,11 +24,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@repo/shared": "workspace:*"
+    "@repo/shared": "workspace:*",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",
     "@repo/typescript-config": "workspace:*",
+    "@types/node": "^22.20.7",
     "eslint": "^9.39.0",
     "typescript": "^5.8.0",
     "vitest": "^5.1.2"
