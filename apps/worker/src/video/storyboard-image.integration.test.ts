@@ -134,6 +134,28 @@ describe("a rendition that could not be written whole", () => {
   });
 });
 
+describe("a late retry beside a delivery that finished", () => {
+  it("fails without taking the renditions of an image that is ready", async () => {
+    const source = await picture(100, 50).png().toBuffer();
+    const late = await run(source, 2);
+    const keys = ["display.webp", "thumb.webp"].map((name) => `workspaces/w/storyboards/${board}/${late.id}/${name}`);
+    const read = storage.getObjectToFile;
+    // The other delivery writes its renditions and settles while this one is still reading.
+    storage.getObjectToFile = async () => {
+      for (const key of keys) stored.set(key, Buffer.from("kept"));
+      await database.migrator.db.update(storyboardImages).set({ status: "ready", displayObjectKey: keys[0]!, thumbObjectKey: keys[1]! }).where(eq(storyboardImages.id, late.id));
+      throw new Error("SlowDown");
+    };
+    try {
+      await expect(late.process()).rejects.toThrow("SlowDown");
+    } finally {
+      storage.getObjectToFile = read;
+    }
+    expect((await rowOf(late.id)).status).toBe("ready");
+    expect(keys.filter((key) => stored.has(key))).toEqual(keys);
+  });
+});
+
 describe("the purge and frame images", () => {
   const add = async (boardId: string, status: "uploading" | "ready" | "failed", createdAt: Date) => {
     const id = randomUUID();

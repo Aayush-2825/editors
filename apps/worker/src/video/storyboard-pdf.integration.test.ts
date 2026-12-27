@@ -41,8 +41,14 @@ const storage = {
   },
   async putObjectFromFile(key: string, from: string) {
     stored.set(key, await readFile(from));
+    if (putFails) throw new Error("SlowDown");
+  },
+  async deleteObjects(keys: string[]) {
+    for (const key of keys) stored.delete(key);
   },
 };
+/** While set, the store takes the file and then answers with an error. */
+let putFails = false;
 
 beforeAll(async () => {
   database = await createTestDatabase("storyboard_pdf");
@@ -148,6 +154,50 @@ describe("board exports", () => {
     const text = textOf(stored.get(row.objectKey!)!);
     expect(text).toContain("DoorOpens");
     expect(text).not.toContain("Secret");
+  });
+
+  const keyOf = (id: string) => `workspaces/w/storyboards/${board}/exports/${id}.pdf`;
+  async function failing(attemptsMade: number, during?: (id: string) => Promise<unknown>) {
+    const id = randomUUID();
+    await database.migrator.db.insert(storyboardExports).values({ id, workspaceId: "w", storyboardId: board, storyboardVersionId: version, audience: "client", layout: 4, expiresAt: new Date(Date.now() + 60_000), requestedById: null });
+    const put = storage.putObjectFromFile;
+    if (during) storage.putObjectFromFile = async (key, from) => {
+      await put(key, from).catch(() => undefined);
+      await during(id);
+      throw new Error("SlowDown");
+    };
+    putFails = true;
+    try {
+      const processor = createStoryboardExportProcessor({ db: database.runtime.db, storage, tmpRootDir: tmp });
+      await expect(processor({ id, data: { workspaceId: "w", exportId: id }, attemptsMade, opts: { attempts: 3 } })).rejects.toThrow("SlowDown");
+    } finally {
+      putFails = false;
+      storage.putObjectFromFile = put;
+    }
+    return id;
+  }
+
+  it("leaves no file behind after the last attempt, and waits for it before that", async () => {
+    const early = await failing(0);
+    expect(stored.has(keyOf(early))).toBe(true);
+    const last = await failing(2);
+    expect((await rowOf(last))!.status).toBe("failed");
+    expect(stored.has(keyOf(last))).toBe(false);
+  });
+
+  it("keeps the file when another delivery finished it meanwhile", async () => {
+    const id = await failing(2, (at) => database.migrator.db.update(storyboardExports).set({ status: "ready", objectKey: keyOf(at) }).where(eq(storyboardExports.id, at)));
+    expect((await rowOf(id))!.status).toBe("ready");
+    expect(stored.has(keyOf(id))).toBe(true);
+  });
+
+  it("is purged with the file a failed attempt may have left under its key", async () => {
+    const id = await failing(0);
+    await database.migrator.db.update(storyboardExports).set({ status: "failed", expiresAt: new Date(Date.now() - 1000) }).where(eq(storyboardExports.id, id));
+    const fake = createFakeStorage();
+    expect((await runPurge(database.runtime.db, fake)).failed).toBe(0);
+    expect(await rowOf(id)).toBeUndefined();
+    expect(fake.deleted).toContain(keyOf(id));
   });
 
   it("is not made after its day, and the purge takes the file and the row", async () => {

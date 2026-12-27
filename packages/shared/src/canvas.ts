@@ -74,7 +74,11 @@ export const addCanvasEdgeSchema = z
 export const updateCanvasEdgeSchema = z.strictObject({ expectedRowVersion: rowVersion, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional() });
 export const canvasRowVersionQuerySchema = z.strictObject({ expectedRowVersion: z.coerce.number().int().min(0) });
 
-const pin = z.strictObject({ x: coordinate, y: coordinate, space: z.enum(CANVAS_PIN_SPACES) });
+const onItsCard = (at: number) => at >= 0 && at <= 1;
+/** A pin on a card is a fraction of the card; one on the board is a place on it. */
+const pin = z
+  .strictObject({ x: coordinate, y: coordinate, space: z.enum(CANVAS_PIN_SPACES) })
+  .refine(({ x, y, space }) => space !== "item" || (onItsCard(x) && onItsCard(y)), "A pin on a card lies within it.");
 /** On the live board: the team's own. */
 export const createCanvasCommentSchema = z.strictObject({
   body: createVideoCommentSchema.shape.body,

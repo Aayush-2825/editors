@@ -80,5 +80,5 @@ it("the guest's playlist routes keep it too, and still ask who is asking first",
   for (const name of Object.keys(FILES)) expect((await guest(name)).statusCode).toBe(404);
   await handle.db.update(versions).set({ isClientVisible: true }).where(eq(versions.id, "version-a"));
   await handle.db.update(shareLinks).set({ revokedAt: new Date(), status: "revoked" });
-  for (const name of Object.keys(FILES)) expect([404, 410]).toContain((await guest(name)).statusCode);
+  for (const name of Object.keys(FILES)) expect((await guest(name)).statusCode).toBe(404);
 });

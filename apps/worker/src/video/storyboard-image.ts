@@ -65,10 +65,11 @@ export function createStoryboardImageProcessor(deps: {
       repo.update(storyboardImages).set(set).where(and(eq(storyboardImages.id, imageId), not(eq(storyboardImages.status, "ready"))));
 
     const keys = buildStoryboardImageKeys(workspaceId, image.storyboardId, imageId);
-    // A row that is not ready names no rendition, so one already written would have no owner.
+    // A row that is not ready names no rendition, so one already written would have no owner. A row
+    // another delivery made ready meanwhile names them: then nothing changes and nothing goes.
     const fail = async () => {
-      await settle({ status: "failed" });
-      await deps.storage.deleteObjects([keys.display, keys.thumb]);
+      const changed = await settle({ status: "failed" }).returning({ id: storyboardImages.id });
+      if (changed.length > 0) await deps.storage.deleteObjects([keys.display, keys.thumb]);
     };
     const workDir = path.join(deps.tmpRootDir, `image-${imageId}-${job.id ?? "run"}`);
     const inputPath = path.join(workDir, "input");

@@ -27,6 +27,7 @@ import {
   inArray,
   isNull,
   oneMore,
+  or,
   projectFiles,
   scripts,
   scriptVersions,
@@ -325,18 +326,8 @@ export const canvasCommands = {
   removeItems: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, ids: readonly string[]): Promise<string[]> =>
     repo.transaction(async (tx) => {
       const canvas = await lockCanvas(tx, caller, projectId, "update", "share");
-      const found = await tx
-        .select({ id: canvasItems.id })
-        .from(canvasItems)
-        .where(and(eq(canvasItems.canvasId, canvas.id), inArray(canvasItems.id, [...ids])))
-        .orderBy(asc(textId(canvasItems.id)))
-        .for("update");
-      const gone = found.map((row) => row.id);
+      const gone = await removeCards(tx, and(eq(canvasItems.canvasId, canvas.id), inArray(canvasItems.id, [...ids]))!);
       if (gone.length === 0) return [];
-      // Their arrows go with them by cascade; take them first, in one order, so two deletes never cross.
-      await tx.delete(canvasEdges).where(and(eq(canvasEdges.canvasId, canvas.id), inArray(canvasEdges.fromItemId, gone)));
-      await tx.delete(canvasEdges).where(and(eq(canvasEdges.canvasId, canvas.id), inArray(canvasEdges.toItemId, gone)));
-      await tx.delete(canvasItems).where(inArray(canvasItems.id, gone));
       await writeAuditLog(tx, { ...caller.audit, workspaceId: tx.workspaceId, action: "canvas.items_deleted", targetType: "project", targetId: projectId, metadata: { count: gone.length } });
       await changed(tx, caller, canvas);
       return gone;
@@ -434,6 +425,26 @@ export const canvasCommands = {
       await changed(tx, caller, canvas);
     }),
 };
+
+/**
+ * Deletes the matching cards and the arrows on them. The cards are locked first, in ascending id
+ * order, then every arrow at either end of any of them, also in one ascending order, so that two
+ * deletes and a move never wait on each other. The caller holds their canvases.
+ */
+export async function removeCards(tx: ScopedRepository, which: ReturnType<typeof eq>): Promise<string[]> {
+  const found = await tx.select({ id: canvasItems.id }).from(canvasItems).where(which).orderBy(asc(textId(canvasItems.id))).for("update");
+  const gone = found.map((row) => row.id);
+  if (gone.length === 0) return [];
+  const drawn = await tx
+    .select({ id: canvasEdges.id })
+    .from(canvasEdges)
+    .where(or(inArray(canvasEdges.fromItemId, gone), inArray(canvasEdges.toItemId, gone)))
+    .orderBy(asc(textId(canvasEdges.id)))
+    .for("update");
+  if (drawn.length > 0) await tx.delete(canvasEdges).where(inArray(canvasEdges.id, drawn.map((edge) => edge.id)));
+  await tx.delete(canvasItems).where(inArray(canvasItems.id, gone));
+  return gone;
+}
 
 async function edgeOf(tx: ScopedRepository, canvasId: string, edgeId: string): Promise<CanvasEdgeRow> {
   const [edge] = await tx.select().from(canvasEdges).where(and(eq(canvasEdges.id, edgeId), eq(canvasEdges.canvasId, canvasId))).for("update");

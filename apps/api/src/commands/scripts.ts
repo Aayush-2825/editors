@@ -25,11 +25,14 @@ import {
   asc,
   canvases,
   canvasItems,
+  comments,
+  or,
 } from "@repo/db";
 import { REVIEW_OPEN_CODE, REVIEW_OPEN_REASON, type CreateScriptInput, type ScriptSnapshot, type ScriptVersionReason, type ScriptVisibility, type UpdateScriptInput } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { assertAllowed } from "../middleware/authz.js";
 import { lockProjectsOf } from "./project-locks.js";
+import { removeCards } from "./canvas.js";
 import { assertFresh, versioned, type AuditSource } from "./support.js";
 
 type ScriptRow = typeof scripts.$inferSelect;
@@ -118,12 +121,14 @@ export interface ScriptAccessInput {
 
 /**
  * A board holds only things of its own project, so a script that moves takes its cards off the
- * one it leaves, and their arrows with them. Scripts come before canvases in the lock order.
+ * one it leaves, the cards of notes on it too, and their arrows with them. Scripts come before
+ * canvases in the lock order.
  */
 async function leaveBoards(tx: ScopedRepository, scriptId: string): Promise<void> {
-  const cards = tx.select({ canvasId: canvasItems.canvasId }).from(canvasItems).where(eq(canvasItems.scriptId, scriptId));
+  const theirs = or(eq(canvasItems.scriptId, scriptId), inArray(canvasItems.commentId, tx.select({ id: comments.id }).from(comments).where(eq(comments.scriptId, scriptId))))!;
+  const cards = tx.select({ canvasId: canvasItems.canvasId }).from(canvasItems).where(theirs);
   await tx.select({ id: canvases.id }).from(canvases).where(inArray(canvases.id, cards)).orderBy(asc(canvases.id)).for("share");
-  await tx.delete(canvasItems).where(eq(canvasItems.scriptId, scriptId));
+  await removeCards(tx, theirs);
 }
 
 export const scriptCommands = {

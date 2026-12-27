@@ -424,12 +424,13 @@ export async function changeCommentAudience(
 ): Promise<void> {
   const { commentId, audience, audit } = input;
   await repo.transaction(async (tx) => {
-    const [found] = await tx.select({ versionId: comments.versionId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId, storyboardId: comments.storyboardId, storyboardVersionId: comments.storyboardVersionId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
-    if (!found || (found.versionId === null && found.scriptVersionId === null && found.storyboardVersionId === null)) throw commentNotFound();
-    const { versionId, scriptVersionId, storyboardVersionId } = found;
+    const [found] = await tx.select({ versionId: comments.versionId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId, storyboardId: comments.storyboardId, storyboardVersionId: comments.storyboardVersionId, canvasId: comments.canvasId, canvasPublicationId: comments.canvasPublicationId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
+    if (!found || (found.versionId === null && found.scriptVersionId === null && found.storyboardVersionId === null && found.canvasPublicationId === null)) throw commentNotFound();
+    const { versionId, scriptVersionId, storyboardVersionId, canvasPublicationId } = found;
     if (versionId !== null) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, versionId)).for("share");
     else if (scriptVersionId !== null) await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.id, found.scriptId!)).for("share");
-    else await tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.id, found.storyboardId!)).for("share");
+    else if (storyboardVersionId !== null) await tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.id, found.storyboardId!)).for("share");
+    else await tx.select({ id: canvases.id }).from(canvases).where(eq(canvases.id, found.canvasId!)).for("share");
     const lock = (where: ReturnType<typeof eq>) => tx.select().from(comments).where(where).orderBy(comments.id).for("update");
     const [first] = await lock(eq(comments.id, found.parentId ?? commentId));
     const replies = await lock(found.parentId === null ? eq(comments.parentId, commentId) : eq(comments.id, commentId));
@@ -457,8 +458,9 @@ export async function changeCommentAudience(
       );
     }
 
-    const subject = versionId !== null ? { kind: "version" as const, id: versionId } : { kind: "script_version" as const, id: scriptVersionId! };
-    await mentionsForAudience(tx, { by: input.by, subject, audience, commentIds: ids });
+    // Boards and canvases take no mentions.
+    const subject = versionId !== null ? { kind: "version" as const, id: versionId } : scriptVersionId !== null ? { kind: "script_version" as const, id: scriptVersionId } : null;
+    if (subject) await mentionsForAudience(tx, { by: input.by, subject, audience, commentIds: ids });
     await tx.update(comments).set({ audience, updatedAt: new Date() }).where(inArray(comments.id, ids));
     await tx.insert(auditLogs).values({
       id: generateId(),
@@ -469,7 +471,7 @@ export async function changeCommentAudience(
       action: "comment.audience_changed",
       targetType: "comment",
       targetId: commentId,
-      metadata: { ...(versionId !== null ? { versionId } : scriptVersionId !== null ? { scriptVersionId } : { storyboardVersionId }), to: audience, commentIds: ids },
+      metadata: { ...(versionId !== null ? { versionId } : scriptVersionId !== null ? { scriptVersionId } : storyboardVersionId !== null ? { storyboardVersionId } : { canvasPublicationId }), to: audience, commentIds: ids },
     });
   });
 }

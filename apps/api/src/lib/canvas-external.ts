@@ -29,7 +29,7 @@ import {
 } from "@repo/db";
 import { eachScriptBlock, outsideScriptBlocks, scriptBlockText, type CanvasExternalItem, type CanvasPublishedKind, type ScriptBlock } from "@repo/shared";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
-import { derivedKeyOrNull } from "./derived-keys.js";
+import { derivedKeyOrNull, ownObjectKeyOrNull } from "./derived-keys.js";
 
 /** A card of the board or of a publication: the ids it holds, and nothing else. */
 export interface CardRefs {
@@ -167,7 +167,7 @@ export async function shownOutside(repo: ScopedRepository, projectId: string, ca
       return {
         kind: "storyboard_frame",
         refs: { storyboardId, storyboardVersionId, storyboardFrameId: frameId },
-        view: async (storage) => ({ versionId: storyboardVersionId, shotNumber, caption, imageUrl: await signed(storage, row.imageKey) }),
+        view: async (storage) => ({ versionId: storyboardVersionId, shotNumber, caption, imageUrl: await signed(storage, ownObjectKeyOrNull(row.imageKey, repo.workspaceId)) }),
       };
     }
     if (card.kind === "script_block") {
@@ -205,20 +205,37 @@ export async function shownOfPublication(repo: ScopedRepository, projectId: stri
 }
 
 /**
+ * Outsiders count the cards they are shown, 0 to k-1, so that no gap says one is missing.
+ * This is a note's card by that count; a note on a card they are not shown loses card and pin.
+ */
+export function countedAmong(kept: readonly { card: { ordinal: number } }[]) {
+  const places = new Map(kept.map(({ card }, at) => [card.ordinal, at]));
+  return <T extends { ordinal: number | null }>(note: T): T => {
+    if (note.ordinal === null) return note;
+    const place = places.get(note.ordinal);
+    return place === undefined ? { ...note, ordinal: null, ...("pin" in note ? { pin: null } : {}) } : { ...note, ordinal: place };
+  };
+}
+
+/**
  * A publication as anyone outside reads it: a card they may no longer see is left out with
- * its arrows, and nothing says that it was there.
+ * its arrows, and nothing says that it was there. With it, how its notes are to be counted.
  */
 export async function readPublication(repo: ScopedRepository, projectId: string, publication: { id: string; number: number; publishedAt: Date }, storage: StorageClient | undefined) {
   const kept = await shownOfPublication(repo, projectId, publication.id);
   const items: CanvasExternalItem[] = await Promise.all(
-    kept.map(async ({ card: { ordinal, x, y, width, height }, shown }) => ({ ordinal, kind: shown.kind, x, y, width, height, view: await shown.view(storage) })),
+    kept.map(async ({ card: { x, y, width, height }, shown }, ordinal) => ({ ordinal, kind: shown.kind, x, y, width, height, view: await shown.view(storage) })),
   );
   const drawn = await repo
     .select({ from: canvasPublicationEdges.fromOrdinal, to: canvasPublicationEdges.toOrdinal, style: canvasPublicationEdges.style })
     .from(canvasPublicationEdges)
     .where(eq(canvasPublicationEdges.publicationId, publication.id))
     .orderBy(asc(canvasPublicationEdges.fromOrdinal), asc(canvasPublicationEdges.toOrdinal));
-  const there = new Set(items.map((item) => item.ordinal));
+  const places = new Map(kept.map(({ card }, at) => [card.ordinal, at]));
+  const edges = drawn.flatMap(({ from, to, style }) => {
+    const [a, b] = [places.get(from), places.get(to)];
+    return a === undefined || b === undefined ? [] : [{ from: a, to: b, style }];
+  });
   const { number, publishedAt } = publication;
-  return { number, publishedAt, items, edges: drawn.filter((edge) => there.has(edge.from) && there.has(edge.to)) };
+  return { wire: { number, publishedAt, items, edges }, counted: countedAmong(kept) };
 }

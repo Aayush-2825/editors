@@ -11,6 +11,8 @@ export async function inOrder<A, B>(
     table:
       | "clients"
       | "canvases"
+      | "canvas_edges"
+      | "canvas_items"
       | "comments"
       | "deliverables"
       | "guest_identities"
@@ -28,7 +30,8 @@ export async function inOrder<A, B>(
       | "tasks"
       | "versions"
       | "workspaces";
-    id: string;
+    /** One row, or several held together. */
+    id: string | readonly string[];
     /** Defaults to `FOR UPDATE`. A workspace or a client is held `FOR NO KEY UPDATE`, as the commands hold it (§6.6). */
     lock?: "FOR UPDATE" | "FOR NO KEY UPDATE" | "FOR SHARE";
   },
@@ -38,7 +41,7 @@ export async function inOrder<A, B>(
   const client = await handle.pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query(`SELECT id FROM ${held.table} WHERE id = $1 ${held.lock ?? "FOR UPDATE"}`, [held.id]);
+    await client.query(`SELECT id FROM ${held.table} WHERE id = ANY($1) ${held.lock ?? "FOR UPDATE"}`, [[held.id].flat()]);
     const a = Promise.resolve(first());
     await waitForLockWaits(handle.pool, 1);
     const b = Promise.resolve(second());

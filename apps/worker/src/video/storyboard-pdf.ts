@@ -106,7 +106,7 @@ async function linkNames(
 
 export function createStoryboardExportProcessor(deps: {
   db: Database;
-  storage: Pick<StorageClient, "getObjectToFile" | "putObjectFromFile">;
+  storage: Pick<StorageClient, "getObjectToFile" | "putObjectFromFile" | "deleteObjects">;
   tmpRootDir: string;
 }) {
   return async (job: Pick<Job<StoryboardExportJobPayload>, "id" | "data" | "attemptsMade" | "opts">) => {
@@ -166,7 +166,11 @@ export function createStoryboardExportProcessor(deps: {
       await settle({ status: "ready", objectKey });
       return { exportId };
     } catch (err) {
-      if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) await settle({ status: "failed" });
+      if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
+        const changed = await settle({ status: "failed" }).returning({ id: storyboardExports.id });
+        // The upload may have landed and then failed; only a ready row would name it.
+        if (changed.length > 0) await deps.storage.deleteObjects([buildStoryboardExportKey(workspaceId, wanted.storyboardId, exportId)]);
+      }
       throw err;
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);

@@ -13,20 +13,27 @@ import {
   eq,
   scripts,
   scriptVersions,
+  storyboardFrames,
+  storyboardImages,
+  storyboards,
+  storyboardVersionFrames,
+  storyboardVersions,
   shareLinks,
   versions,
   clientProjectAccess,
   waitForLockWaits,
 } from "@repo/db/testing";
 import { CANVAS_ITEM_LIMIT } from "@repo/shared";
+import type { StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle } from "../test/fixtures.js";
 import { Browser } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { queriesOf } from "../test/queries.js";
-import { as, decide, decisionsOf, HEADERS, ids, json, open, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
+import { as, decide, decisionsOf, HEADERS, ids, json, open, startReviewsHarnessWith, stopHarness, world, type Who } from "../test/reviews-harness.js";
 
-beforeAll(startReviewsHarness, 60_000);
+const storage = { presignGetObject: (key: string) => Promise.resolve(`https://signed.test/${key}`) } as unknown as StorageClient;
+beforeAll(() => startReviewsHarnessWith(storage), 60_000);
 afterAll(stopHarness);
 
 const ORDERS = [true, false] as const;
@@ -149,7 +156,7 @@ describe("the live board", () => {
     ] as const;
     for (const [method, url, body] of calls) {
       expect((await as("writer", method, url, body)).statusCode, `writer ${method} ${url}`).toBe(404);
-      expect((await as("client", method, url, body)).statusCode, `client ${method} ${url}`).toBeGreaterThanOrEqual(403);
+      expect((await as("client", method, url, body)).statusCode, `client ${method} ${url}`).toBe(403);
     }
     expect((await publish("editor")).statusCode).toBe(403);
     expect((await read()).items).toHaveLength(1);
@@ -211,6 +218,62 @@ describe("the live board", () => {
     const board = await read();
     expect(board.items.map((item: { id: string }) => item.id)).toEqual([note_!.id]);
     expect(board.edges).toEqual([]);
+  });
+
+  /** Cards with chosen ids, written in the order given: a delete that names no order meets them that way. */
+  async function seeded(cards: readonly (readonly [number, string | null])[]) {
+    await clear();
+    await added([note()]);
+    const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, PROJECT));
+    await handle.db.delete(canvasItems).where(eq(canvasItems.canvasId, canvas!.id));
+    const id = (n: number) => `00000000-0000-4000-a000-${String(n).padStart(12, "0")}`;
+    for (const [n, scriptId] of cards) {
+      await handle.db.insert(canvasItems).values({
+        id: id(n), workspaceId: "a", projectId: PROJECT, canvasId: canvas!.id, x: n * 400, y: 0, width: 320, height: 180, stackKey: `a${n}`,
+        ...(scriptId ? { kind: "script" as const, scriptId } : { kind: "note" as const, noteText: "n" }),
+      });
+    }
+    return { canvasId: canvas!.id, id };
+  }
+
+  it("takes a moved script's cards in the order a move of cards takes them", async () => {
+    const s = await script();
+    const [row] = await handle.db.select().from(scripts).where(eq(scripts.id, s.scriptId));
+    // A < C < B by id; B is written first.
+    const { id } = await seeded([[3, s.scriptId], [1, s.scriptId], [2, null]]);
+    const [patched, moved] = await inOrder(
+      { table: "canvas_items", id: id(2) },
+      () => as("editor", "PATCH", `${at}/canvas/items`, { items: [1, 2, 3].map((n) => ({ id: id(n), expectedRowVersion: 0, y: 9 })) }),
+      () => as("pm", "PATCH", `/scripts/${s.scriptId}`, { projectId: null, expectedRowVersion: row!.rowVersion }),
+    );
+    expect([patched.statusCode, moved.statusCode], patched.body + moved.body).toEqual([200, 200]);
+    expect((await read()).items.map((item: { id: string }) => item.id)).toEqual([id(2)]);
+  });
+
+  it("removes cards whose arrows point at each other's without a deadlock", async () => {
+    // A, B, C, D and X.
+    const { canvasId, id } = await seeded([[1, null], [2, null], [3, null], [4, null], [5, null]]);
+    const edge = (n: number) => `00000000-0000-4000-b000-${String(n).padStart(12, "0")}`;
+    for (const [n, from, to] of [[1, 1, 2], [2, 2, 1], [3, 3, 5], [4, 4, 5]] as const) {
+      await handle.db.insert(canvasEdges).values({ id: edge(n), workspaceId: "a", canvasId, fromItemId: id(from), toItemId: id(to) });
+    }
+    const [first, second] = await inOrder(
+      { table: "canvas_edges", id: [edge(3), edge(4)] },
+      () => as("pm", "DELETE", `${at}/canvas/items`, { ids: [id(1), id(3)] }),
+      () => as("editor", "DELETE", `${at}/canvas/items`, { ids: [id(2), id(4)] }),
+    );
+    expect([first.statusCode, second.statusCode], first.body + second.body).toEqual([200, 200]);
+    expect((await read()).edges).toEqual([]);
+  });
+
+  it("loses the card of a note on a script that is moved away", async () => {
+    await clear();
+    const s = await script();
+    const said = ok(await as("pm", "POST", `/scripts/${s.scriptId}/comments`, { body: "Tighten this", blockId: "block-1" }), 201);
+    await added([{ kind: "comment", ref: { id: said.comment.id } }, note("stays")]);
+    const [row] = await handle.db.select().from(scripts).where(eq(scripts.id, s.scriptId));
+    ok(await as("pm", "PATCH", `/scripts/${s.scriptId}`, { projectId: null, expectedRowVersion: row!.rowVersion }));
+    expect((await read()).items.map((item: { kind: string }) => item.kind)).toEqual(["note"]);
   });
 
   it("holds 2,000 cards, however two adds arrive", async () => {
@@ -489,6 +552,109 @@ describe("publishing", () => {
     ok(await as("pm", "GET", `/share-links/${made.shareLink.id}/url`));
     await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, shown.versionId));
     expect((await browser.comment(made.token, shown.versionId)).statusCode).toBe(404);
+  });
+
+  it("counts for outsiders only the cards they are shown, so nothing tells one is missing", async () => {
+    await clear();
+    const [first, middle, last] = [await world(), await world(), await world()];
+    const [a, b, c] = await added([videoCard(first), videoCard(middle, 400), videoCard(last, 800)]);
+    await arrow(a!.id, c!.id);
+    await arrow(b!.id, c!.id);
+    const publication = await published();
+    const notes = `/canvas-publications/${publication.id}/comments`;
+    for (const [body, ordinal] of [["on the middle", 1], ["on the last", 2]] as const) {
+      ok(await as("pm", "POST", notes, { body, ordinal, pin: { x: 0.5, y: 0.5, space: "item" }, visibility: "client" }), 201);
+    }
+    const token = ok(await as("pm", "POST", "/share-links", { scope: "canvas", projectId: PROJECT, mode: "review" }), 201).token as string;
+    await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, middle.versionId));
+
+    const places = (rows: { ordinal: number | null; pin?: unknown; plainText: string }[]) => rows.map((row) => [row.plainText, row.ordinal]);
+    const seen = ok(await portal());
+    expect(seen.items.map((item: { ordinal: number }) => item.ordinal)).toEqual([0, 1]);
+    expect(seen.edges).toEqual([{ from: 0, to: 1, style: "arrow" }]);
+    const theirs = ok(await as("client", "GET", notes)).comments;
+    expect(places(theirs)).toEqual([["on the middle", null], ["on the last", 1]]);
+    expect(theirs.map((row: { pin: unknown }) => row.pin)).toEqual([null, { x: 0.5, y: 0.5, space: "item" }]);
+    const guest = ok(await app.inject({ method: "GET", url: `/api/v1/share/${token}`, headers: HEADERS })).canvas;
+    expect(guest.items.map((item: { ordinal: number }) => item.ordinal)).toEqual([0, 1]);
+    expect(guest.edges).toEqual([{ from: 0, to: 1, style: "arrow" }]);
+    expect(places(guest.comments)).toEqual([["on the middle", null], ["on the last", 1]]);
+
+    // The client counts as they are shown; what is kept is the publication's own number.
+    expect((await as("client", "POST", notes, { body: "there is no third", ordinal: 2 })).statusCode).toBe(404);
+    expect(ok(await as("client", "POST", notes, { body: "mine", ordinal: 1 }), 201).comment.ordinal).toBe(1);
+    expect(await handle.db.select({ ordinal: comments.canvasOrdinal }).from(comments).where(eq(comments.plainText, "mine"))).toEqual([{ ordinal: 2 }]);
+  });
+
+  it("shares a note on a publication with the client, and answers their resolve with their own", async () => {
+    await clear();
+    const [first, second] = [await world(), await world()];
+    await added([videoCard(first), videoCard(second, 400)]);
+    const publication = await published();
+    const notes = `/canvas-publications/${publication.id}/comments`;
+    const kept = ok(await as("pm", "POST", notes, { body: "for the team first", ordinal: 1 }), 201).comment;
+    const shared = ok(await as("pm", "PATCH", `/comments/${kept.id}/audience`, { audience: "client" }));
+    expect(shared.comment).toMatchObject({ id: kept.id, audience: "client" });
+    // Which of them read it is not written down, so it stays with them.
+    expect(outcome(await as("pm", "PATCH", `/comments/${kept.id}/audience`, { audience: "internal" }))).toEqual([409, "COMMENT_SEEN"]);
+
+    const mine = ok(await as("client", "POST", notes, { body: "mine", ordinal: 1 }), 201).comment;
+    await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, first.versionId));
+    for (const verb of ["resolve", "reopen"]) {
+      const answered = ok(await as("client", "POST", `/comments/${mine.id}/${verb}`));
+      expect(answered.comment, verb).toMatchObject({ id: mine.id, plainText: "mine", ordinal: 0 });
+      expect(answered.comment).not.toHaveProperty("itemId");
+      expect(answered.comment).not.toHaveProperty("visibility");
+    }
+  });
+
+  /** A board published to the client, with one frame and its picture. */
+  async function board() {
+    const [storyboardId, frameId, imageId, versionId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    const imageKey = `workspaces/a/storyboards/${storyboardId}/${imageId}/display.webp`;
+    const { db } = handle;
+    await db.insert(storyboards).values({ id: storyboardId, workspaceId: "a", projectId: PROJECT, title: "Board" });
+    await db.insert(storyboardImages).values({ id: imageId, workspaceId: "a", storyboardId, originalObjectKey: `workspaces/a/storyboards/${storyboardId}/${imageId}/original`, displayObjectKey: imageKey, sizeBytes: 1, status: "ready" });
+    await db.insert(storyboardFrames).values({ id: frameId, workspaceId: "a", storyboardId, position: "a0", imageId });
+    await db.insert(storyboardVersions).values({ id: versionId, workspaceId: "a", storyboardId, versionNumber: 1, title: "Board", aspectRatio: "16:9", label: "v1", publishedById: ids.pm, isClientVisible: true });
+    await db.insert(storyboardVersionFrames).values({ workspaceId: "a", storyboardId, storyboardVersionId: versionId, frameId, ordinal: 0, shotNumber: "1", caption: "Door", imageId });
+    return { storyboardId, frameId, imageId, versionId, imageKey };
+  }
+
+  it("checks a published frame again on every read, and signs no key of elsewhere", async () => {
+    await clear();
+    const b = await board();
+    await added([{ kind: "storyboard_frame", ref: { id: b.frameId } }]);
+    await published();
+    const shown = async () => ok(await portal()).items.map((item: { view: { imageUrl: string | null } }) => item.view.imageUrl);
+    expect(await shown()).toEqual([`https://signed.test/${b.imageKey}`]);
+
+    const { db } = handle;
+    const changes = [
+      (on: boolean) => db.update(storyboardVersions).set({ isClientVisible: !on }).where(eq(storyboardVersions.id, b.versionId)),
+      (on: boolean) => db.update(storyboards).set({ archivedAt: on ? new Date() : null }).where(eq(storyboards.id, b.storyboardId)),
+      (on: boolean) => db.update(storyboardFrames).set({ deletedAt: on ? new Date() : null }).where(eq(storyboardFrames.id, b.frameId)),
+    ];
+    for (const [at, change] of changes.entries()) {
+      await change(true);
+      expect(await shown(), `change ${at}`).toEqual([]);
+      await change(false);
+      expect(await shown(), `change ${at} undone`).toHaveLength(1);
+    }
+
+    await db.update(storyboardImages).set({ displayObjectKey: `workspaces/b/storyboards/${b.storyboardId}/${b.imageId}/display.webp` }).where(eq(storyboardImages.id, b.imageId));
+    expect(await shown()).toEqual([null]);
+  });
+
+  it("refuses a pin outside its card", async () => {
+    await clear();
+    const { shown } = await videos();
+    await added([videoCard(shown)]);
+    const publication = await published();
+    const pinned = (x: number, space: string) => as("client", "POST", `/canvas-publications/${publication.id}/comments`, { body: "here", ordinal: 0, pin: { x, y: 0.5, space } });
+    expect((await pinned(1.5, "item")).statusCode).toBe(400);
+    expect((await pinned(-0.1, "item")).statusCode).toBe(400);
+    expect((await pinned(1.5, "board")).statusCode).toBe(201);
   });
 
   it("keeps the team's notes on the board from the client, and theirs from nobody", async () => {

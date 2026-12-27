@@ -156,6 +156,10 @@ async function seed() {
     );
   }
   await ownerPool().query("UPDATE workspaces SET created_at = '2026-05-01', updated_at = '2026-05-01' WHERE id = 'g'");
+  const { rows: moments } = await ownerPool().query<{ id: string; at: string }>(
+    "SELECT id, updated_at::text AS at FROM projects UNION ALL SELECT id, updated_at::text FROM tasks UNION ALL SELECT id, updated_at::text FROM deliverables",
+  );
+  for (const { id, at } of moments) changedAt.set(id, at);
 }
 
 beforeAll(async () => {
@@ -299,6 +303,38 @@ const withoutAdditions = (url: string, answer: string): string => {
   return `200 ${JSON.stringify({ ...body, shareLinks })}`;
 };
 
+/** `updated_at` of the rows a search can find, as text: a `Date` would drop the microseconds. */
+const changedAt = new Map<string, string>();
+/** The default of `searchQuerySchema`. */
+const SEARCH_LIMIT = 20;
+/**
+ * Search orders by `updatedAt` alone, so rows of one moment come in any order. Each such run is
+ * put in id order, on both sides; rows of different moments stay as they came. Where a list is
+ * full, which rows of its last moment made the limit is arbitrary too, so those are compared by
+ * moment and number alone.
+ */
+function anyTieOrder(url: string, answer: string): string {
+  if (url !== "/search?q=cut" || !answer.startsWith("200 ")) return answer;
+  const body = JSON.parse(answer.slice(4)) as Record<string, { id: string }[]>;
+  for (const kind of ["projects", "tasks", "videos"]) {
+    const sorted: { id: string }[] = [];
+    let run: { id: string }[] = [];
+    const flush = () => sorted.push(...run.splice(0).sort((a, b) => (a.id < b.id ? -1 : 1)));
+    for (const row of body[kind] ?? []) {
+      expect(changedAt.has(row.id), row.id).toBe(true);
+      if (run.length > 0 && changedAt.get(run[0]!.id) !== changedAt.get(row.id)) flush();
+      run.push(row);
+    }
+    flush();
+    if (sorted.length === SEARCH_LIMIT) {
+      const last = changedAt.get(sorted.at(-1)!.id)!;
+      for (let at = 0; at < sorted.length; at++) if (changedAt.get(sorted[at]!.id) === last) sorted[at] = { id: `one of ${last}` };
+    }
+    if (body[kind]) body[kind] = sorted;
+  }
+  return `200 ${JSON.stringify(body)}`;
+}
+
 async function read(who: Who, url: string): Promise<string> {
   const response = await call(who, "GET", url);
   const key = `${who} ${url}`;
@@ -306,7 +342,7 @@ async function read(who: Who, url: string): Promise<string> {
   if (commit) golden.reads[key] = answer;
   else {
     expect(Object.hasOwn(golden.reads, key), `recorded: ${key}`).toBe(true);
-    expect(withoutAdditions(url, answer), key).toBe(ALLOWED(who, url, golden.reads[key]!));
+    expect(anyTieOrder(url, withoutAdditions(url, answer)), key).toBe(anyTieOrder(url, ALLOWED(who, url, golden.reads[key]!)));
   }
   return golden.reads[key]!;
 }
@@ -400,7 +436,7 @@ describe("the frozen reads", () => {
       if (!held) await read(who, url);
       else {
         const [answer, recorded] = [(await call(who, "GET", url)).body, golden.reads[`${who} ${url}`]!.slice(4)];
-        expect(answer, `${who} ${url}`).toBe(JSON.stringify(onTheTable(JSON.parse(recorded) as Page)));
+        expect(anyTieOrder(url, `200 ${answer}`), `${who} ${url}`).toBe(anyTieOrder(url, `200 ${JSON.stringify(onTheTable(JSON.parse(recorded) as Page))}`));
         withoutArchived.push(`${who} ${url}`);
       }
     }

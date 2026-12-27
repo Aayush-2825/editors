@@ -38,7 +38,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { assertCanvasAllowed, boardCards, canvasCommands, canvasGone, cardGone, publicationGone, publishable, type CanvasCaller, type CanvasEdgeRow, type CanvasItemRow } from "../commands/canvas.js";
 import { createComment } from "../commands/comments.js";
-import { currentPublication, readPublication, shownOfPublication } from "../lib/canvas-external.js";
+import { countedAmong, currentPublication, readPublication, shownOfPublication } from "../lib/canvas-external.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { idempotently } from "../lib/idempotency.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
@@ -81,7 +81,13 @@ function toCanvasCommentWire(row: typeof comments.$inferSelect, author: { name: 
 }
 
 /** One page of the notes under `where`, oldest first, as this reader sees each. */
-export async function canvasNotes(authz: RequestAuthz, where: ReturnType<typeof eq>, filters: Record<string, string>, page: { cursor?: string; limit?: number }) {
+export async function canvasNotes(
+  authz: RequestAuthz,
+  where: ReturnType<typeof eq>,
+  filters: Record<string, string>,
+  page: { cursor?: string; limit?: number },
+  counted?: ReturnType<typeof countedAmong>,
+) {
   const { repo } = authz;
   const outside = authz.actor.kind !== "member";
   const keys = keyset({ list: "canvas-comments", filters, sortBy: comments.createdAt, id: comments.id, direction: "asc", ...page } as Parameters<typeof keyset>[0]);
@@ -98,9 +104,17 @@ export async function canvasNotes(authz: RequestAuthz, where: ReturnType<typeof 
   return {
     comments: items
       .filter(({ comment }) => authorize(policy, { kind: "comment", id: comment.id }, "view").allow)
-      .map(({ comment, name, role }) => toCanvasCommentWire(comment, { name, role }, outside)),
+      .map(({ comment, name, role }) => toCanvasCommentWire(comment, { name, role }, outside))
+      .map((note) => (counted ? counted(note) : note)),
     nextCursor,
   };
+}
+
+/** One note on a publication as a client reads it, counted like the rest of what they are shown. */
+export async function outsideCanvasNote(authz: RequestAuthz, publicationId: string, commentId: string) {
+  const projectId = (await authz.load({ canvasPublicationIds: [publicationId] })).canvasPublications.get(publicationId)!.projectId;
+  const counted = countedAmong(await shownOfPublication(authz.repo, projectId, publicationId));
+  return (await canvasNotes(authz, eq(comments.id, commentId), { commentId }, {}, counted)).comments[0] ?? null;
 }
 
 export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZod {
@@ -245,8 +259,9 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
 
     app.get("/api/v1/workspace/canvas-publications/:publicationId/comments", { schema: { params: publicationParams, querystring: pageQuerySchema } }, async (request) => {
       const { publicationId } = request.params;
-      const { authz } = await forPublication(request, publicationId, "view");
-      return canvasNotes(authz, eq(comments.canvasPublicationId, publicationId), { publicationId }, request.query);
+      const { authz, repo, projectId } = await forPublication(request, publicationId, "view");
+      const counted = authz.actor.kind === "member" ? undefined : countedAmong(await shownOfPublication(repo, projectId, publicationId));
+      return canvasNotes(authz, eq(comments.canvasPublicationId, publicationId), { publicationId }, request.query, counted);
     });
 
     app.post("/api/v1/workspace/canvas-publications/:publicationId/comments", { schema: { params: publicationParams, body: createCanvasPublicationCommentSchema } }, async (request, reply) => {
@@ -255,17 +270,20 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const { body, parentId, ordinal = null, pin = null, visibility } = request.body;
       const userId = actorUserId(authz.actor)!;
       const forClient = authz.actor.kind === "client";
-      // A client names only a card they are shown.
-      if (forClient && ordinal !== null && !(await shownOfPublication(repo, projectId, publicationId)).some(({ card }) => card.ordinal === ordinal)) throw cardGone();
+      // A client names only a card they are shown, by their own count of those.
+      const kept = forClient ? await shownOfPublication(repo, projectId, publicationId) : null;
+      const stored = kept && ordinal !== null ? kept[ordinal]?.card.ordinal : ordinal;
+      if (stored === undefined) throw cardGone();
       const canvas = await canvasRow(repo, projectId);
       const { comment } = await createComment(repo, {
-        subject: { kind: "canvas_publication", id: publicationId, canvasId: canvas!.id, ordinal, pin },
+        subject: { kind: "canvas_publication", id: publicationId, canvasId: canvas!.id, ordinal: stored, pin },
         author: forClient ? { kind: "client", userId } : { kind: "staff", userId, mayChooseAudience: authorize(policy, ref, "comment_client").allow },
         body,
         parentId,
         requestedAudience: visibility,
       });
-      return reply.status(201).send({ comment: toCanvasCommentWire(comment, { name: authz.signedIn!.user.name, role: forClient ? "client_reviewer" : null }, forClient) });
+      const wire = toCanvasCommentWire(comment, { name: authz.signedIn!.user.name, role: forClient ? "client_reviewer" : null }, forClient);
+      return reply.status(201).send({ comment: kept ? countedAmong(kept)(wire) : wire });
     });
 
     // What the client is shown of the project's canvas. There is no canvas to them until something is published.
@@ -279,7 +297,7 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const ref = { kind: "canvas_publication", id: publication.id } as const;
       const policy = await authz.load({ canvasPublicationIds: [publication.id] });
       if (!authorize(policy, ref, "view").allow) throw publicationGone();
-      return { id: publication.id, ...(await readPublication(authz.repo, projectId, publication, deps.storage)), _perm: toPerm(authz.allowedActions(policy, ref)) };
+      return { id: publication.id, ...(await readPublication(authz.repo, projectId, publication, deps.storage)).wire, _perm: toPerm(authz.allowedActions(policy, ref)) };
     });
   };
 }

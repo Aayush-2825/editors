@@ -25,6 +25,7 @@ import {
   projects,
   rawFolders,
   reviewRequests,
+  scripts,
   shareLinks,
   storyboardExports,
   storyboardFrames,
@@ -35,7 +36,7 @@ import {
   writeAuditLog,
   type ScopedRepository,
 } from "@repo/db";
-import { buildStoryboardImageKeys } from "@repo/storage";
+import { buildStoryboardExportKey, buildStoryboardImageKeys } from "@repo/storage";
 
 export interface PurgedMedia {
   /** Uploaded originals. */
@@ -110,6 +111,8 @@ async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteM
       or(
         eq(shareLinks.projectId, id),
         inArray(shareLinks.deliverableId, deliverableIds),
+        inArray(shareLinks.scriptId, tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.projectId, id))),
+        inArray(shareLinks.storyboardId, tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.projectId, id))),
         inArray(shareLinks.canvasId, tx.select({ id: canvases.id }).from(canvases).where(eq(canvases.projectId, id))),
       ),
     )
@@ -125,7 +128,7 @@ async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteM
     .innerJoin(storyboards, eq(storyboards.id, storyboardImages.storyboardId))
     .where(eq(storyboards.projectId, id));
   const exported = await tx
-    .select({ key: storyboardExports.objectKey })
+    .select({ id: storyboardExports.id, storyboardId: storyboardExports.storyboardId })
     .from(storyboardExports)
     .innerJoin(storyboards, eq(storyboards.id, storyboardExports.storyboardId))
     .where(eq(storyboards.projectId, id));
@@ -135,7 +138,7 @@ async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteM
     const { display, thumb } = buildStoryboardImageKeys(tx.workspaceId, row.storyboardId, row.id);
     return [row.original, display, thumb];
   });
-  pictureKeys.push(...exported.flatMap((row) => row.key ?? []));
+  pictureKeys.push(...exported.map((row) => buildStoryboardExportKey(tx.workspaceId, row.storyboardId, row.id)));
   await deleteMedia({ ...media, originals: [...media.originals, ...pictureKeys] });
   await tx.delete(projects).where(eq(projects.id, id));
   await purged(tx, "project", id, id);
@@ -225,7 +228,8 @@ async function purgeImage(tx: ScopedRepository, id: string, deleteMedia: DeleteM
 async function purgeExport(tx: ScopedRepository, id: string, now: Date, deleteMedia: DeleteMedia): Promise<boolean> {
   const [row] = await tx.select().from(storyboardExports).where(and(eq(storyboardExports.id, id), lte(storyboardExports.expiresAt, now))).for("update");
   if (!row) return false;
-  if (row.objectKey) await deleteMedia({ originals: [row.objectKey], derived: [], ids: [] });
+  // By its fixed key, so that a file an unfinished attempt left goes too.
+  await deleteMedia({ originals: [buildStoryboardExportKey(tx.workspaceId, row.storyboardId, row.id)], derived: [], ids: [] });
   await tx.delete(storyboardExports).where(eq(storyboardExports.id, id));
   return true;
 }

@@ -479,8 +479,8 @@ describe("a guest's PDF", () => {
     for (const who of ["pm", "editor", "client"] as const) expect((await as(who, "GET", `/storyboard-exports/${made.id}`)).statusCode, who).toBe(404);
     const [link] = await handle.db.select().from(shareLinks).where(eq(shareLinks.id, b.linkId));
     ok(await as("pm", "DELETE", `/share-links/${b.linkId}`, { expectedRowVersion: link!.rowVersion }));
-    expect((await gina.read(made.id)).statusCode).toBeGreaterThanOrEqual(400);
-    expect((await gina.ask(b.versionId)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await gina.read(made.id)).statusCode).toBe(404);
+    expect((await gina.ask(b.versionId)).statusCode).toBe(404);
   });
 });
 

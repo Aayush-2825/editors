@@ -191,17 +191,20 @@ export function createShareLinkRoutes(
   }
 
   /** The publication a canvas link's canvas shows now, with the notes to whoever reads there. */
-  async function sharedCanvas(repo: ScopedRepository, canvasId: string) {
+  async function sharedCanvas(authz: RequestAuthz, canvasId: string) {
+    const { repo } = authz;
     const [canvas] = await repo.select({ projectId: canvases.projectId }).from(canvases).where(eq(canvases.id, canvasId));
     const publication = canvas && (await currentPublication(repo, canvas.projectId));
     if (!canvas || !publication) return null;
-    const shown = await readPublication(repo, canvas.projectId, publication, deps.storage);
+    const policy = await authz.load({ canvasPublicationIds: [publication.id] });
+    if (!authorize(policy, { kind: "canvas_publication", id: publication.id }, "view").allow) return null;
+    const { wire, counted } = await readPublication(repo, canvas.projectId, publication, deps.storage);
     const said = await repo
       .select({ id: comments.id, parentId: comments.parentId, plainText: comments.plainText, ordinal: comments.canvasOrdinal, createdAt: comments.createdAt })
       .from(comments)
       .where(and(eq(comments.canvasPublicationId, publication.id), eq(comments.audience, "client"), isNull(comments.deletedAt)))
       .orderBy(asc(comments.createdAt), asc(comments.id));
-    return { ...shown, comments: said };
+    return { ...wire, comments: said.map((note) => counted(note)) };
   }
 
   /**
@@ -688,7 +691,7 @@ export function createShareLinkRoutes(
           ...(guest ? { verification: { email: guest.email, verified: guest.verified } } : {}),
         };
         if (link.canvasId) {
-          const canvas = await sharedCanvas(repo, link.canvasId);
+          const canvas = await sharedCanvas(await shareAuthz(request, link, repo), link.canvasId);
           return {
             ...entered,
             deliverables: [],
