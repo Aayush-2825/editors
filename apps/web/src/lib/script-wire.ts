@@ -1,4 +1,5 @@
 /** What the script routes answer (`apps/api/src/routes/scripts.ts`). */
+import type { ClientReviewStatus } from "@/lib/api-client";
 import type {
   ReviewStatus,
   StaffReviewDecisionView,
@@ -120,7 +121,7 @@ export interface OutsideScriptVersion {
   id: string;
   title: string;
   versionNumber: number;
-  reviewStatus: "awaiting_client_review" | "changes_requested" | "approved" | "superseded";
+  reviewStatus: ClientReviewStatus;
   publishedAt: string;
   content: ScriptBlock[];
   openRequest: { id: string; message: string | null; dueAt: string | null } | null;

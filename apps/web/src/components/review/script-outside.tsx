@@ -8,19 +8,12 @@ import * as React from "react";
 import { eachScriptBlock, scriptBlockText, type ScriptBlock } from "@repo/shared";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
-import type { StatusName } from "@/components/ui/status";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import type { OutsideScriptVersion, VersionNote } from "@/lib/script-wire";
 import { useCopy } from "@/lib/use-copy";
+import { CLIENT_REVIEW_STATUS } from "@/lib/review-status";
 import { ScriptBlocks } from "./script-document";
-
-export const OUTSIDE_SCRIPT_STATUS: Record<OutsideScriptVersion["reviewStatus"], { label: string; status: StatusName }> = {
-  awaiting_client_review: { label: "Waiting for review", status: "attention" },
-  changes_requested: { label: "Changes requested", status: "urgent" },
-  approved: { label: "Approved", status: "success" },
-  superseded: { label: "Replaced by a newer version", status: "neutral" },
-};
 
 export interface OutsideVideo {
   name: string;
@@ -97,7 +90,7 @@ export function OutsideScript({
           <h1 className="text-h2 text-fg-strong">{version.title}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-3 text-body-sm text-fg-secondary">
             <span>{`v${version.versionNumber}`}</span>
-            <StatusLabel {...OUTSIDE_SCRIPT_STATUS[version.reviewStatus]} />
+            <StatusLabel status={CLIENT_REVIEW_STATUS[version.reviewStatus].tone} label={CLIENT_REVIEW_STATUS[version.reviewStatus].label} />
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">{actions}</div>

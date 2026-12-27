@@ -1,7 +1,9 @@
 /** What a script may show and lead to (P4-B2): ids in blocks, nothing of what is not available, no unsafe links. */
 import * as React from "react";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PortalScripts } from "@/components/portal/portal-scripts";
 import type { ScriptBlock } from "@repo/shared";
 import { ScriptBlocks } from "@/components/review/script-document";
 import { OutsideScript } from "@/components/review/script-outside";
@@ -13,7 +15,7 @@ import { blockFor, MEDIA_TYPE, readMedia, setMediaData } from "@/lib/script-medi
 import type { OutsideScriptVersion } from "@/lib/script-wire";
 import { renderWithTooltips } from "./render";
 
-const mocks = vi.hoisted(() => ({ resolveReferences: vi.fn() }));
+const mocks = vi.hoisted(() => ({ resolveReferences: vi.fn(), listPortalScripts: vi.fn() }));
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return { ...actual, api: { ...actual.api, ...mocks } };
@@ -98,12 +100,32 @@ describe("what a client reads", () => {
     id: "v1",
     title: "Pilot",
     versionNumber: 1,
-    reviewStatus: "awaiting_client_review",
+    reviewStatus: "awaiting_review",
     publishedAt: "2026-12-22T10:00:00Z",
     openRequest: null,
     _perm: { actions: ["view", "comment"] },
     content: [block("p", "paragraph", {}, words("Hello")), block("e", "videoEmbed", { deliverableId: "d", versionId: "x", title: "Internal name" })],
   };
+
+  // Every status the server may send an outsider (`ClientReviewStatus` in @repo/authz).
+  it.each([
+    ["in_preparation", "In preparation"],
+    ["awaiting_review", "In review"],
+    ["changes_requested", "Changes requested"],
+    ["approved", "Approved"],
+    ["delivered", "Delivered"],
+  ] as const)("lists a script that is %s", async (reviewStatus, label) => {
+    mocks.listPortalScripts.mockResolvedValue({
+      scripts: [{ id: "v1", title: "Pilot", project: null, versionNumber: 1, reviewStatus, publishedAt: "2026-12-22T10:00:00Z" }],
+      nextCursor: null,
+    });
+    renderWithTooltips(
+      <QueryClientProvider client={new QueryClient()}>
+        <PortalScripts />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(`v1 · ${label}`)).toBeTruthy();
+  });
 
   it("names a video only from what they were given, and asks the studio for nothing", async () => {
     const onPost = vi.fn().mockResolvedValue(undefined);

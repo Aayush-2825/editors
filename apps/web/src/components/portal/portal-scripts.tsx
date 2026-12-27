@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { OUTSIDE_SCRIPT_STATUS } from "@/components/review/script-outside";
 import { ErrorState } from "@/components/ui/error-state";
 import { Row, RowList } from "@/components/ui/row-list";
 import { api } from "@/lib/api-client";
+import { CLIENT_REVIEW_STATUS } from "@/lib/review-status";
 import { useCopy } from "@/lib/use-copy";
 import { fetchAll } from "@/lib/use-cursor-list";
 
@@ -34,7 +34,7 @@ export function PortalScripts() {
             key={script.id}
             title={script.title}
             href={`/portal/scripts/${encodeURIComponent(script.id)}`}
-            meta={[script.project?.name, `v${script.versionNumber}`, OUTSIDE_SCRIPT_STATUS[script.reviewStatus].label].filter(Boolean).join(" · ")}
+            meta={[script.project?.name, `v${script.versionNumber}`, CLIENT_REVIEW_STATUS[script.reviewStatus].label].filter(Boolean).join(" · ")}
           />
         ))}
       </RowList>
