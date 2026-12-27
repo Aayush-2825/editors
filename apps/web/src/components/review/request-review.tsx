@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import { api, type OpenReviewRequest, type Perm } from "@/lib/api-client";
+import { api, type OpenReviewRequest, type Perm, type ReviewedPath } from "@/lib/api-client";
 import { endOfDay, today } from "@/lib/hierarchy";
 import { offers, offersSendToClient } from "@/lib/perm";
 import { CopyError, errorCopy } from "@/lib/reason-copy";
@@ -35,8 +35,11 @@ export function RequestReview({
   version,
   available,
   hasPrimary = false,
+  of,
   refresh,
 }: {
+  /** A script's version is asked about at its own address; a video's is the default. */
+  of?: ReviewedPath;
   /** The page already offers its one primary action elsewhere. */
   hasPrimary?: boolean;
   version: ReviewedVersion;
@@ -58,23 +61,63 @@ export function RequestReview({
         </ActionButton>
       ) : null}
       {/* Not a child of the button: a refusal stays to be read when the button has gone. */}
-      {asking ? <RequestReviewDialog version={version} refresh={refresh} onClose={() => setAsking(false)} /> : null}
+      {asking ? <RequestReviewDialog version={version} of={of} stage="internal" refresh={refresh} onClose={() => setAsking(false)} /> : null}
+    </>
+  );
+}
+
+/**
+ * The client asked about a script: a video has "Send to client", which also invites
+ * addresses. A script's link is made on its own page.
+ */
+export function AskClient({
+  version,
+  isVisible,
+  hasPrimary = false,
+  of,
+  refresh,
+}: {
+  version: ReviewedVersion;
+  /** Whether the client can see this version already. */
+  isVisible: boolean;
+  hasPrimary?: boolean;
+  of: ReviewedPath;
+  refresh: () => Promise<unknown>;
+}) {
+  const [asking, setAsking] = React.useState(false);
+  if (!offersSendToClient(version._perm)) return null;
+  return (
+    <>
+      <ActionButton flat action="request_review_client" perm={version._perm} variant={hasPrimary ? "secondary" : "primary"} onPress={() => setAsking(true)}>
+        Send to client
+      </ActionButton>
+      {asking ? (
+        <RequestReviewDialog version={version} of={of} stage="client" shows={!isVisible} refresh={refresh} onClose={() => setAsking(false)} />
+      ) : null}
     </>
   );
 }
 
 function RequestReviewDialog({
   version,
+  of,
+  stage,
+  shows = false,
   refresh,
   onClose,
 }: {
+  of?: ReviewedPath;
+  stage: "internal" | "client";
+  /** The client cannot see it yet, so asking them shows it. */
+  shows?: boolean;
   version: ReviewedVersion;
   refresh: () => Promise<unknown>;
   onClose: () => void;
 }) {
   const { push } = useToast();
   const intent = useIntent();
-  const candidates = useCandidates(version.id, "internal");
+  const candidates = useCandidates(version.id, stage, of);
+  const isClient = stage === "client";
   const [chosen, setChosen] = React.useState(NOBODY);
   const [rule, setRule] = React.useState<ApprovalRuleValue>("any");
   const [isFinal, setIsFinal] = React.useState(false);
@@ -87,8 +130,9 @@ function RequestReviewDialog({
 
   return (
     <FormDialog
-      title={`Request review of v${version.versionNumber}`}
-      submitLabel="Send request"
+      title={isClient ? `Send v${version.versionNumber} to the client` : `Request review of v${version.versionNumber}`}
+      description={isClient ? `The client will see v${version.versionNumber}. It stays visible after a cancel.` : undefined}
+      submitLabel={isClient ? "Send to client" : "Send request"}
       check={check}
       failure="The request could not be sent. Try again."
       onClose={onClose}
@@ -98,14 +142,15 @@ function RequestReviewDialog({
         try {
           await intent(
             {
-              stage: "internal" as const,
+              stage,
               reviewers: [...chosen].map((userId) => ({ userId })),
-              ...(decidesHow ? { rule, isFinal } : {}),
+              ...(decidesHow && !isClient ? { rule, isFinal } : {}),
+              ...(shows ? { makeClientVisible: true } : {}),
               ...(words ? { message: words } : {}),
               ...(dueAt ? { dueAt } : {}),
               expectedRowVersion: version._perm.rowVersion!,
             },
-            (body, key) => api.requestReview(version.id, body, key),
+            (body, key) => api.requestReview(version.id, body, key, of),
           );
           push({ message: "The review is requested.", tone: "success" });
         } finally {
@@ -115,16 +160,20 @@ function RequestReviewDialog({
       }}
     >
       <PeoplePicker
-        label="Reviewers"
+        label={isClient ? "Client contacts" : "Reviewers"}
         people={candidates.data?.map(asPerson)}
         error={candidates.error}
         onRetry={() => void candidates.refetch()}
         chosen={chosen}
         onChange={setChosen}
-        empty="Nobody can review this yet. Add an owner or a project manager to the project."
+        empty={
+          isClient
+            ? "Nobody can review this yet. Give a client contact access to the project."
+            : "Nobody can review this yet. Add an owner or a project manager to the project."
+        }
         problem={errors.reviewers}
       />
-      {decidesHow ? (
+      {decidesHow && !isClient ? (
         <>
           <SegmentedControl aria-label="Approval rule" options={RULES} value={rule} onChange={setRule} className="self-start" />
           <CheckField checked={isFinal} onChange={setIsFinal}>
@@ -145,7 +194,15 @@ function RequestReviewDialog({
 const SAID = { approved: "Approved", changes_requested: "Asked for changes", ineligible: "Can no longer review" } as const;
 
 /** What may still be changed about an open review: whom it asks, and whether it goes on. */
-export function OpenRequestActions({ request, refresh }: { request: OpenReviewRequest; refresh: () => Promise<unknown> }) {
+export function OpenRequestActions({
+  request,
+  of,
+  refresh,
+}: {
+  request: OpenReviewRequest;
+  of?: ReviewedPath;
+  refresh: () => Promise<unknown>;
+}) {
   const { push } = useToast();
   const [editing, setEditing] = React.useState(false);
   return (
@@ -172,22 +229,24 @@ export function OpenRequestActions({ request, refresh }: { request: OpenReviewRe
       >
         Cancel request
       </ActionButton>
-      {editing ? <EditReviewersDialog request={request} refresh={refresh} onClose={() => setEditing(false)} /> : null}
+      {editing ? <EditReviewersDialog request={request} of={of} refresh={refresh} onClose={() => setEditing(false)} /> : null}
     </>
   );
 }
 
 function EditReviewersDialog({
   request,
+  of,
   refresh,
   onClose,
 }: {
+  of?: ReviewedPath;
   request: OpenReviewRequest;
   refresh: () => Promise<unknown>;
   onClose: () => void;
 }) {
   const { push } = useToast();
-  const candidates = useCandidates(request.versionId, request.stage);
+  const candidates = useCandidates(request.versionId, request.stage, of);
   const seats = request.reviewers;
   const seated = new Set(seats.map((seat) => seat.userId));
   // Only what was touched, so that a seat taken meanwhile by someone else stays as it is.

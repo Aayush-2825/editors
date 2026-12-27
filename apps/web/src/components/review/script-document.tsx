@@ -96,7 +96,12 @@ function Content({ block, number, renderCard }: { block: ScriptBlock; number: nu
         </div>
       );
     case "bulletListItem":
-      return <p className="pl-4 text-body text-fg-primary before:-ml-4 before:inline-block before:w-4 before:content-['•']">{wordsOf(block)}</p>;
+      return (
+        <p className="flex gap-2 text-body text-fg-primary">
+          <span aria-hidden="true">•</span>
+          <span>{wordsOf(block)}</span>
+        </p>
+      );
     case "numberedListItem":
       return (
         <p className="flex gap-2 text-body text-fg-primary">

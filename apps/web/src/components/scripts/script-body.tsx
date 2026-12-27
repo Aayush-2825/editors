@@ -92,10 +92,10 @@ export function ScriptBody({ scriptId, title, projectId, editable, targetSeconds
   );
 
   React.useEffect(() => {
-    if (!handle || !editable || !onReady) return;
+    if (!handle || !onReady) return;
     onReady({ handle, add });
     return () => onReady(null);
-  }, [handle, editable, add, onReady]);
+  }, [handle, add, onReady]);
 
   const changed = React.useCallback(
     (next: ScriptBlock[]) => {

@@ -1,145 +1,198 @@
-/** SV1b: the script page sends no content anywhere, and offers no restore. */
+/** The page of a script (P4-B2): publishing, versions, Restore and the warning before the client reads a comment. */
 import * as React from "react";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import ScriptEditorPage from "@/app/scripts/[scriptId]/page";
+import ScriptPage from "@/app/scripts/[scriptId]/page";
+import { ToastProvider } from "@/components/ui/toast";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
-  getCurrentWorkspace: vi.fn(),
   getScript: vi.fn(),
   updateScript: vi.fn(),
   createScriptVersion: vi.fn(),
+  listScriptVersions: vi.fn(),
+  restoreScriptVersion: vi.fn(),
+  getScriptVersion: vi.fn(),
+  listScriptVersionComments: vi.fn(),
+  createScriptVersionComment: vi.fn(),
 }));
-/** The editor's side of the page. It offers its content, as it once did, to show that the page sends none of it. */
 interface EditorProps {
-  realtimeWsOrigin?: string;
-  onStatusChange?: (status: string) => void;
-  onSnapshotReady?: (getter: () => object) => void;
+  realtimeWsOrigin: string;
+  editable: boolean;
+  onStatusChange: (status: string) => void;
 }
 const editor = vi.hoisted(() => ({ props: {} as object }));
-const become = (status: string) => act(() => (editor.props as EditorProps).onStatusChange?.(status));
-const connected = () => become("live");
+const become = (status: string) => act(() => (editor.props as EditorProps).onStatusChange(status));
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
   return { ...actual, api: { ...actual.api, ...mocks } };
 });
 vi.mock("next/navigation", () => ({ useParams: () => ({ scriptId: "s1" }), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next/dynamic", () => ({
-  default: () => (props: EditorProps) => {
+  default: () => (props: object) => {
     editor.props = props;
-    props.onSnapshotReady?.(() => ({ sectionTitles: [], plainText: "Old text", yjsState: "AAA=" }));
     return <div>editor</div>;
   },
 }));
 vi.mock("@/components/studio/app-studio-frame", () => ({
-  AppStudioFrame: ({ children, headerActions }: { children: React.ReactNode; headerActions: React.ReactNode }) => (
-    <div>
-      <header>{headerActions}</header>
-      {children}
-    </div>
-  ),
+  AppStudioFrame: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 
-const open = async () => {
-  renderWithTooltips(<ScriptEditorPage />);
+const script = (actions: string[]) => ({
+  _perm: { actions },
+  comments: [],
+  script: {
+    id: "s1",
+    title: "Pilot",
+    projectId: null,
+    visibility: "workspace",
+    approvalStatus: "draft",
+    productionStatus: "drafted",
+    hook: null,
+    targetPlatform: null,
+    targetDurationSeconds: null,
+    archivedAt: null,
+    convertedProjectId: null,
+    createdByUserId: "u",
+    updatedAt: "2026-12-22T10:00:00Z",
+    rowVersion: 4,
+    _perm: { actions },
+  },
+});
+const version = (number: number) => ({
+  id: `v${number}`,
+  scriptId: "s1",
+  versionNumber: number,
+  title: "Pilot",
+  label: `Cut ${number}`,
+  reason: "manual",
+  isPublished: true,
+  reviewStatus: "draft",
+  isClientVisible: false,
+  createdByName: "Ada",
+  createdAt: "2026-12-22T10:00:00Z",
+  rowVersion: 1,
+});
+
+const open = async (actions = ["view", "update", "publish_version"]) => {
+  mocks.getScript.mockResolvedValue(script(actions));
+  renderWithTooltips(
+    <NuqsTestingAdapter>
+      <ToastProvider>
+        <ScriptPage />
+      </ToastProvider>
+    </NuqsTestingAdapter>,
+  );
   await screen.findByText("editor");
+};
+const panel = async (tab: string) => {
+  fireEvent.click(screen.getByRole("button", { name: "Review and history" }));
+  fireEvent.click(await screen.findByText(tab));
 };
 
 beforeEach(() => {
-  mocks.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "Studio", status: "active" }, actor: { name: "Ada", email: "a@x.test", role: "scriptwriter" } });
-  mocks.getScript.mockResolvedValue({
-    _perm: { actions: ["view_studio", "write_script", "comment_script"] },
-    script: { id: "s1", title: "Pilot", projectId: null, visibility: "workspace", approvalStatus: "draft", plainText: "Text", allowedUserIds: [], convertedProjectId: null, createdByUserId: "u", updatedAt: "2026-12-22T10:00:00Z" },
-    versions: [{ id: "v1", versionNumber: 1, label: "Approved cut", reason: "manual", createdAt: "2026-12-22T10:00:00Z" }],
-    comments: [],
-    approvals: [],
+  vi.resetAllMocks();
+  // Radix measures its checkbox.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  mocks.listScriptVersions.mockResolvedValue({ versions: [version(1)], nextCursor: null });
+  mocks.getScriptVersion.mockResolvedValue({
+    version: { ...version(1), plainText: "Old words", content: [], openRequest: null, decisions: [], _perm: { actions: ["view", "comment_internal", "comment_client"], rowVersion: 1 } },
   });
-  mocks.updateScript.mockResolvedValue({ script: { id: "s1" } });
-  mocks.createScriptVersion.mockResolvedValue({ version: { id: "v2" } });
+  mocks.listScriptVersionComments.mockResolvedValue({ comments: [], nextCursor: null });
+  mocks.createScriptVersionComment.mockResolvedValue({});
+  mocks.restoreScriptVersion.mockResolvedValue({});
 });
 afterEach(() => {
-  vi.unstubAllEnvs();
+  cleanup();
   vi.useRealTimers();
-  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
-describe("ScriptEditorPage", () => {
-  it("has its title in the size of a page title, also where it can be changed", async () => {
-    await open();
-    // Marked important: the merge of class names in @repo/ui takes `text-h1` for a colour and drops it.
-    expect(screen.getByDisplayValue("Pilot").className.split(" ")).toContain("text-h1!");
-  });
-
-  it("connects the live script on the page's own host, where the session cookie is sent", async () => {
+describe("the page of a script", () => {
+  it("connects the live script on the page's own host, and has no Approve of its own", async () => {
     vi.stubEnv("NEXT_PUBLIC_REALTIME_URL", "http://realtime.elsewhere.test:4005");
     await open();
     expect((editor.props as EditorProps).realtimeWsOrigin).toBe(`ws://${window.location.hostname}:4005`);
+    expect(screen.getByRole("heading", { level: 1, name: "Pilot" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
   });
 
-  it("puts its buttons in the top bar, and on a phone above the script, where they fit", async () => {
+  it("publishes only while connected, and says how many blocks the client will not see", async () => {
+    mocks.createScriptVersion.mockResolvedValue({ version: { versionNumber: 2 }, strippedBlockCount: 3 });
     await open();
-    const bar = () => screen.getByRole("banner");
-    expect(bar().contains(screen.getByRole("button", { name: "Save" }))).toBe(true);
-    cleanup();
-    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    await open();
-    expect(bar().textContent).toBe("");
-    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Script details" })).toBeTruthy();
-    vi.unstubAllGlobals();
-  });
-
-  it("lists versions without a way to restore one", async () => {
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: /^versions/i }));
-    expect(await screen.findByText(/Approved cut/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /restore/i })).toBeNull();
-  });
-
-  it("names each state of the live script, and calls only a connected one live", async () => {
-    await open();
-    expect(screen.getByText("Opening")).toBeTruthy();
-    for (const [status, label] of [
-      ["live", "Live"],
-      ["offline", "Offline"],
-      ["unreachable", "Offline"],
-      ["evicted", "Closed"],
-      ["refused", "Closed"],
-      ["too-large", "Not saving"],
-    ] as const) {
-      become(status);
-      expect(screen.getByText(label), status).toBeTruthy();
-      expect(screen.queryByText("Syncing")).toBeNull();
-    }
-  });
-
-  it("saves the title and nothing of the text", async () => {
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(mocks.updateScript).toHaveBeenCalledTimes(1));
-    expect(mocks.updateScript.mock.calls[0]).toEqual(["s1", { title: "Pilot" }]);
-  });
-
-  it("makes a version without sending text, and only while the live script is connected", async () => {
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: /versions/i }));
-    const label = await screen.findByPlaceholderText("Snapshot label…");
-    fireEvent.change(label, { target: { value: "Cut 2" } });
-    fireEvent.submit(label.closest("form")!);
+    fireEvent.click(screen.getByRole("button", { name: "Publish version" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Cut 2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     expect(mocks.createScriptVersion).not.toHaveBeenCalled();
-    connected();
-    fireEvent.submit(label.closest("form")!);
+    become("live");
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     await waitFor(() => expect(mocks.createScriptVersion).toHaveBeenCalledWith("s1", "Cut 2", "manual"));
+    expect(await screen.findByText("3 blocks will not be shown to the client.")).toBeTruthy();
     expect(mocks.updateScript).not.toHaveBeenCalled();
   });
 
-  it("the five-minute snapshot sends no text either", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("restores a version after a second press", async () => {
     await open();
-    connected();
+    await panel("Versions");
+    fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    expect(mocks.restoreScriptVersion).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Replace the draft" }));
+    await waitFor(() => expect(mocks.restoreScriptVersion).toHaveBeenCalledWith("s1", "v1"));
+  });
+
+  it("offers a reader no Restore and no publishing", async () => {
+    await open(["view"]);
+    expect(screen.queryByRole("button", { name: "Publish version" })).toBeNull();
+    await panel("Versions");
+    await screen.findByText("v1 · Cut 1");
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+    expect((editor.props as EditorProps).editable).toBe(false);
+  });
+
+  it("lists the last five versions, and all of them when asked", async () => {
+    mocks.listScriptVersions.mockResolvedValue({ versions: [7, 6, 5, 4, 3, 2, 1].map(version), nextCursor: null });
+    await open();
+    await panel("Versions");
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "View" })).toHaveLength(5));
+    fireEvent.click(screen.getByRole("button", { name: "Show all 7" }));
+    expect(screen.getAllByRole("button", { name: "View" })).toHaveLength(7);
+  });
+
+  it("warns before a comment is for the client, and keeps it for the team when that is called off", async () => {
+    await open();
+    await panel("Comments");
+    fireEvent.click(await screen.findByText("v1"));
+    const box = await screen.findByRole("checkbox", { name: "Client can see" });
+    fireEvent.click(box);
+    let dialog = await screen.findByRole("dialog", { name: "Show this comment to the client?" });
+    expect(within(dialog).getByText("The client will see this and you can't undo it.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(box.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(box);
+    dialog = await screen.findByRole("dialog", { name: "Show this comment to the client?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show to client" }));
+    fireEvent.change(screen.getByLabelText("Comment on this version"), { target: { value: "Ready" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Post to client" }));
+    await waitFor(() => expect(mocks.createScriptVersionComment).toHaveBeenCalledWith("v1", { body: "Ready", blockId: null, visibility: "client" }));
+  });
+
+  it("saves a copy every five minutes while the script is live, and sends no text", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.createScriptVersion.mockResolvedValue({});
+    await open();
+    become("live");
     await act(() => vi.advanceTimersByTimeAsync(300_000));
-    expect(mocks.createScriptVersion).toHaveBeenCalledTimes(1);
+    expect(mocks.createScriptVersion).toHaveBeenCalledWith("s1", expect.stringContaining("Auto-save"), "auto");
     expect(mocks.updateScript).not.toHaveBeenCalled();
   });
 });

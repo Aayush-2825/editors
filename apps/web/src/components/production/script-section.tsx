@@ -109,7 +109,7 @@ export function ScriptSection({ projectId }: { projectId: string }) {
           title="New script"
           label="Title"
           submitLabel="Create script"
-          maxLength={200}
+          maxLength={160}
           onClose={() => setCreating(false)}
           onSubmit={async (title) => {
             await api.createScript({ title, projectId, visibility: "project" });
@@ -161,7 +161,7 @@ function InlineScript({ scriptId, picker }: { scriptId: string; picker: React.Re
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         {picker}
         {editable ? (
-          <InlineText label="Script title" value={script.title} maxLength={200} onCommit={rename} className="max-w-sm" />
+          <InlineText label="Script title" value={script.title} maxLength={160} onCommit={rename} className="max-w-sm" />
         ) : picker ? null : (
           <p className="text-body-sm text-fg-primary">{script.title}</p>
         )}
@@ -179,7 +179,7 @@ function InlineScript({ scriptId, picker }: { scriptId: string; picker: React.Re
         targetSeconds={script.targetDurationSeconds}
         userName={session?.currentWorkspace?.actor.name ?? "Studio Member"}
         onStatusChange={setLive}
-        onReady={ready}
+        onReady={editable ? ready : undefined}
       />
     </>
   );

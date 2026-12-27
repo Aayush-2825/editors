@@ -247,7 +247,7 @@ export function ScriptBlockNoteEditor({
         className={
           surface.flat
             ? "flex min-h-24 items-center"
-            : "flex min-h-130 items-center justify-center rounded-2xl border border-border bg-surface p-4 sm:p-6"
+            : "flex min-h-130 items-center justify-center py-6"
         }
       >
         {message}

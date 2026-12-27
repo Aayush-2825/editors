@@ -8,7 +8,7 @@ import { FieldError } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/ui/error-state";
-import { api } from "@/lib/api-client";
+import { api, type ReviewedPath } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
 
@@ -25,10 +25,10 @@ export interface PickedPerson {
 }
 
 /** Who may be asked at this stage. Names and roles only: the server sends no address. */
-export function useCandidates(versionId: string, stage: ReviewStageValue) {
+export function useCandidates(versionId: string, stage: ReviewStageValue, of?: ReviewedPath) {
   return useQuery({
     queryKey: ["reviewer-candidates", versionId, stage],
-    queryFn: async () => (await api.listReviewerCandidates(versionId, stage)).candidates,
+    queryFn: async () => (await api.listReviewerCandidates(versionId, stage, of)).candidates,
     // People come and go in the project's settings.
     staleTime: 0,
   });

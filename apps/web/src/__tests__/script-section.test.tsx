@@ -36,7 +36,7 @@ beforeEach(() => {
   );
   mocks.api.listScripts.mockResolvedValue({ scripts: [row("s1", "Pilot"), row("s2", "Teaser copy")], _perm: { actions: ["write_script"] } });
   mocks.api.getScript.mockImplementation((id: string) =>
-    Promise.resolve({ script: row(id, id === "s1" ? "Pilot" : "Teaser copy"), _perm: { actions: ["write_script"] }, versions: [], comments: [] }),
+    Promise.resolve({ script: { ...row(id, id === "s1" ? "Pilot" : "Teaser copy"), _perm: { actions: ["update"] } }, _perm: { actions: ["update"] }, comments: [] }),
   );
 });
 afterEach(() => {

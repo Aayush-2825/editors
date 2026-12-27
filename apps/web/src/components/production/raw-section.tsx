@@ -186,6 +186,14 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   const drop = useFileDrop(add);
 
   const move = (items: readonly RawEntry[], folderId: string | null) => moveEntries(projectId, items, folderId);
+  const asMedia = (file: RawFileRow): ScriptMedia => ({
+    type: "file",
+    projectId,
+    fileId: file.id,
+    isPicture: file.mimeType.startsWith("image/"),
+    isNote: isNoteFile(file.name, file.sizeBytes),
+  });
+
   const { drag, drop: dropOn } = useDragMove<readonly RawEntry[], string>(
     (items, target) => !items.some(({ row }) => row.id === target),
     (items, target) => {
@@ -221,14 +229,6 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
       if (!isDismissed(error)) push({ message: "That folder cannot be used. Choose another one.", tone: "urgent" });
     }
   };
-
-  const asMedia = (file: RawFileRow): ScriptMedia => ({
-    type: "file",
-    projectId,
-    fileId: file.id,
-    isPicture: file.mimeType.startsWith("image/"),
-    isNote: isNoteFile(file.name, file.sizeBytes),
-  });
 
   const viewOf = (entry: RawEntry) => {
     const { kind, key, row } = entry;
