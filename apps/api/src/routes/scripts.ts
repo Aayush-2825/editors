@@ -60,7 +60,7 @@ import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import type { LiveScripts } from "../lib/live-scripts.js";
-import { toProjectWire } from "../lib/media-wire.js";
+import { toProjectWire, toVersionCommentWire } from "../lib/media-wire.js";
 import { assertBlock, outsideDocument, outsideScriptComments, outsideScriptVersion, outsideScriptVersions, videosOf, wholeDocument } from "../lib/outside-scripts.js";
 import { diffScripts } from "../lib/script-diff.js";
 import { containing } from "../lib/search.js";
@@ -139,20 +139,6 @@ const versionListColumns = {
 const scriptParams = z.object({ scriptId: z.string().min(1) });
 const versionParams = z.object({ versionId: z.string().min(1) });
 /** A note on a published version, as the team reads it. */
-const toVersionCommentWire = (row: typeof comments.$inferSelect, authorName: string | null) => ({
-  id: row.id,
-  scriptVersionId: row.scriptVersionId,
-  parentId: row.parentId,
-  blockId: row.scriptBlockId,
-  authorUserId: row.authorUserId,
-  authorName,
-  authorDisplayName: authorName ?? row.guestName ?? "Reviewer",
-  body: row.plainText,
-  visibility: row.audience,
-  resolvedAt: row.resolvedAt,
-  createdAt: row.createdAt,
-  updatedAt: row.updatedAt,
-});
 const commentGone = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
 
 export interface ScriptRoutesDeps {

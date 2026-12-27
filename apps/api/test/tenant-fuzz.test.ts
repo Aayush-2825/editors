@@ -231,6 +231,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   },
   [`POST ${WORKSPACE}/comments/:commentId/resolve`]: {},
   [`POST ${WORKSPACE}/comments/:commentId/reopen`]: {},
+  [`POST ${WORKSPACE}/comments/:commentId/discuss`]: { body: "Taken" },
   [`PATCH ${WORKSPACE}/comments/:commentId/audience`]: { audience: "internal" },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/deleted`]: undefined,

@@ -36,6 +36,7 @@ import {
 } from "@repo/db";
 import {
   changeCommentAudienceSchema,
+  discussCommentSchema,
   createVideoCommentSchema,
   setPayableEditorSchema,
   updateDownloadAccessSchema,
@@ -63,7 +64,7 @@ import { externalMedia } from "../lib/external-media.js";
 import { outsideDocument, outsideScriptComments } from "../lib/outside-scripts.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
-import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
+import { toAssetWire, toCommentWire, toVersionCommentWire, toVersionWire } from "../lib/media-wire.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { assertAllowed, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
@@ -819,6 +820,42 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const { audience, replyIds = [] } = request.body;
         await changeCommentAudience(authz.repo, { commentId: id, audience, replyIds, audit: auditSource(request, authz), by: authz.actor as MentionAuthor });
         return { comment: await commentNow(authz, id) };
+      },
+    );
+
+    // "Discuss with team": an internal thread about a note the client reads. The team's only.
+    app.post(
+      "/api/v1/workspace/comments/:commentId/discuss",
+      { schema: { params: z.object({ commentId: z.string().min(1) }), body: discussCommentSchema } },
+      async (request, reply) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const id = request.params.commentId;
+        await authz.authorize({ kind: "comment", id }, "view");
+        const [note] = await authz.repo
+          .select({ versionId: comments.versionId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId })
+          .from(comments)
+          .where(eq(comments.id, id))
+          .limit(1);
+        const subject = note?.versionId
+          ? ({ kind: "version", id: note.versionId } as const)
+          : note?.scriptVersionId
+            ? ({ kind: "script_version", id: note.scriptVersionId, scriptId: note.scriptId!, blockId: null } as const)
+            : null;
+        // A comment on a task or beside a draft was never the client's.
+        if (!subject) throw new ApiHttpError(409, "NOT_CLIENT_COMMENT", "Only a note the client can read has a team thread.");
+        await authz.authorize({ kind: subject.kind, id: subject.id }, "comment_internal");
+        const userId = actorUserId(authz.actor)!;
+        const { comment, mentions } = await createComment(authz.repo, {
+          ...(subject.kind === "version" ? { subject, frame: null } : { subject }),
+          author: { kind: "staff", userId, mayChooseAudience: false },
+          body: request.body.body,
+          about: id,
+          mentions: mentionsBy(authz, request.body.mentions),
+        });
+        const wire = comment.versionId
+          ? toCommentWire(comment, await versionRow(authz.repo, comment.versionId).then((row) => row.version))
+          : toVersionCommentWire(comment, authz.signedIn!.user.name);
+        return reply.status(201).send({ comment: withMentions(wire, mentions) });
       },
     );
 

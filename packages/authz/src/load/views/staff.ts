@@ -96,6 +96,7 @@ export const toStaffView = {
     if (!row) return null;
     return {
       ...commentContent(data, row),
+      ...(row.aboutCommentId !== null ? { aboutCommentId: row.aboutCommentId } : {}),
       audience: row.audience,
       replyCount: [...data.comments.values()].filter((c) => c.parentId === id).length,
       _perm: perm(ctx, "comment", id),

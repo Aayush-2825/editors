@@ -111,6 +111,8 @@ export interface StaffVersionView {
 
 export interface StaffCommentView {
   id: string;
+  /** Only on the team's thread about a client's note: which note. */
+  aboutCommentId?: string;
   /** Null for a comment on a task. */
   versionId: string | null;
   parentId: string | null;

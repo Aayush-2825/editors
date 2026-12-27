@@ -50,6 +50,8 @@ interface CommentText {
   readonly parentId?: string | null;
   /** People named in the text, and who is naming them. A guest names nobody. */
   readonly mentions?: { readonly ids: readonly string[]; readonly by: MentionAuthor };
+  /** Opens the team's thread about this note of the client's (CONVERSATIONS-PLAN §3). */
+  readonly about?: string;
 }
 
 export interface VersionComment extends CommentText {
@@ -124,6 +126,26 @@ async function holdScriptVersion(tx: ScopedRepository, { subject, author }: Scri
   if (script.archivedAt !== null) throw scriptArchived();
 }
 
+/**
+ * The note a team thread is about, held for update: the client reads it, and no thread
+ * is about it yet. Two who ask at once queue here, and the second finds the first's.
+ */
+async function holdClientNote(tx: ScopedRepository, subject: CreateCommentInput["subject"], noteId: string) {
+  if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("share");
+  const [note] = await tx
+    .select({ audience: comments.audience, frame: comments.frame, scriptBlockId: comments.scriptBlockId })
+    .from(comments)
+    .where(and(eq(comments.id, noteId), eq(SUBJECT_COLUMN[subject.kind], subject.id), isNull(comments.deletedAt)))
+    .for("update");
+  if (!note) throw commentNotFound();
+  if (note.audience !== "client") {
+    throw new ApiHttpError(409, "NOT_CLIENT_COMMENT", "Only a note the client can read has a team thread.");
+  }
+  const [thread] = await tx.select({ id: comments.id }).from(comments).where(and(eq(comments.aboutCommentId, noteId), isNull(comments.deletedAt))).limit(1);
+  if (thread) throw new ApiHttpError(409, "THREAD_EXISTS", "This note already has a team thread.");
+  return note;
+}
+
 /** As `holdScriptVersion`, for a video: what a client writes on must be theirs to see by now. */
 async function assertStillShown(tx: ScopedRepository, versionId: string): Promise<void> {
   const [shown] = await tx
@@ -148,7 +170,7 @@ const toRichText = (text: string) => ({
 });
 
 export async function createComment(repo: ScopedRepository, input: CreateCommentInput) {
-  const { subject, author } = input;
+  const { subject, author, about } = input;
   const authorUserId = author.kind === "guest" ? null : author.userId;
   const place = placeOf(input);
 
@@ -171,6 +193,8 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       if (!script) throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
     }
     if (subject.kind === "script_version") await holdScriptVersion(tx, input as ScriptVersionComment);
+    // As an audience change locks them: the version, then the note.
+    const note = about === undefined ? undefined : await holdClientNote(tx, subject, about);
     if (input.parentId) {
       // Named people already hold the version.
       if (subject.kind === "version" && !named) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
@@ -196,7 +220,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       inherited = parent.audience;
     }
 
-    const audience = inherited ?? place.audience;
+    const audience = note ? "internal" : (inherited ?? place.audience);
     const people = named ? await mentionable(tx, { by: named.by, subject, audience, ids: named.ids }) : [];
 
     const [comment] = await tx
@@ -208,12 +232,13 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         taskId: subject.kind === "task" ? subject.id : null,
         scriptId: subject.kind === "script" ? subject.id : subject.kind === "script_version" ? subject.scriptId : null,
         scriptVersionId: subject.kind === "script_version" ? subject.id : null,
-        scriptBlockId: subject.kind === "script" || subject.kind === "script_version" ? subject.blockId : null,
+        scriptBlockId: note ? note.scriptBlockId : subject.kind === "script" || subject.kind === "script_version" ? subject.blockId : null,
+        aboutCommentId: about ?? null,
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
         guestName: author.kind === "guest" ? author.name : null,
-        frame: place.frame,
+        frame: note ? note.frame : place.frame,
         body: people.length > 0 ? mentionDoc(input.body, people) : toRichText(input.body),
         plainText: input.body,
         audience,
@@ -305,6 +330,9 @@ export async function changeCommentAudience(
     if (chosen.length !== named.size) throw commentNotFound();
     if (audience === "client" && note !== first && first.audience !== "client") {
       throw new ApiHttpError(409, "THREAD_INTERNAL", "Share the first note of this thread before its reply.");
+    }
+    if (audience === "client" && first.aboutCommentId !== null) {
+      throw new ApiHttpError(409, "TEAM_THREAD", "A team thread about a client's note stays with the team.");
     }
     const going = note !== first ? [note] : [note, ...(audience === "client" ? chosen : replies)];
     const changed = going.filter((row) => row.audience !== audience);

@@ -195,6 +195,12 @@ export const createVideoCommentSchema = z.object({
   mentions: mentionsSchema,
 });
 
+/** `POST /comments/:commentId/discuss`: the team's thread about a note the client reads. */
+export const discussCommentSchema = z.strictObject({
+  body: createVideoCommentSchema.shape.body,
+  mentions: mentionsSchema,
+});
+
 /** A comment on a task: always the team's, so neither a frame nor an audience (P2-A). */
 export const createTaskCommentSchema = z.strictObject({
   body: createVideoCommentSchema.shape.body,
