@@ -140,6 +140,7 @@ export default function PortalVideoReviewPage() {
                 {request ? <RequestStrip request={request} /> : null}
               </>
             }
+            mentionIn={{ kind: "video", id: detail.version.id }}
             onPost={async (draft) => {
               await api.createVideoComment(detail.version.id, draft);
               // The note is saved, whether or not it can be read back now.

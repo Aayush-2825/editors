@@ -1,3 +1,4 @@
+import type { Mention, MentionCandidate, MentionSubject } from "@/lib/mentions";
 import type {
   ExtendGraceInput,
   InvoicePaymentMethod,
@@ -127,6 +128,13 @@ const scriptVersionPath = (versionId: string, rest = "") => `/api/v1/workspace/s
 
 /** What a review is asked about: a version of a video, or of a script. */
 export type ReviewedPath = "videos/versions" | "script-versions";
+
+const MENTION_PATHS: Record<MentionSubject["kind"], string> = {
+  video: "videos/versions",
+  script_version: "script-versions",
+  task: "tasks",
+  script: "scripts",
+};
 
 export class ApiClientError extends Error {
   status: number;
@@ -268,6 +276,8 @@ export interface ClientVersionRow {
 }
 
 export interface ClientCommentRow {
+  /** Who it names; left out when it names nobody. */
+  mentions?: Mention[];
   id: string;
   versionId: string;
   parentId: string | null;
@@ -614,9 +624,12 @@ export interface CreateCommentBody {
   body: string;
   parentId?: string | null;
   visibility?: CommentVisibility;
+  mentions?: string[];
 }
 
 export interface VideoCommentRow {
+  /** Who it names; left out when it names nobody. */
+  mentions?: Mention[];
   id: string;
   versionId: string;
   parentId: string | null;
@@ -2221,7 +2234,7 @@ export const api = {
     ),
   createScriptVersionComment: (
     versionId: string,
-    input: { body: string; parentId?: string; blockId?: string | null; visibility?: "internal" | "client" },
+    input: { body: string; parentId?: string; blockId?: string | null; visibility?: "internal" | "client"; mentions?: string[] },
   ) => apiRequest<unknown>(scriptVersionPath(versionId, "/comments"), { method: "POST", body: JSON.stringify(input) }),
   setCommentAudience: (commentId: string, audience: "internal" | "client", replyIds: string[] = []) =>
     apiRequest<unknown>(`/api/v1/workspace/comments/${encodeURIComponent(commentId)}/audience`, {
@@ -2233,8 +2246,14 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ isClientVisible, expectedRowVersion }),
     }),
-  createScriptComment: (scriptId: string, blockId: string, body: string) =>
-    apiRequest<unknown>(scriptPath(scriptId, "/comments"), { method: "POST", body: JSON.stringify({ blockId, body }) }),
+  createScriptComment: (scriptId: string, blockId: string, body: string, mentions?: string[]) =>
+    apiRequest<unknown>(scriptPath(scriptId, "/comments"), { method: "POST", body: JSON.stringify({ blockId, body, mentions }) }),
+  /** Who a comment of this audience may name, by the start of the name. */
+  listMentionCandidates: (subject: MentionSubject, audience: CommentVisibility, q: string, signal?: AbortSignal) =>
+    apiRequest<{ candidates: MentionCandidate[] }>(
+      `/api/v1/workspace/${MENTION_PATHS[subject.kind]}/${encodeURIComponent(subject.id)}/mention-candidates?${new URLSearchParams({ audience, q })}`,
+      { signal },
+    ),
   resolveScriptComment: (scriptId: string, commentId: string) =>
     apiRequest<{ ok: boolean }>(scriptPath(scriptId, `/comments/${encodeURIComponent(commentId)}/resolve`), {
       method: "PATCH",

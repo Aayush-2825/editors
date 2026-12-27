@@ -9,10 +9,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ErrorState } from "@/components/ui/error-state";
 import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { SkeletonRows } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
+import { MentionText } from "@/components/ui/mention-text";
+import { MentionTextarea, useMentions } from "@/components/ui/mention-textarea";
 import { useToast } from "@/components/ui/toast";
-import { api, type Perm } from "@/lib/api-client";
-import { errorCopy } from "@/lib/reason-copy";
+import { api, ApiClientError, type Perm } from "@/lib/api-client";
+import { MENTION_REFUSED, type Mention } from "@/lib/mentions";
+import { CopyError, errorCopy } from "@/lib/reason-copy";
 import { toVersionNote, type DraftNote, type VersionNote } from "@/lib/script-wire";
 import { fetchAll } from "@/lib/use-cursor-list";
 
@@ -30,6 +32,22 @@ const labelOf = (blocks: readonly ScriptBlock[], id: string | null) => {
   return "A block that is no longer there";
 };
 
+const isRefusedName = (error: unknown) => error instanceof ApiClientError && error.code === MENTION_REFUSED;
+
+/** Why a note that names people stayed with the team. The server's words are never shown. */
+const staysWithTeam = (mentions: readonly Mention[] | undefined) => {
+  const names = (mentions ?? []).map(({ name }) => name).join(", ");
+  return `This note names ${names || "someone"}. Someone it names cannot see it as a client note, so it stays with the team.`;
+};
+
+function Refusal({ message }: { message: string | null }) {
+  return message ? (
+    <p role="alert" className="text-body-sm text-status-urgent-fg">
+      {message}
+    </p>
+  ) : null;
+}
+
 const SELECT = "min-h-control-flat w-full rounded-control border border-control bg-inset px-2 text-base sm:text-body-sm pointer-coarse:min-h-11";
 
 function Note({
@@ -37,6 +55,7 @@ function Note({
   at,
   body,
   about,
+  mentions: named,
   resolved,
   children,
 }: {
@@ -44,6 +63,7 @@ function Note({
   at: string;
   body: string;
   about: React.ReactNode;
+  mentions?: readonly Mention[];
   resolved: boolean;
   children?: React.ReactNode;
 }) {
@@ -55,7 +75,9 @@ function Note({
         {resolved ? " · Resolved" : null}
       </p>
       {about ? <p className="truncate text-caption text-fg-muted">{about}</p> : null}
-      <p className="whitespace-pre-wrap text-body-sm text-fg-primary">{body}</p>
+      <p className="whitespace-pre-wrap text-body-sm text-fg-primary">
+        <MentionText text={body} mentions={named} />
+      </p>
       <div className="flex flex-wrap gap-1 empty:hidden">{children}</div>
     </div>
   );
@@ -81,6 +103,8 @@ export function DraftNotes({
   const { push } = useToast();
   const [body, setBody] = React.useState("");
   const [sending, setSending] = React.useState(false);
+  const [refusal, setRefusal] = React.useState<string | null>(null);
+  const mentions = useMentions();
   const mayWrite = perm.actions.includes("comment_internal");
 
   const run = async (work: () => Promise<unknown>, failure: string) => {
@@ -89,7 +113,8 @@ export function DraftNotes({
       await refresh();
       return true;
     } catch (error) {
-      push({ message: errorCopy(error, failure), tone: "urgent" });
+      if (isRefusedName(error)) setRefusal(errorCopy(error));
+      else push({ message: errorCopy(error, failure), tone: "urgent" });
       return false;
     }
   };
@@ -104,17 +129,29 @@ export function DraftNotes({
             event.preventDefault();
             if (!body.trim() || !selectedBlockId || sending) return;
             setSending(true);
-            if (await run(() => api.createScriptComment(scriptId, selectedBlockId, body.trim()), "The comment could not be posted.")) setBody("");
+            setRefusal(null);
+            const ids = mentions.ids(body);
+            const post = () => api.createScriptComment(scriptId, selectedBlockId, body.trim(), ...(ids.length ? [ids] : []));
+            if (await run(post, "The comment could not be posted.")) {
+              setBody("");
+              mentions.clear();
+            }
             setSending(false);
           }}
         >
-          <Textarea
+          <MentionTextarea
             aria-label="Comment on the selected block"
             rows={2}
             maxLength={2000}
             value={body}
-            onChange={(event) => setBody(event.target.value)}
+            mentions={mentions}
+            subject={{ kind: "script", id: scriptId }}
+            onValueChange={(next) => {
+              setBody(next);
+              setRefusal(null);
+            }}
           />
+          <Refusal message={refusal} />
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 truncate text-caption text-fg-muted">
               {selectedBlockId ? `On: ${labelOf(blocks, selectedBlockId)}` : "Click a block in the script to comment on it."}
@@ -133,6 +170,7 @@ export function DraftNotes({
               author={note.authorName}
               at={note.createdAt}
               body={note.body}
+              mentions={note.mentions}
               about={labelOf(blocks, note.blockId)}
               resolved={note.resolvedAt !== null}
             >
@@ -183,6 +221,8 @@ export function VersionNotes({
   /** A note to show to the client, or `"draft"` for the one being written: asked first. */
   const [confirming, setConfirming] = React.useState<VersionNote | "draft" | null>(null);
   const [sending, setSending] = React.useState(false);
+  const [refusal, setRefusal] = React.useState<string | null>(null);
+  const mentions = useMentions();
 
   const mayChoose = perm.actions.includes("comment_client");
   const mayWrite = mayChoose || perm.actions.includes("comment_internal") || perm.actions.includes("comment");
@@ -194,18 +234,23 @@ export function VersionNotes({
     event.preventDefault();
     if (!body.trim() || sending) return;
     setSending(true);
+    setRefusal(null);
+    const ids = mentions.ids(body);
     try {
       await api.createScriptVersionComment(versionId, {
         body: body.trim(),
+        ...(ids.length ? { mentions: ids } : {}),
         ...(replyTo ? { parentId: replyTo.id } : { blockId: blockId || null }),
         ...(mayChoose && !replyTo ? { visibility: forClient ? "client" : "internal" } : {}),
       });
       setBody("");
       setReplyTo(null);
       setForClient(false);
+      mentions.clear();
       await refresh();
     } catch (error) {
-      push({ message: errorCopy(error, "The comment could not be posted."), tone: "urgent" });
+      if (isRefusedName(error)) setRefusal(errorCopy(error));
+      else push({ message: errorCopy(error, "The comment could not be posted."), tone: "urgent" });
     }
     setSending(false);
   };
@@ -245,7 +290,20 @@ export function VersionNotes({
               ))}
             </select>
           )}
-          <Textarea aria-label="Comment on this version" rows={2} maxLength={2000} value={body} onChange={(event) => setBody(event.target.value)} />
+          <MentionTextarea
+            aria-label="Comment on this version"
+            rows={2}
+            maxLength={2000}
+            value={body}
+            mentions={mentions}
+            subject={{ kind: "script_version", id: versionId }}
+            audience={toClient ? "client" : "internal"}
+            onValueChange={(next) => {
+              setBody(next);
+              setRefusal(null);
+            }}
+          />
+          <Refusal message={refusal} />
           <div className="flex flex-wrap items-center justify-between gap-2">
             {mayChoose && !replyTo ? (
               <label className="flex min-h-11 items-center gap-2 text-body-sm text-fg-primary">
@@ -270,6 +328,7 @@ export function VersionNotes({
               author={note.author}
               at={note.createdAt}
               body={note.body}
+              mentions={note.mentions}
               about={[note.audience === "client" ? "Client can see" : "Team only", note.parentId ? null : labelOf(content, note.blockId)]
                 .filter(Boolean)
                 .join(" · ")}
@@ -305,7 +364,11 @@ export function VersionNotes({
               setForClient(true);
               return;
             }
-            await api.setCommentAudience(confirming.id, "client");
+            try {
+              await api.setCommentAudience(confirming.id, "client");
+            } catch (error) {
+              throw isRefusedName(error) ? new CopyError(staysWithTeam(confirming.mentions)) : error;
+            }
             await refresh();
           }}
         >

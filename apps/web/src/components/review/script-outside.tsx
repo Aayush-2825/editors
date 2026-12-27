@@ -2,13 +2,17 @@
 
 /**
  * A published version as a client or a guest reads it. It is given everything it shows:
- * it asks nothing of the studio, so that nothing of the studio can come with it.
+ * it asks nothing of the studio, so that nothing of the studio can come with it. The one
+ * exception is whom a client may name, which the server cuts to what they already know.
  */
 import * as React from "react";
 import { eachScriptBlock, scriptBlockText, type ScriptBlock } from "@repo/shared";
 import { Button } from "@/components/ui/button";
 import { StatusLabel } from "@/components/ui/status-label";
-import { Textarea } from "@/components/ui/textarea";
+import { MentionText } from "@/components/ui/mention-text";
+import { MentionTextarea, useMentions } from "@/components/ui/mention-textarea";
+import { ApiClientError } from "@/lib/api-client";
+import { MENTION_REFUSED, type MentionSubject } from "@/lib/mentions";
 import { useToast } from "@/components/ui/toast";
 import type { OutsideScriptVersion, VersionNote } from "@/lib/script-wire";
 import { useCopy } from "@/lib/use-copy";
@@ -56,6 +60,7 @@ export function OutsideScript({
   canComment,
   commentReason,
   onPost,
+  mentionIn,
   actions,
   request,
   beforeCommenting,
@@ -66,7 +71,9 @@ export function OutsideScript({
   canComment: boolean;
   /** Why there is no composer, where that is worth saying. */
   commentReason?: string;
-  onPost: (body: string, blockId: string | null) => Promise<unknown>;
+  onPost: (body: string, blockId: string | null, mentions?: string[]) => Promise<unknown>;
+  /** For a client, whom a comment may name. A guest names nobody. */
+  mentionIn?: MentionSubject;
   /** The decision, when one may be taken. */
   actions?: React.ReactNode;
   request?: React.ReactNode;
@@ -77,6 +84,8 @@ export function OutsideScript({
   const [body, setBody] = React.useState("");
   const [blockId, setBlockId] = React.useState("");
   const [sending, setSending] = React.useState(false);
+  const [refusal, setRefusal] = React.useState<string | null>(null);
+  const mentions = useMentions();
   const blocks = [...eachScriptBlock(version.content)];
   const about = (id: string | null) => {
     const block = blocks.find((row) => row.id === id);
@@ -111,7 +120,9 @@ export function OutsideScript({
           {notes.map((note) => (
             <li key={note.id} className={note.parentId ? "py-3 pl-4" : "py-3"}>
               <p className="text-caption text-fg-muted">{[note.author, about(note.blockId), note.resolved ? "Resolved" : null].filter(Boolean).join(" · ")}</p>
-              <p className="whitespace-pre-wrap text-body-sm text-fg-primary">{note.body}</p>
+              <p className="whitespace-pre-wrap text-body-sm text-fg-primary">
+                <MentionText text={note.body} mentions={note.mentions} />
+              </p>
             </li>
           ))}
         </ul>
@@ -124,11 +135,15 @@ export function OutsideScript({
               event.preventDefault();
               if (!body.trim() || sending) return;
               setSending(true);
+              setRefusal(null);
+              const ids = mentions.ids(body);
               try {
-                await onPost(body.trim(), blockId || null);
+                await onPost(body.trim(), blockId || null, ...(ids.length ? [ids] : []));
                 setBody("");
+                mentions.clear();
               } catch (error) {
-                push({ message: errorCopy(error, "The comment could not be posted."), tone: "urgent" });
+                if (error instanceof ApiClientError && error.code === MENTION_REFUSED) setRefusal(errorCopy(error));
+                else push({ message: errorCopy(error, "The comment could not be posted."), tone: "urgent" });
               }
               setSending(false);
             }}
@@ -141,7 +156,24 @@ export function OutsideScript({
                 </option>
               ))}
             </select>
-            <Textarea aria-label="Your comment" rows={3} maxLength={2000} value={body} onChange={(event) => setBody(event.target.value)} />
+            <MentionTextarea
+              aria-label="Your comment"
+              rows={3}
+              maxLength={2000}
+              value={body}
+              mentions={mentions}
+              subject={mentionIn}
+              audience="client"
+              onValueChange={(next) => {
+                setBody(next);
+                setRefusal(null);
+              }}
+            />
+            {refusal ? (
+              <p role="alert" className="text-body-sm text-status-urgent-fg">
+                {refusal}
+              </p>
+            ) : null}
             <Button flat type="submit" loading={sending} inert={!body.trim()} className="self-end">
               Post
             </Button>

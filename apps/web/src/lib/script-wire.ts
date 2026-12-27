@@ -1,4 +1,5 @@
 /** What the script routes answer (`apps/api/src/routes/scripts.ts`). */
+import type { Mention } from "@/lib/mentions";
 import type { ClientReviewStatus } from "@/lib/api-client";
 import type {
   ReviewStatus,
@@ -37,6 +38,7 @@ export interface DraftNote {
   body: string;
   resolvedAt: string | null;
   createdAt: string;
+  mentions?: Mention[];
 }
 
 export interface ScriptDetail {
@@ -80,6 +82,7 @@ export interface VersionNote {
   resolved: boolean;
   createdAt: string;
   perm?: Perm;
+  mentions?: Mention[];
 }
 
 /** Either shape of a note on the wire: the team's names its author flat, the outside one does not. */
@@ -95,6 +98,7 @@ export interface WireVersionNote {
   resolvedAt: string | null;
   createdAt: string;
   _perm?: Perm;
+  mentions?: Mention[];
 }
 
 export const toVersionNote = (row: WireVersionNote): VersionNote => ({
@@ -108,6 +112,7 @@ export const toVersionNote = (row: WireVersionNote): VersionNote => ({
   resolved: row.resolvedAt !== null,
   createdAt: row.createdAt,
   perm: row._perm,
+  mentions: row.mentions,
 });
 
 export interface ScriptDiff {

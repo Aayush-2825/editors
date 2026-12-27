@@ -12,8 +12,9 @@ import { ICON_STROKE } from "@/lib/icon-stroke";
 import { Button } from "./button";
 import { FieldError } from "./form-dialog";
 import { IconButton } from "./icon-button";
+import { MentionTextarea, useMentions } from "./mention-textarea";
 import { SegmentedControl } from "./segmented-control";
-import { Textarea } from "./textarea";
+import type { MentionSubject } from "@/lib/mentions";
 
 export type CommentAudienceChoice = "internal" | "client";
 
@@ -23,6 +24,8 @@ export interface CommentDraft {
   frame: number | null;
   visibility?: CommentAudienceChoice;
   parentId?: string;
+  /** Ids of the people the words name. */
+  mentions?: string[];
 }
 
 export interface CommentComposerProps {
@@ -33,8 +36,10 @@ export interface CommentComposerProps {
   canChooseAudience: boolean;
   replyTo?: { id: string; audience: CommentAudienceChoice } | null;
   onCancelReply?: () => void;
-  /** Resolves false when the note was not saved, so the text is kept. */
-  onPost: (draft: CommentDraft) => Promise<boolean>;
+  /** Resolves false when the note was not saved, or why, to be said here; either way the text is kept. */
+  onPost: (draft: CommentDraft) => Promise<boolean | string>;
+  /** What the note is on, so that people can be named in it. */
+  mentionIn?: MentionSubject;
   /** Pause the player. */
   onFocus?: () => void;
   disabledReason?: string;
@@ -60,6 +65,7 @@ export function CommentComposer({
   textareaRef,
   initialAudience = "internal",
   onAudienceChange,
+  mentionIn,
 }: CommentComposerProps) {
   const [body, setBody] = React.useState("");
   const [pinned, setPinned] = React.useState(true);
@@ -68,8 +74,10 @@ export function CommentComposer({
   const [busy, setBusy] = React.useState(false);
   /** Somebody tried to post nothing. */
   const [isRefused, setIsRefused] = React.useState(false);
+  const [refusal, setRefusal] = React.useState<string | null>(null);
+  const mentions = useMentions();
   const errorId = React.useId();
-  const error = isRefused && !body.trim() ? (replyTo ? "Write a reply first." : "Write a note first.") : null;
+  const error = isRefused && !body.trim() ? (replyTo ? "Write a reply first." : "Write a note first.") : refusal;
   const shown = frozen ?? frame;
   const toClient = canChooseAudience && !replyTo && audience === "client";
 
@@ -83,13 +91,18 @@ export function CommentComposer({
       return;
     }
     setBusy(true);
+    setRefusal(null);
+    const ids = mentions.ids(text);
+    const named = ids.length ? { mentions: ids } : {};
     const saved = await onPost(
       replyTo
-        ? { body: text, frame: null, parentId: replyTo.id }
-        : { body: text, frame: pinned ? shown : null, ...(canChooseAudience ? { visibility: audience } : {}) },
+        ? { body: text, frame: null, parentId: replyTo.id, ...named }
+        : { body: text, frame: pinned ? shown : null, ...(canChooseAudience ? { visibility: audience } : {}), ...named },
     );
     setBusy(false);
-    if (!saved) return;
+    if (typeof saved === "string") setRefusal(saved);
+    if (saved !== true) return;
+    mentions.clear();
     setBody("");
     setFrozen(null);
   };
@@ -127,16 +140,22 @@ export function CommentComposer({
           />
         ) : null}
       </div>
-      <Textarea
+      <MentionTextarea
         ref={textareaRef}
         value={body}
+        mentions={mentions}
+        subject={mentionIn}
+        audience={replyTo ? replyTo.audience : canChooseAudience ? audience : "internal"}
         rows={2}
         aria-label={replyTo ? "Reply" : "Note"}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
         placeholder="Frame-specific feedback..."
         maxLength={4000}
-        onChange={(event) => setBody(event.target.value)}
+        onValueChange={(next) => {
+          setBody(next);
+          setRefusal(null);
+        }}
         onFocus={() => {
           setFrozen((current) => current ?? frame);
           onFocus?.();

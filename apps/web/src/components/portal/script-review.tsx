@@ -64,8 +64,9 @@ export function PortalScriptReview({ versionId }: { versionId: string }) {
             ? { name: deliverable.name, versionNumber: video.versionNumber, posterUrl: video.posterUrl, href: `/portal/videos/${encodeURIComponent(video.id)}` }
             : undefined;
         }}
-        onPost={async (body, blockId) => {
-          await api.createScriptVersionComment(version.id, { body, blockId });
+        mentionIn={{ kind: "script_version", id: version.id }}
+        onPost={async (body, blockId, mentions) => {
+          await api.createScriptVersionComment(version.id, { body, blockId, ...(mentions ? { mentions } : {}) });
           await refresh();
         }}
         actions={
