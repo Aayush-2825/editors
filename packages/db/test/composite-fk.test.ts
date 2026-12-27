@@ -39,6 +39,11 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "channel_members.user_id": GLOBAL_USER,
   "channels.created_by_id": GLOBAL_USER,
   "comments.author_user_id": GLOBAL_USER,
+  "canvas_items.created_by_id": GLOBAL_USER,
+  "canvas_items.script_block_id": BLOCK,
+  "canvas_publication_items.script_block_id": BLOCK,
+  "canvas_publications.published_by_id": GLOBAL_USER,
+  "canvases.created_by_id": GLOBAL_USER,
   "comments.script_block_id": BLOCK,
   "consent_records.user_id": GLOBAL_USER,
   "dashboard_layouts.user_id": GLOBAL_USER,
@@ -127,6 +132,7 @@ const EXEMPT_COLUMNS: Record<string, string> = {
  * and are checked here by name instead of by the schema snapshot.
  */
 const SET_NULL_COLUMN_FKS: Record<string, string> = {
+  comments_ws_canvas_item_fk: "canvas_item_id",
   deliverables_ws_task_fk: "task_id",
   invitations_ws_client_fk: "client_id",
   project_files_ws_task_fk: "task_id",
@@ -143,6 +149,10 @@ const SET_NULL_COLUMN_FKS: Record<string, string> = {
 
 /** Tables created from A4 on: text ids must hold a UUID string (D18). */
 const D18_TABLES = [
+  "canvas_edges",
+  "canvas_items",
+  "canvas_publications",
+  "canvases",
   "project_containers",
   "raw_assignments",
   "raw_folders",
@@ -240,7 +250,7 @@ describe("composite tenant foreign keys", () => {
     }
   });
 
-  it.each(["deliverables_current_version_fk", "storyboards_current_version_fk"])("keeps the deferred current-version key %s", async (name) => {
+  it.each(["deliverables_current_version_fk", "storyboards_current_version_fk", "canvases_current_publication_fk"])("keeps the deferred current-version key %s", async (name) => {
     const [row] = await query<{ def: string }>(
       `select pg_get_constraintdef(oid) as def from pg_constraint where conname = $1`,
       [name],

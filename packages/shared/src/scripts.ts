@@ -15,8 +15,8 @@ export const REVIEW_SUBJECT_KINDS = ["version", "script_version", "storyboard_ve
 export type ReviewSubjectKind = (typeof REVIEW_SUBJECT_KINDS)[number];
 
 /** A link's scope as stored. */
-export const STORED_LINK_SCOPES = [...SHARE_LINK_SCOPE_TYPES, "script", "storyboard"] as const;
-export type StoredLinkScope = ShareLinkScopeType | "script" | "storyboard";
+export const STORED_LINK_SCOPES = [...SHARE_LINK_SCOPE_TYPES, "script", "storyboard", "canvas"] as const;
+export type StoredLinkScope = ShareLinkScopeType | "script" | "storyboard" | "canvas";
 
 /* A document as blocks: what `script_versions.content` holds. */
 

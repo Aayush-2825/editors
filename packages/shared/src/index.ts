@@ -1,6 +1,7 @@
 /**
  * Shared PRD domain contracts, roles, statuses, tenant helpers, and validation schemas.
  */
+export * from "./canvas-limits.js";
 export * from "./storyboard-limits.js";
 export * from "./storyboards.js";
 export * from "./roles.js";

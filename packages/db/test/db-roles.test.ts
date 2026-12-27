@@ -76,7 +76,7 @@ describe("runtime grants", () => {
   });
 
   it.each(APPEND_ONLY_TABLES)("denies the runtime role UPDATE and DELETE on %s", async (table) => {
-    await expect(asRuntime(`UPDATE ${table} SET id = id`)).rejects.toThrow(DENIED);
+    await expect(asRuntime(`UPDATE ${table} SET workspace_id = workspace_id`)).rejects.toThrow(DENIED);
     await expect(asRuntime(`DELETE FROM ${table}`)).rejects.toThrow(DENIED);
     await expect(asRuntime(`TRUNCATE ${table}`)).rejects.toThrow(DENIED);
     await expect(asMigrator(`DELETE FROM ${table}`)).resolves.toBeDefined();
