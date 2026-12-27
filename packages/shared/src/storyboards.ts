@@ -75,3 +75,11 @@ export const createStoryboardCommentSchema = z.strictObject({
 });
 export type FrameLinksInput = z.infer<typeof frameLinksSchema>;
 export type PublishStoryboardInput = z.infer<typeof publishStoryboardSchema>;
+/** A PDF of one published version. A client's own request is made for the client whatever it says. */
+export const createStoryboardExportSchema = z
+  .object({
+    versionId: id,
+    layout: z.union([z.literal(1), z.literal(4), z.literal(6)]),
+    audience: z.literal("client").optional(),
+  })
+  .strict();

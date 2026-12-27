@@ -126,3 +126,5 @@ export function buildStoryboardImageKeys(workspaceId: string, storyboardId: stri
   const folder = `workspaces/${workspaceId}/storyboards/${storyboardId}/${imageId}`;
   return { original: `${folder}/original`, display: `${folder}/display.webp`, thumb: `${folder}/thumb.webp` };
 }
+
+export const buildStoryboardExportKey = (workspaceId: string, storyboardId: string, exportId: string) => `workspaces/${workspaceId}/storyboards/${storyboardId}/exports/${exportId}.pdf`;

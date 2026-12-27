@@ -19,6 +19,7 @@ import { startWorkerOutboxRelay, TRANSCODE_QUEUE, watchOutbox } from "./outbox-r
 import { createMediaSlot } from "./video/media-slot.js";
 import { createPreviewWorker } from "./video/preview-worker.js";
 import { createStoryboardImageWorker } from "./video/storyboard-image.js";
+import { createStoryboardExportWorker } from "./video/storyboard-pdf.js";
 import { createVideoTranscodeWorker, VIDEO_TRANSCODE_QUEUE_NAME } from "./video/video-worker.js";
 import {
   createConsumerQueues,
@@ -26,7 +27,7 @@ import {
   createEmailDeliver,
 } from "./consumers/consumer-workers.js";
 import { createEmailReconcileWorker, scheduleEmailReconcile } from "./consumers/email-reconcile.js";
-import { PREVIEW_QUEUE, STORYBOARD_IMAGE_QUEUE } from "@repo/events";
+import { PREVIEW_QUEUE, STORYBOARD_EXPORT_QUEUE, STORYBOARD_IMAGE_QUEUE } from "@repo/events";
 import { Queue } from "bullmq";
 
 export interface WorkerJobPreview {
@@ -183,6 +184,11 @@ previewWorker.on("failed", (job, err) => {
   console.error(`[worker] Preview ${job?.id ?? "unknown"} failed: ${err.message}`);
 });
 const storyboardImageQueue = new Queue(STORYBOARD_IMAGE_QUEUE, mediaQueueOptions);
+const storyboardExportQueue = new Queue(STORYBOARD_EXPORT_QUEUE, mediaQueueOptions);
+const storyboardExportWorker = createStoryboardExportWorker({ connection: redis, db: dbHandle.db, storage, tmpRootDir: env.transcodeTmpDir });
+storyboardExportWorker.on("failed", (job, err) => {
+  console.error(`[worker] Storyboard export ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
 const storyboardImageWorker = createStoryboardImageWorker({ connection: redis, db: dbHandle.db, storage, tmpRootDir: env.transcodeTmpDir });
 storyboardImageWorker.on("failed", (job, err) => {
   console.error(`[worker] Storyboard image ${job?.id ?? "unknown"} failed: ${err.message}`);
@@ -217,7 +223,7 @@ void scheduleEmailReconcile(redis).catch((err: unknown) => {
 });
 const outboxRelay = startWorkerOutboxRelay({
   db: dbHandle.db,
-  queues: { [TRANSCODE_QUEUE]: transcodeQueue, [PREVIEW_QUEUE]: previewQueue, [STORYBOARD_IMAGE_QUEUE]: storyboardImageQueue, ...consumerQueues },
+  queues: { [TRANSCODE_QUEUE]: transcodeQueue, [PREVIEW_QUEUE]: previewQueue, [STORYBOARD_IMAGE_QUEUE]: storyboardImageQueue, [STORYBOARD_EXPORT_QUEUE]: storyboardExportQueue, ...consumerQueues },
 });
 const outboxWatch = watchOutbox(dbHandle.db);
 
@@ -283,6 +289,7 @@ const workers = [
   videoWorker,
   previewWorker,
   storyboardImageWorker,
+  storyboardExportWorker,
   ...consumerWorkers,
   emailReconcileWorker,
   purgeWorker,
@@ -320,7 +327,7 @@ async function shutdown(signal: string): Promise<void> {
   // cut off, as Docker would do two seconds later, and the next worker finds it stalled and runs it again.
   const isDone = await finishWithin(SHUTDOWN_MS, [
     ...workers.map((worker) => worker.close()),
-    outboxRelay.stop().then(() => Promise.all([transcodeQueue, previewQueue, storyboardImageQueue, ...Object.values(consumerQueues)].map((queue) => queue.close()))),
+    outboxRelay.stop().then(() => Promise.all([transcodeQueue, previewQueue, storyboardImageQueue, storyboardExportQueue, ...Object.values(consumerQueues)].map((queue) => queue.close()))),
   ]);
   if (!isDone) {
     console.error(`[worker] Some jobs were not done after ${SHUTDOWN_MS} ms; they run again after the restart`);

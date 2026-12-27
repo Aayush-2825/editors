@@ -22,7 +22,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, BOARD_A, BOARD_VERSION_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, BOARD_A, BOARD_VERSION_A, EXPORT_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -488,6 +488,9 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/storyboards/:storyboardId/versions`]: { url: `/storyboards/${BOARD_A}/versions` },
   [`POST ${WORKSPACE}/storyboards/:storyboardId/versions`]: { url: `/storyboards/${BOARD_A}/versions`, payload: { label: "New" } },
   [`GET ${WORKSPACE}/storyboards/:storyboardId/comments`]: { url: `/storyboards/${BOARD_A}/comments` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/exports`]: { url: `/storyboards/${BOARD_A}/exports`, payload: { versionId: BOARD_VERSION_A, layout: 4 } },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/shot-list.csv`]: { url: `/storyboards/${BOARD_A}/shot-list.csv` },
+  [`GET ${WORKSPACE}/storyboard-exports/:exportId`]: { url: `/storyboard-exports/${EXPORT_A}` },
   [`POST ${WORKSPACE}/storyboards/:storyboardId/comments`]: { url: `/storyboards/${BOARD_A}/comments`, payload: { body: "Hi" } },
   [`GET ${WORKSPACE}/storyboard-versions/:versionId`]: { url: `/storyboard-versions/${BOARD_VERSION_A}` },
   [`GET ${WORKSPACE}/portal/storyboard-versions/:versionId`]: { url: `/portal/storyboard-versions/${BOARD_VERSION_A}` },
@@ -536,6 +539,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   [`POST ${WORKSPACE}/uploads/:id/complete`]: "one that had started may finish (B7 Q5)",
   [`POST ${WORKSPACE}/uploads/:id/abort`]: "gives its space back",
   [`POST ${WORKSPACE}/projects/:projectId/raw/files/download-links`]: "downloads stay open",
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/exports`]: "taking one's data out stays open",
   [`POST ${WORKSPACE}/billing/invoices`]: "the owner pays",
   [`POST ${WORKSPACE}/billing/storage`]: "the owner pays",
   [`POST ${WORKSPACE}/inbox/:notificationId/read`]: "the reader's own notices",
@@ -764,6 +768,7 @@ describe("in a locked workspace", () => {
         "POST /notifications/read-all": 200,
         "POST /projects/:projectId/raw/files/download-links": 500,
         "POST /references/resolve": 200,
+        "POST /storyboards/:storyboardId/exports": 202,
         "POST /uploads/:id/abort": 200,
         "POST /uploads/:id/complete": 503,
         "POST /uploads/:id/sign": 500,

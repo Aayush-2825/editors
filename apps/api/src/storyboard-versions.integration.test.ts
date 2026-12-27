@@ -331,3 +331,45 @@ describe("what a client and a guest are shown", () => {
     }
   });
 });
+
+describe("taking a board out as a file", () => {
+  const request = (who: Who, boardId: string, body: object) => as(who, "POST", `/storyboards/${boardId}/exports`, body);
+
+  it("asks for a PDF of a published version; only whoever asked reads it", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const other = await published((await board()).boardId);
+    const made = ok(await request("editor", b.boardId, { versionId, layout: 4 }), 202).export;
+    expect(made).toMatchObject({ audience: "internal", status: "pending", layout: 4, url: null });
+    expect(ok(await as("editor", "GET", `/storyboard-exports/${made.id}`)).export.id).toBe(made.id);
+    expect((await as("pm", "GET", `/storyboard-exports/${made.id}`)).statusCode).toBe(404);
+    expect((await request("editor", b.boardId, { versionId: other, layout: 4 })).statusCode).toBe(404);
+    expect((await request("editor", b.boardId, { versionId, layout: 2 })).statusCode).toBe(400);
+    expect((await request("writer", b.boardId, { versionId, layout: 1 })).statusCode).toBe(404);
+  });
+
+  it("gives a client their own copy, while the version is shown and may be downloaded", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const flip = async (path: string, set: object) => ok(await as("pm", "PATCH", `/storyboard-versions/${versionId}/${path}`, { ...set, expectedRowVersion: (await versionRow(versionId)).rowVersion }));
+    const asking = () => request("client", b.boardId, { versionId, layout: 6 });
+    expect((await asking()).statusCode).toBe(404);
+    await flip("visibility", { isClientVisible: true });
+    expect((await asking()).statusCode).toBe(403);
+    await flip("download-access", { clientDownloadEnabled: true });
+    const made = ok(await asking(), 202).export;
+    expect(made.audience).toBe("client");
+    await flip("download-access", { clientDownloadEnabled: false });
+    expect((await as("client", "GET", `/storyboard-exports/${made.id}`)).statusCode).toBe(403);
+  });
+
+  it("lists the live shots with notes as CSV, for the team, with formulas disarmed", async () => {
+    const b = await board(["=SUM(A1)"]);
+    const answer = await as("editor", "GET", `/storyboards/${b.boardId}/shot-list.csv`);
+    expect(answer.statusCode, answer.body).toBe(200);
+    expect(answer.headers["content-type"]).toContain("text/csv");
+    expect(answer.body).toContain("team only");
+    expect(answer.body).not.toContain(",=SUM");
+    expect((await as("client", "GET", `/storyboards/${b.boardId}/shot-list.csv`)).statusCode).toBe(403);
+  });
+});

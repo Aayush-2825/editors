@@ -143,6 +143,10 @@ export const EVENT_CATALOGUE = {
     aggregateType: "storyboard",
     payload: z.strictObject({ workspaceId: id, imageId: id }),
   },
+  "storyboard.export_requested": {
+    aggregateType: "storyboard",
+    payload: z.strictObject({ workspaceId: id, exportId: id }),
+  },
   "version.ready": {
     aggregateType: "version",
     payload: z.strictObject({

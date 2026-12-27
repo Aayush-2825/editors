@@ -22,3 +22,5 @@ export const STORYBOARD_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] 
 export const STORYBOARD_IMAGE_MAX_PIXELS = 50_000_000;
 export const STORYBOARD_IMAGE_DISPLAY_PX = 1600;
 export const STORYBOARD_IMAGE_THUMB_PX = 320;
+/** An export is a copy to take away, not stored work. */
+export const STORYBOARD_EXPORT_HOURS = 24;

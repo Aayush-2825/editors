@@ -33,6 +33,7 @@ import {
   shareLinks,
   storyboardFrames,
   storyboardImages,
+  storyboardExports,
   storyboards,
   storyboardVersions,
   projectContainers,
@@ -92,6 +93,8 @@ export const FRAME_A = "00000000-0000-4000-8000-0000000000e3";
 export const FRAME_B = "00000000-0000-4000-8000-0000000000e4";
 export const BOARD_VERSION_A = "00000000-0000-4000-8000-0000000000e7";
 export const BOARD_VERSION_B = "00000000-0000-4000-8000-0000000000e8";
+export const EXPORT_A = "00000000-0000-4000-8000-0000000000e9";
+export const EXPORT_B = "00000000-0000-4000-8000-0000000000ea";
 export const IMAGE_A = "00000000-0000-4000-8000-0000000000e5";
 export const IMAGE_B = "00000000-0000-4000-8000-0000000000e6";
 export const CONTAINER_A = "00000000-0000-4000-8000-0000000000d1";
@@ -210,6 +213,9 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
   await db.insert(storyboardFrames).values({ id: ws === "a" ? FRAME_A : FRAME_B, workspaceId: ws, storyboardId: board, position: "a0", caption: `${mark} frame` });
   await db.insert(storyboardVersions).values({
     id: ws === "a" ? BOARD_VERSION_A : BOARD_VERSION_B, workspaceId: ws, storyboardId: board, versionNumber: 1, title: `${mark} board`, aspectRatio: "16:9", label: `${mark} draft`, publishedById: userId,
+  });
+  await db.insert(storyboardExports).values({
+    id: ws === "a" ? EXPORT_A : EXPORT_B, workspaceId: ws, storyboardId: board, storyboardVersionId: ws === "a" ? BOARD_VERSION_A : BOARD_VERSION_B, audience: "internal", layout: 4, expiresAt: new Date(Date.now() + 86_400_000),
   });
   await db
     .insert(channels)

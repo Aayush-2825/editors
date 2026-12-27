@@ -20,6 +20,7 @@ import {
   gt,
   isNull,
   not,
+  storyboardExports,
   storyboardFrames,
   storyboardImages,
   storyboards,
@@ -37,7 +38,9 @@ import {
 import {
   REVIEW_OPEN_CODE,
   REVIEW_OPEN_REASON,
+  STORYBOARD_EXPORT_HOURS,
   STORYBOARD_FRAME_LIMIT,
+  type StoryboardExportAudience,
   storageHardStopBytes,
   type CreateFrameInput,
   type CreateStoryboardImageInput,
@@ -487,4 +490,38 @@ export const storyboardCommands = {
       await writeAudit(tx, caller, "storyboard.visibility_changed", storyboard.id, { versionId, [column]: change.value });
       return updated;
     }),
+  /** Asks the worker for a PDF. The caller has been allowed the version for this audience. */
+  requestExport: (
+    repo: ScopedRepository,
+    caller: StoryboardCaller,
+    input: { storyboardId: string; versionId: string; layout: number; audience: StoryboardExportAudience },
+  ) =>
+    repo.transaction(async (tx) => {
+      const { storyboardId, versionId, layout, audience } = input;
+      const [row] = await tx
+        .insert(storyboardExports)
+        .values({
+          id: generateId(),
+          workspaceId: tx.workspaceId,
+          storyboardId,
+          storyboardVersionId: versionId,
+          audience,
+          layout,
+          requestedById: caller.audit.actorUserId,
+          expiresAt: new Date(Date.now() + STORYBOARD_EXPORT_HOURS * 3_600_000),
+        })
+        .returning();
+      await writeAudit(tx, caller, "storyboard.exported", storyboardId, { versionId, exportId: row!.id, audience, format: "pdf" });
+      await appendEvent(tx, {
+        type: "storyboard.export_requested",
+        aggregate: { id: storyboardId, seq: 0 },
+        actor: eventActorOf(caller.audit),
+        payload: { workspaceId: tx.workspaceId, exportId: row!.id },
+      });
+      return row!;
+    }),
+
+  /** The audit row of a shot list taken out as a file. */
+  noteShotList: (repo: ScopedRepository, caller: StoryboardCaller, storyboardId: string) =>
+    repo.transaction((tx) => writeAudit(tx, caller, "storyboard.exported", storyboardId, { format: "csv" })),
 };

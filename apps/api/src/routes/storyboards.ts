@@ -5,13 +5,15 @@
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, clientStoryboardVersionCondition, storyboardViewCondition, toPerm, type PolicyContext } from "@repo/authz";
 import {
-  and, asc, latestShownStoryboardVersion, comments, eq, inArray, isNotNull, isNull, keyset, storyboardFrames, storyboardImages, storyboards, storyboardVersionFrames,
+  and, asc, latestShownStoryboardVersion, comments, eq, inArray, isNotNull, isNull, keyset, gt, scripts, storyboardExports, tasks, storyboardFrames, storyboardImages, storyboards, storyboardVersionFrames,
   storyboardVersions, textId, users, type Database, type ScopedRepository,
 } from "@repo/db";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
 import {
   createFrameSchema,
   createStoryboardCommentSchema,
+  createStoryboardExportSchema,
+  toCsvString,
   frameLinksSchema,
   frameTaskSchema,
   pageQuerySchema,
@@ -73,6 +75,8 @@ async function framesWire(repo: ScopedRepository, frames: readonly FrameRow[], s
   const images = new Map(await Promise.all(rows.map(async (row) => [row.id, await imageWire(row, storage)] as const)));
   return frames.map((frame) => ({ ...toFrameWire(frame), image: (frame.imageId && images.get(frame.imageId)) || null }));
 }
+
+const exportGone = () => new ApiHttpError(404, "EXPORT_NOT_FOUND", "Export not found.");
 
 const toVersionWire = ({ id, storyboardId, versionNumber, title, aspectRatio, label, reviewStatus, isClientVisible, clientDownloadEnabled, publishedById, rowVersion, createdAt }: VersionRow) =>
   ({ id, storyboardId, versionNumber, title, aspectRatio, label, reviewStatus, isClientVisible, clientDownloadEnabled, publishedById, rowVersion, createdAt });
@@ -476,6 +480,92 @@ export function createStoryboardRoutes(deps: StoryboardRoutesDeps): FastifyPlugi
       const version = await outsideStoryboardVersion(authz, versionId, deps.storage);
       if (!version) throw storyboardVersionGone();
       return { version };
+    });
+
+    const exportWire = async ({ id, storyboardId, storyboardVersionId, audience, layout, status, objectKey, expiresAt }: typeof storyboardExports.$inferSelect) => ({
+      id,
+      storyboardId,
+      versionId: storyboardVersionId,
+      audience,
+      layout,
+      status,
+      expiresAt,
+      url: status === "ready" && objectKey && deps.storage ? await deps.storage.presignGetObject(objectKey, getQuantizedPresignTtl()) : null,
+    });
+
+    /**
+     * Whether the caller may take this version of this board out as a file: the team by the board,
+     * a client by the version and its download switch.
+     */
+    async function forExport(request: FastifyRequest, storyboardId: string, versionId: string) {
+      const authz = await requireRequestAuthz(deps, request);
+      const ref = { kind: "storyboard_version", id: versionId } as const;
+      const policy = await authz.load({ storyboardIds: [storyboardId], storyboardVersionIds: [versionId] });
+      const forClient = authz.actor.kind === "client";
+      if (!forClient) authz.assert(policy, { kind: "workspace", id: authz.repo.workspaceId }, "view_studio");
+      const view = authorize(policy, ref, "view");
+      if (!view.allow) throw view.status === 404 ? storyboardVersionGone() : new AuthzDeniedError(view);
+      if (policy.storyboardVersions.get(versionId)!.storyboardId !== storyboardId) throw storyboardVersionGone();
+      if (forClient) authz.assert(policy, ref, "download");
+      else authz.assert(policy, { kind: "storyboard", id: storyboardId }, "export");
+      const caller: StoryboardCaller = {
+        actor: authz.actor,
+        audit: { actorUserId: actorUserId(authz.actor)!, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+      };
+      return { authz, repo: authz.repo, caller, forClient };
+    }
+
+    app.post("/api/v1/workspace/storyboards/:storyboardId/exports", { schema: { params: boardParams, body: createStoryboardExportSchema } }, async (request, reply) => {
+      const { storyboardId } = request.params;
+      const { versionId, layout, audience } = request.body;
+      const { repo, caller, forClient } = await forExport(request, storyboardId, versionId);
+      const made = await storyboardCommands.requestExport(repo, caller, { storyboardId, versionId, layout, audience: forClient ? "client" : (audience ?? "internal") });
+      return reply.status(202).send({ export: await exportWire(made) });
+    });
+
+    // Only whoever asked for it, and only while they could still ask.
+    app.get("/api/v1/workspace/storyboard-exports/:exportId", { schema: { params: z.object({ exportId: z.string().min(1) }) } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      await authz.authorize({ kind: "workspace", id: authz.repo.workspaceId }, "view");
+      const [row] = await authz.repo
+        .select()
+        .from(storyboardExports)
+        .where(and(eq(storyboardExports.id, request.params.exportId), eq(storyboardExports.requestedById, actorUserId(authz.actor)!), gt(storyboardExports.expiresAt, new Date())));
+      if (!row) throw exportGone();
+      await forExport(request, row.storyboardId, row.storyboardVersionId);
+      return { export: await exportWire(row) };
+    });
+
+    // The live frames as a shot list, the team's alone: it carries the notes.
+    app.get("/api/v1/workspace/storyboards/:storyboardId/shot-list.csv", { schema: { params: boardParams } }, async (request, reply) => {
+      const { storyboardId } = request.params;
+      const { authz, repo, caller } = await forBoard(request, storyboardId, "export");
+      const rows = await repo
+        .select({ frame: storyboardFrames, taskTitle: tasks.title, scriptTitle: scripts.title })
+        .from(storyboardFrames)
+        .leftJoin(tasks, eq(tasks.id, storyboardFrames.taskId))
+        .leftJoin(scripts, eq(scripts.id, storyboardFrames.scriptId))
+        .where(and(eq(storyboardFrames.storyboardId, storyboardId), isNull(storyboardFrames.deletedAt)))
+        .orderBy(asc(storyboardFrames.position), asc(textId(storyboardFrames.id)));
+      // A linked script or task is named only to someone who may open it.
+      const policy = await authz.load({
+        scriptIds: rows.flatMap((row) => row.frame.scriptId ?? []),
+        taskIds: rows.flatMap((row) => row.frame.taskId ?? []),
+      });
+      const named = (kind: "script" | "task", id: string | null, title: string | null) => (id && authorize(policy, { kind, id }, "view").allow ? (title ?? "") : "");
+      await storyboardCommands.noteShotList(repo, caller, storyboardId);
+      const csv = toCsvString(
+        ["Shot", "Caption", "Duration (s)", "Script", "Task", "Notes"],
+        rows.map(({ frame, taskTitle, scriptTitle }) => [
+          frame.shotNumber,
+          frame.caption,
+          frame.durationMs === null ? "" : frame.durationMs / 1000,
+          named("script", frame.scriptId, scriptTitle),
+          named("task", frame.taskId, taskTitle),
+          frame.notes,
+        ]),
+      );
+      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", 'attachment; filename="shot-list.csv"').header("cache-control", "private, no-store").send(csv);
     });
   };
 }
