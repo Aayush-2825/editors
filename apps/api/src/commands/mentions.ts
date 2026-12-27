@@ -4,7 +4,7 @@
  * a row that says who to tell.
  */
 import { loadMentionCandidates, MEMBER_ROLES, shownName, type Actor, type MentionAuthor, type MentionSubject } from "@repo/authz";
-import { and, asc, commentMentions, comments, eq, inArray, users, workspaceMembers, type ScopedRepository } from "@repo/db";
+import { and, asc, commentMentions, comments, eq, inArray, notifications, users, workspaceMembers, type ScopedRepository } from "@repo/db";
 import { MENTION_CANDIDATES_LIMIT, type CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 
@@ -118,6 +118,10 @@ export async function mentionsForAudience(
     const gone = mentions.filter((one) => !stay.has(one.userId)).map((one) => one.userId);
     if (gone.length === 0) continue;
     await tx.delete(commentMentions).where(and(eq(commentMentions.commentId, commentId), inArray(commentMentions.userId, gone)));
+    // With their Inbox items, which hold the words.
+    await tx
+      .delete(notifications)
+      .where(and(eq(notifications.targetType, "comment"), eq(notifications.targetId, commentId), eq(notifications.type, "mention"), inArray(notifications.userId, gone)));
     const [row] = await tx.select({ text: comments.plainText }).from(comments).where(eq(comments.id, commentId)).limit(1);
     await tx.update(comments).set({ body: mentionDoc(row!.text, mentions.filter((one) => stay.has(one.userId))) }).where(eq(comments.id, commentId));
   }

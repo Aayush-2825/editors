@@ -37,6 +37,8 @@ export interface Destination {
   readonly queue: string;
   readonly jobName: string;
   readonly jobId: (event: RouteEvent) => string;
+  /** The job waits this long before a consumer takes it. */
+  readonly delayMs?: number;
   /** The job data; defaults to the whole event. */
   readonly data?: (event: RouteEvent) => Record<string, unknown>;
 }
@@ -46,6 +48,9 @@ export const eventJobId = (event: Pick<RouteEvent, "id">) => `evt-${event.id}`;
 const toQueue = (queue: string, jobName: string): Destination => ({ queue, jobName, jobId: eventJobId });
 const inbox = toQueue(INBOX_QUEUE, "inbox");
 const email = toQueue(EMAIL_QUEUE, "email");
+
+/** A mention is mailed only if its Inbox item is still unread after this (CONVERSATIONS-PLAN §6). */
+export const MENTION_EMAIL_DELAY_MS = 10 * 60_000;
 
 export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
   "version.transcode_requested": [
@@ -81,6 +86,7 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
   "workspace.storage_level_raised": [inbox, email],
   "task.assigned": [inbox, email],
   "comment.created": [inbox, email],
+  "comment.mentioned": [inbox, { ...email, delayMs: MENTION_EMAIL_DELAY_MS }],
   "chat.message_created": [inbox, email],
   "raw.assigned": [inbox],
   "billing.payment_confirmed": [inbox],

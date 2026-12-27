@@ -45,7 +45,7 @@ export interface OutboxStore {
 
 /** The part of a BullMQ `Queue` the relay uses. */
 export interface RelayQueue {
-  add(name: string, data: Record<string, unknown>, options: { jobId: string }): Promise<unknown>;
+  add(name: string, data: Record<string, unknown>, options: { jobId: string; delay?: number }): Promise<unknown>;
 }
 
 export interface RelayOptions {
@@ -129,7 +129,8 @@ export async function relayOutboxOnce(options: RelayOptions): Promise<RelayPassR
         const queue = options.queue(destination.queue);
         if (!queue) throw new Error(`no queue ${destination.queue}`);
         const data = destination.data ? destination.data(route) : eventEnvelope(event, checked.payload);
-        await queue.add(destination.jobName, data, { jobId: destination.jobId(route) });
+        const delay = destination.delayMs === undefined ? {} : { delay: destination.delayMs };
+        await queue.add(destination.jobName, data, { jobId: destination.jobId(route), ...delay });
       }
       published.push(event.id);
     } catch (error) {

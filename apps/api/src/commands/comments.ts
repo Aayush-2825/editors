@@ -246,13 +246,22 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       .returning();
 
     if (people.length > 0) await tx.insert(commentMentions).values(people.map(({ userId }) => ({ workspaceId: tx.workspaceId, commentId: comment!.id, userId })));
-    if (subject.kind === "version" && !(input as VersionComment).silent) await announce(tx, comment!, author);
+    const mentionedUserIds = people.map(({ userId }) => userId);
+    if (subject.kind === "version" && !(input as VersionComment).silent) await announce(tx, comment!, author, mentionedUserIds);
+    if (mentionedUserIds.length > 0 && author.kind !== "guest") {
+      await appendEvent(tx, {
+        type: "comment.mentioned",
+        aggregate: { id: comment!.id, seq: 0 },
+        actor: { kind: author.kind === "client" ? "client" : "member", id: author.userId },
+        payload: { commentId: comment!.id, mentionedUserIds },
+      });
+    }
     return { comment: comment!, mentions: people };
   });
 }
 
-/** Tells the outbox. A guest's comment and one on a task or a script notify nobody yet, so they have no event. */
-async function announce(tx: ScopedRepository, comment: typeof comments.$inferSelect, author: CommentAuthor): Promise<void> {
+/** Tells the outbox. A guest's comment and one on a task or a script notify nobody this way, so they have no event. */
+async function announce(tx: ScopedRepository, comment: typeof comments.$inferSelect, author: CommentAuthor, mentionedUserIds: string[]): Promise<void> {
   if (author.kind === "guest" || comment.versionId === null) return;
   const [video] = await tx
     .select({ id: deliverables.id, projectId: deliverables.projectId })
@@ -271,6 +280,7 @@ async function announce(tx: ScopedRepository, comment: typeof comments.$inferSel
       projectId: video!.projectId,
       audience: comment.audience,
       parentId: comment.parentId,
+      ...(mentionedUserIds.length > 0 ? { mentionedUserIds } : {}),
     },
   });
 }
