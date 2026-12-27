@@ -9,10 +9,8 @@ import { CLIENT_REVIEW_STATUS } from "@/lib/review-status";
 import { useCopy } from "@/lib/use-copy";
 import { fetchAll } from "@/lib/use-cursor-list";
 
-/** The scripts a client may open, each at its newest shown version. Nothing where there is none. */
-export function PortalScripts() {
-  const { errorCopy } = useCopy();
-  const read = useQuery({
+export function usePortalScripts() {
+  return useQuery({
     queryKey: ["portal", "scripts"],
     queryFn: async () =>
       (
@@ -23,6 +21,12 @@ export function PortalScripts() {
       ).items,
     staleTime: 0,
   });
+}
+
+/** The scripts a client may open, each at its newest shown version. Nothing where there is none. */
+export function PortalScripts() {
+  const { errorCopy } = useCopy();
+  const read = usePortalScripts();
   if (read.error) return <ErrorState flat message={errorCopy(read.error, "Your scripts could not be loaded.")} onRetry={() => void read.refetch()} />;
   if (!read.data?.length) return null;
   return (

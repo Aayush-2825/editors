@@ -9,7 +9,7 @@ import { unnamed } from "./names";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
-  api: { getPortalContext: vi.fn(), getPortalHierarchy: vi.fn(), getMe: vi.fn() },
+  api: { getPortalContext: vi.fn(), getPortalHierarchy: vi.fn(), getMe: vi.fn(), listPortalScripts: vi.fn() },
   hasActiveSession: vi.fn(),
 }));
 vi.mock("@/lib/api-client", async (importOriginal) => {
@@ -80,6 +80,7 @@ beforeEach(() => {
   mocks.hasActiveSession.mockResolvedValue(true);
   api.getMe.mockResolvedValue({ user: { name: "Nadia", email: "n@x.test" } });
   api.getPortalHierarchy.mockResolvedValue(TREE);
+  api.listPortalScripts.mockResolvedValue({ scripts: [], nextCursor: null });
 });
 afterEach(cleanup);
 
@@ -103,9 +104,20 @@ describe("what waits for the client", () => {
 
   it("has one primary action, and none when nothing waits", async () => {
     await mount([{ id: "a", status: "in_preparation" }]);
-    expect(screen.getByRole("heading", { name: "You're all caught up" })).toBeDefined();
+    expect(await screen.findByRole("heading", { name: "You're all caught up" })).toBeDefined();
     expect(screen.queryByRole("link", { name: "Watch & review" })).toBeNull();
   });
+});
+
+it("does not say there is nothing to do while a script is in review", async () => {
+  api.listPortalScripts.mockResolvedValue({
+    scripts: [{ id: "s-v1", title: "Pilot", project: null, versionNumber: 1, reviewStatus: "awaiting_review", publishedAt: "2026-12-22T10:00:00Z" }],
+    nextCursor: null,
+  });
+  await mount([{ id: "a", status: "in_preparation" }]);
+  expect(await screen.findByRole("heading", { name: "A script is in review" })).toBeDefined();
+  expect(screen.queryByRole("heading", { name: "You're all caught up" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Read the script" }).getAttribute("href")).toBe("/portal/scripts/s-v1");
 });
 
 it("gives every control of the page a name", async () => {
