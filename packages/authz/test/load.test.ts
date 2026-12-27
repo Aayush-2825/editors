@@ -540,7 +540,7 @@ describe("changes are picked up", () => {
       const ref = { kind: "comment", id: "c-task" } as const;
       const ctx = await loadPolicyContext(repo, await actorOf(IDS.pm), { commentIds: ["c-task", "c-client"] });
       expect(ctx.comments.get("c-task")).toEqual({
-        id: "c-task", versionId: null, taskId: "t-1", scriptId: null, storyboardId: null, storyboardVersionId: null, scriptVersionId: null, audience: "internal", authorUserId: IDS.pm, guestIdentityId: null, deleted: false,
+        id: "c-task", versionId: null, taskId: "t-1", scriptId: null, storyboardId: null, storyboardVersionId: null, scriptVersionId: null, audience: "internal", authorUserId: IDS.pm, guestIdentityId: null, deleted: false, canvasProjectId: null, canvasPublicationId: null,
       });
       expect(ctx.comments.get("c-client")).toMatchObject({ versionId: "v-1", taskId: null });
       expect([...ctx.versions.keys()]).toEqual(["v-1"]);
