@@ -20,6 +20,7 @@ export async function inOrder<A, B>(
       | "workspace_members"
       | "project_access_requests"
       | "project_files"
+      | "scripts"
       | "share_links"
       | "tasks"
       | "versions"

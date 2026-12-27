@@ -13,7 +13,7 @@ import {
   payoutRequests,
   projectMemberAssignments,
   projects,
-  scriptComments,
+  comments,
   scripts,
   scriptVersions,
   studioGuides,
@@ -375,7 +375,7 @@ describe("chat and scripts stay inside the caller's projects", () => {
       expect(await ids(who, "/channels", "channels")).not.toContain("channel-other");
       expect(await ids(who, "/scripts", "scripts")).not.toContain("script-other");
       expect((await as(who, "GET", "/channels/channel-other/messages")).statusCode).toBe(403);
-      expect((await as(who, "GET", "/scripts/script-other")).statusCode).toBe(403);
+      expect((await as(who, "GET", "/scripts/script-other")).statusCode).toBe(404);
     }
     expect(await ids("pm", "/channels", "channels")).toContain("channel-other");
     expect(await ids("pm", "/scripts", "scripts")).toContain("script-other");
@@ -389,15 +389,18 @@ describe("chat and scripts stay inside the caller's projects", () => {
       workspaceId: "a",
       scriptId: "script-other",
       versionNumber: 1,
+      title: "Other",
       label: "v1",
     });
-    await db.insert(scriptComments).values({
+    await db.insert(comments).values({
       id: "comment-other",
       workspaceId: "a",
       scriptId: "script-other",
-      blockId: "b1",
+      scriptBlockId: "b1",
       authorUserId: owner!.id,
-      body: "Hello",
+      body: {},
+      plainText: "Hello",
+      audience: "internal",
     });
     const base = "/scripts/script-other";
     const writes: [Who, Method, string, object?][] = [
@@ -408,11 +411,11 @@ describe("chat and scripts stay inside the caller's projects", () => {
       ["editor", "PATCH", `${base}/comments/comment-other/resolve`],
     ];
     for (const [who, method, url, body] of writes) {
-      expect((await as(who, method, url, body)).statusCode, `${who} ${method} ${url}`).toBe(403);
+      expect((await as(who, method, url, body)).statusCode, `${who} ${method} ${url}`).toBe(404);
     }
     const [row] = await db.select().from(scripts).where(eq(scripts.id, "script-other"));
     expect(row!.title).toBe("Elsewhere");
-    // Not-found still answers 404 before the row rule.
+    // One that never was answers the same.
     expect((await as("scriptwriter", "PATCH", "/scripts/nope", { title: "x" })).statusCode).toBe(404);
     // A caller who may open it still writes.
     expect((await as("pm", "PATCH", base, { title: "Renamed" })).statusCode).toBe(200);
@@ -451,26 +454,26 @@ describe("chat and scripts stay inside the caller's projects", () => {
         expect(answer.statusCode, answer.body).toBeLessThan(300);
         expect(answer.body).not.toContain("yjsState");
       }
+      // What each of the six answers holds, by name: a new column is not in it by itself.
+      const SCRIPT = [
+        "allowedUserIds", "approvalStatus", "archivedAt", "convertedProjectId", "createdAt", "createdByUserId", "hook", "id", "plainText", "productionStatus", "projectId",
+        "rowVersion", "targetDurationSeconds", "targetPlatform", "title", "updatedAt", "visibility", "workspaceId",
+      ];
+      const VERSION = ["createdAt", "createdByUserId", "id", "label", "plainText", "reason", "scriptId", "versionNumber", "workspaceId"];
+      const keys = (value: unknown) => Object.keys(value as object).sort();
+      type Body = { script: object; version: object; scripts: object[]; versions: object[] };
+      const [made, copied, renamed, reviewed, list, one] = answers.map((answer) => answer.json() as Body);
+      for (const body of [made!, renamed!, reviewed!]) expect([keys(body), keys(body.script)]).toEqual([["script"], SCRIPT]);
+      expect([keys(copied), keys(copied!.version)]).toEqual([["strippedBlockCount", "version"], VERSION]);
+      expect(keys(list)).toEqual(["_perm", "scripts"]);
+      expect(list!.scripts.length).toBeGreaterThan(0);
+      for (const row of list!.scripts) expect(keys(row)).toEqual(SCRIPT);
+      expect([keys(one), keys(one!.script)]).toEqual([["_perm", "approvals", "comments", "script", "versions"], ["_perm", ...SCRIPT]]);
+      expect(one!.versions.length).toBeGreaterThan(0);
+      for (const row of one!.versions) expect(keys(row)).toEqual(VERSION);
       const id = (answers[1]!.json() as { version: { id: string } }).version.id;
       const [version] = await handle.db.select().from(scriptVersions).where(eq(scriptVersions.id, id));
       expect({ yjsState: version!.yjsState, plainText: version!.plainText }).toEqual(STORED);
-    });
-
-    it("refuses a restore with 409 until it can go through the live document, and changes nothing", async () => {
-      const made = await as("scriptwriter", "POST", "/scripts/script-a/versions", { label: "Before" });
-      const { id } = (made.json() as { version: { id: string } }).version;
-      const later = { yjsState: "BQYHCA==", plainText: "Written since" };
-      await handle.db.update(scripts).set(later).where(eq(scripts.id, "script-a"));
-      const res = await as("scriptwriter", "POST", `/scripts/script-a/versions/${id}/restore`);
-      expect(res.statusCode).toBe(409);
-      expect(res.json()).toMatchObject({
-        code: "RESTORE_UNAVAILABLE",
-        message: "Restoring a version is not available yet. The script was not changed.",
-      });
-      expect(await content()).toEqual({ ...later, title: "Pilot" });
-      // Who may ask, and whether the version exists, are still answered first.
-      expect((await as("editor", "POST", `/scripts/script-a/versions/${id}/restore`)).statusCode).toBe(403);
-      expect((await as("scriptwriter", "POST", "/scripts/script-a/versions/nope/restore")).statusCode).toBe(404);
     });
   });
 

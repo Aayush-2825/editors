@@ -1,6 +1,6 @@
 import { ALLOW, deny, type Decision } from "../actions.js";
 import { isManager, type ClientActor, type GuestActor, type MemberActor } from "../actor.js";
-import type { DeletedFacts, DeliverableFacts, PolicyContext, ShareLinkFacts } from "../policy-context.js";
+import type { DeletedFacts, DeliverableFacts, PolicyContext, ScriptFacts, ShareLinkFacts } from "../policy-context.js";
 import type { Target } from "./target.js";
 
 /**
@@ -19,6 +19,9 @@ import type { Target } from "./target.js";
  * - Raw footage is for staff only (FH §9): everything in a project they are
  *   assigned to; with only a task there, what is assigned to them and below it.
  *   Hidden is `not_found` here too.
+ * - A script is seen by who its own `visibility` names (SCRIPTS-V2 §3). A client or
+ *   guest sees only its published, client-visible versions, never the script: every
+ *   other answer is `not_found`, so none tells that there is one.
  */
 export function visibility(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
@@ -75,6 +78,7 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
       : deny("visibility");
   }
   if (isManager(actor) || ctx.memberProjectIds === null) return ALLOW;
+  if (target.script) return seesScript(ctx, actor, target.script) ? ALLOW : deny("not_found");
   if (target.raw) {
     const { projectId, assigned } = target.raw;
     if (ctx.memberProjectIds.has(projectId)) return ALLOW;
@@ -84,6 +88,33 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
   if (target.container) return target.container.leadsToWork ? ALLOW : deny("not_found");
   if (target.project && ctx.memberProjectIds.has(target.project.id)) return ALLOW;
   return taskScoped(ctx, target) ? ALLOW : deny("not_member");
+}
+
+/** An editor or scriptwriter. `scriptViewCondition` is the same rule for lists. */
+function seesScript(ctx: PolicyContext, actor: MemberActor, script: ScriptFacts): boolean {
+  if (script.createdById === actor.userId) return true;
+  switch (script.visibility) {
+    case "workspace":
+      return true;
+    // Assigned to the project: a task there does not open it.
+    case "project":
+      return script.projectId !== null && (ctx.memberProjectIds?.has(script.projectId) ?? false);
+    case "restricted":
+      return script.isMember;
+  }
+}
+
+/** What of a script anyone outside may see; whether it reached them at all is the caller's question. */
+function outsideScriptVisibility({ ref, script, scriptVersion, request, comment }: Target): Decision {
+  const shown =
+    script !== undefined &&
+    !script.isArchived &&
+    scriptVersion !== undefined &&
+    scriptVersion.published &&
+    scriptVersion.isClientVisible &&
+    (ref.kind !== "review_request" || request?.stage === "client") &&
+    (comment === undefined || comment.audience === "client");
+  return shown ? ALLOW : deny("not_found");
 }
 
 /**
@@ -111,6 +142,12 @@ function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target
   if (kind === "task" || kind === "payout_request" || kind === "share_link" || kind === "member") {
     return deny("visibility");
   }
+  if (target.script) {
+    const { project } = target;
+    const granted = project !== undefined && (ctx.memberProjectIds?.has(project.id) ?? false);
+    if (!granted || (project.clientId !== null && project.clientId !== actor.clientId)) return deny("not_found");
+    return outsideScriptVisibility(target);
+  }
   if (target.container) {
     const own = target.container.clientId === actor.clientId;
     return own && target.container.leadsToWork ? ALLOW : deny("not_found");
@@ -130,6 +167,9 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
   if (kind === "task" || kind === "payout_request" || kind === "member") return deny("visibility");
   if (kind === "project_container" || target.raw) return deny("not_found");
   if (kind === "share_link") return target.shareLink?.id === link.id ? ALLOW : deny("not_found");
+  if (target.script) {
+    return link.scopeType === "script" && link.scriptId === target.script.id ? outsideScriptVisibility(target) : deny("not_found");
+  }
   if (kind === "project") {
     return target.project && link.projectId === target.project.id ? ALLOW : deny("visibility");
   }
@@ -165,5 +205,8 @@ export function inLinkScope(
       return link.projectId === deliverable.projectId;
     case "folder":
       return link.projectId === deliverable.projectId && link.folderName === deliverable.folderName;
+    // A script's link opens that script and no video.
+    case "script":
+      return false;
   }
 }

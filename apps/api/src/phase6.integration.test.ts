@@ -75,6 +75,12 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
       rateLimitMax: 1000,
       sendEmail: async () => undefined,
       logger: false,
+      // No live server runs here; `script-live.ts` in apps/realtime has its own suites.
+      liveScripts: {
+        read: async () => ({ yjsState: "", plainText: "What everyone has", content: [] }),
+        restore: async () => undefined,
+        accessChanged: async () => undefined,
+      },
     });
 
     await dbHandle.db.insert(users).values({
@@ -327,7 +333,7 @@ describe("apps/api Phase 6 + Auth Handoff + Discord Chat RBAC integration tests"
       url: `/api/v1/workspace/scripts/${scriptId}`,
       headers: { host: `${workspaceSlug}.localhost:4000`, cookie: editorCookies },
     });
-    expect(edGet.statusCode).toBe(403);
+    expect(edGet.statusCode).toBe(404);
 
     // Scriptwriter creates version snapshot, but cannot approve or convert
     const verRes = await app.inject({

@@ -12,10 +12,17 @@
  *   rooms: a project's chat is a channel, and its room is `ws:{ws}:channel:{id}`.)
  *
  * - a workspace's status changed: `onWorkspaceStatus` reads what it is now.
+ * - who may open a script changed: `onScriptAccess` asks for each who has it open.
  *
  * Evicting twice is harmless, so a duplicate message needs no bookkeeping.
  */
-import { accessChangedEventSchema, REALTIME_ACCESS_CHANNEL, workspaceStatusMessageSchema, type AccessChangedEvent } from "@repo/shared";
+import {
+  accessChangedEventSchema,
+  REALTIME_ACCESS_CHANNEL,
+  scriptAccessMessageSchema,
+  workspaceStatusMessageSchema,
+  type AccessChangedEvent,
+} from "@repo/shared";
 import type { Redis } from "ioredis";
 import type { Server } from "socket.io";
 
@@ -33,6 +40,8 @@ export interface AccessEvictionOptions {
   readonly afterChange?: (event: AccessChangedEvent) => Promise<void> | void;
   /** The workspace was locked, unlocked or suspended. */
   readonly onWorkspaceStatus?: (workspaceId: string) => Promise<void>;
+  /** Who may open or edit a script changed. */
+  readonly onScriptAccess?: (workspaceId: string, scriptId: string) => Promise<void>;
 }
 
 /** Applies one change to this node's sockets. Returns how many sockets it touched. */
@@ -71,6 +80,14 @@ export async function startAccessEviction(options: AccessEvictionOptions): Promi
       const { workspaceId } = status.data;
       options.onWorkspaceStatus?.(workspaceId).catch((error: unknown) =>
         log(`[realtime] Could not apply the status of workspace ${workspaceId}: ${error instanceof Error ? error.message : String(error)}`),
+      );
+      return;
+    }
+    const script = scriptAccessMessageSchema.safeParse(json);
+    if (script.success) {
+      const { workspaceId, scriptId } = script.data;
+      options.onScriptAccess?.(workspaceId, scriptId).catch((error: unknown) =>
+        log(`[realtime] Could not check who has script ${scriptId} open: ${error instanceof Error ? error.message : String(error)}`),
       );
       return;
     }

@@ -6,7 +6,7 @@ import {
   type WorkspaceRole,
   type WorkspaceStatus,
 } from "@repo/shared";
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { rawDatabase, type Database } from "./handle.js";
 import {
@@ -14,6 +14,8 @@ import {
   auditLogs,
   clientProjectAccess,
   consentRecords,
+  scripts,
+  scriptVersions,
   sessions,
   twoFactor,
   users,
@@ -175,6 +177,38 @@ export async function writeAuditLog(
     metadata: input.metadata ?? {},
   });
   return id;
+}
+
+/**
+ * One more version of a script, under the next number. Locks the script's row to the end of the
+ * transaction, so that two at once are numbered one after the other, and keeps what the script is
+ * called at that moment. Null when the script is gone.
+ */
+export async function insertScriptVersion(
+  tx: ScopedRepository,
+  input: Pick<typeof scriptVersions.$inferInsert, "scriptId" | "label" | "reason" | "yjsState" | "plainText" | "content" | "createdByUserId">,
+): Promise<typeof scriptVersions.$inferSelect | null> {
+  const [script] = await tx.select({ id: scripts.id, title: scripts.title }).from(scripts).where(and(eq(scripts.id, input.scriptId), isNull(scripts.deletedAt))).for("update");
+  if (!script) return null;
+  const [last] = await tx
+    .select({ versionNumber: scriptVersions.versionNumber })
+    .from(scriptVersions)
+    .where(eq(scriptVersions.scriptId, script.id))
+    .orderBy(desc(scriptVersions.versionNumber))
+    .limit(1);
+  const [created] = await tx
+    .insert(scriptVersions)
+    .values({
+      ...input,
+      id: generateId(),
+      workspaceId: tx.workspaceId,
+      versionNumber: (last?.versionNumber ?? 0) + 1,
+      title: script.title,
+      // Under the lock, so that the order in time is the order of the numbers; `now()` is when the transaction began.
+      createdAt: new Date(),
+    })
+    .returning();
+  return created!;
 }
 
 /**

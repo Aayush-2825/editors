@@ -64,6 +64,8 @@ const REF_KEYS = {
   task: "taskIds",
   deliverable: "deliverableIds",
   version: "versionIds",
+  script: "scriptIds",
+  script_version: "scriptVersionIds",
   comment: "commentIds",
   review_request: "requestIds",
   share_link: "shareLinkIds",

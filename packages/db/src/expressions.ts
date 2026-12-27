@@ -19,6 +19,9 @@ import {
   projectFiles,
   projects,
   reviewRequests,
+  scriptMembers,
+  scripts,
+  scriptVersions,
   tasks,
   users,
   versions,
@@ -145,6 +148,35 @@ export function inLiveProject(projectId: AnyColumn): SQL {
   return sql`(select ${projects.deletedAt} from ${projects} where ${projects.id} = ${projectId}) is null`;
 }
 
+/** The outer `scripts` row is shared with this person by name; for nobody, false. */
+export function scriptSharedWith(userId: string | null): SQL<boolean> {
+  if (userId === null) return sql<boolean>`false`;
+  return sql<boolean>`exists (select 1 from ${scriptMembers} where ${scriptMembers.workspaceId} = ${scripts.workspaceId}
+    and ${scriptMembers.scriptId} = ${scripts.id} and ${scriptMembers.userId} = ${userId})`;
+}
+
+/**
+ * A review was ever asked for of a version of the outer `scripts` row. In a `where`, or in a query
+ * that joins: a column list of one table alone is written without the table's name, and `id` would
+ * be the inner row's.
+ */
+export function scriptWasReviewed(): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from ${reviewRequests} where ${reviewRequests.workspaceId} = ${scripts.workspaceId}
+    and ${reviewRequests.scriptId} = ${scripts.id})`;
+}
+
+/** The `script_versions` row was published: a person did it and its content is fixed. Else it is a snapshot. */
+export function publishedScriptVersion(): SQL<boolean> {
+  return sql<boolean>`(${scriptVersions.reason} = 'manual' and ${scriptVersions.content} is not null) is true`;
+}
+
+/** The outer `script_versions` row is the newest of its script that is shown to clients. */
+export function latestShownScriptVersion(): SQL<boolean> {
+  return sql<boolean>`(${scriptVersions.isClientVisible} and ${publishedScriptVersion()} and not exists (select 1 from ${scriptVersions} later
+    where later.workspace_id = ${scriptVersions.workspaceId} and later.script_id = ${scriptVersions.scriptId} and later.version_number > ${scriptVersions.versionNumber}
+    and later.is_client_visible and later.reason = 'manual' and later.content is not null))`;
+}
+
 /**
  * An id as text in byte order: one keyset over rows of several tables, whose ids
  * are of different types, compares and merges them the same way.
@@ -157,7 +189,9 @@ export function textId(column: AnyColumn): AnyColumn {
 export function linkTargetIsLive(): SQL {
   return sql`${inLiveProject(shareLinks.projectId)} and not exists (select 1 from ${deliverables}
     where ${deliverables.id} = ${shareLinks.deliverableId}
-    and (${deliverables.deletedAt} is not null or not (${inLiveProject(deliverables.projectId)})))`;
+    and (${deliverables.deletedAt} is not null or not (${inLiveProject(deliverables.projectId)})))
+    and not exists (select 1 from ${scripts} where ${scripts.id} = ${shareLinks.scriptId}
+    and (${scripts.deletedAt} is not null or not (${inLiveProject(scripts.projectId)})))`;
 }
 
 /**
@@ -173,8 +207,17 @@ export const videoStatus: SQL<EditedStatus> = sql<EditedStatus>`case when ${deli
 
 /** The project of the outer `deliverables` row is live, and has no client or is this client's. */
 export function deliverableProjectOpenToClient(clientId: string): SQL {
-  return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${deliverables.workspaceId}
-    and ${projects.id} = ${deliverables.projectId}
+  return projectOpenToClient(deliverables, clientId);
+}
+
+/** The same of the outer `scripts` row; one without a project is open to no client. */
+export function scriptProjectOpenToClient(clientId: string): SQL {
+  return projectOpenToClient(scripts, clientId);
+}
+
+function projectOpenToClient(of: typeof deliverables | typeof scripts, clientId: string): SQL {
+  return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${of.workspaceId}
+    and ${projects.id} = ${of.projectId}
     and ${projects.deletedAt} is null and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
 }
 

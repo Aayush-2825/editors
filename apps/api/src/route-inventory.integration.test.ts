@@ -72,6 +72,7 @@ const PUBLIC = [
   `GET ${SHARE}/hls/:versionId/master.m3u8`,
   `GET ${SHARE}/hls/:versionId/:variantName`,
   `POST ${SHARE}/versions/:versionId/comments`,
+  `POST ${SHARE}/script-versions/:versionId/comments`,
   // A guest decision needs the code entered in this session (D10).
   `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
@@ -125,6 +126,7 @@ const GONE = {
 const TENANT: Record<string, { url: string; payload?: object }> = {
   // Reviews, comments and share links.
   [`GET ${WORKSPACE}/portal`]: { url: "/portal" },
+  [`GET ${WORKSPACE}/portal/scripts`]: { url: "/portal/scripts" },
   [`GET ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks" },
   [`PUT ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks", payload: { lens: "list" } },
   [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
@@ -457,6 +459,28 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`POST ${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: {
     url: "/scripts/script-a/versions/script-version-a/restore",
   },
+  [`DELETE ${WORKSPACE}/scripts/:scriptId`]: { url: "/scripts/script-a?expectedRowVersion=0" },
+  [`PUT ${WORKSPACE}/scripts/:scriptId/access`]: {
+    url: "/scripts/script-a/access",
+    payload: { visibility: "workspace", userIds: [], expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/scripts/:scriptId/archive`]: { url: "/scripts/script-a/archive", payload: { expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/scripts/:scriptId/unarchive`]: { url: "/scripts/script-a/unarchive", payload: { expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/scripts/:scriptId/versions`]: { url: "/scripts/script-a/versions" },
+  [`POST ${WORKSPACE}/references/resolve`]: { url: "/references/resolve", payload: { refs: [{ kind: "script", id: "script-a" }] } },
+  [`GET ${WORKSPACE}/script-versions/:versionId`]: { url: "/script-versions/script-version-a" },
+  [`GET ${WORKSPACE}/script-versions/:versionId/comments`]: { url: "/script-versions/script-version-a/comments" },
+  [`POST ${WORKSPACE}/script-versions/:versionId/comments`]: { url: "/script-versions/script-version-a/comments", payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/script-versions/:versionId/reviewer-candidates`]: { url: "/script-versions/script-version-a/reviewer-candidates?stage=internal" },
+  [`PATCH ${WORKSPACE}/script-versions/:versionId/visibility`]: {
+    url: "/script-versions/script-version-a/visibility",
+    payload: { isClientVisible: true, expectedRowVersion: 0 },
+  },
+  [`POST ${WORKSPACE}/script-versions/:versionId/review-requests`]: {
+    url: "/script-versions/script-version-a/review-requests",
+    payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
+  },
+  [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: { url: "/script-versions/script-version-a/diff?against=script-version-a" },
   [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
   [`POST ${WORKSPACE}/guides`]: { url: "/guides", payload: { title: "New" } },
   [`PATCH ${WORKSPACE}/guides/:guideId`]: { url: "/guides/guide-a", payload: { title: "Taken" } },
@@ -489,6 +513,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   [`POST ${WORKSPACE}/notifications/:notificationId/read`]: "the reader's own notices",
   [`POST ${WORKSPACE}/notifications/read-all`]: "the reader's own notices",
   [`PATCH ${WORKSPACE}/notification-preferences`]: "the reader's own notices",
+  [`POST ${WORKSPACE}/references/resolve`]: "only reads; a POST for the length of its list",
   [`POST ${WORKSPACE}/channels/:channelId/read`]: "the reader's own mark",
   [`POST ${WORKSPACE}/guides/:guideId/read`]: "the reader's own mark",
   // Guests.
@@ -519,6 +544,7 @@ const REFUSED_ELSEWHERE = [
   `POST ${WORKSPACE}/review-requests/:requestId/cancel`, // guest-decisions.integration.test.ts
   `PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`, // guest-decisions.integration.test.ts
   `POST ${SHARE}/versions/:versionId/comments`, // guest-decisions.integration.test.ts
+  `POST ${SHARE}/script-versions/:versionId/comments`, // script-outside.integration.test.ts
   `POST ${SHARE}/review-requests/:requestId/decisions`, // guest-decisions.integration.test.ts
   "POST /api/v1/invitations/:invitationId/accept", // invitations.integration.test.ts
 ];
@@ -705,6 +731,7 @@ describe("in a locked workspace", () => {
         "POST /notifications/:notificationId/read": 200,
         "POST /notifications/read-all": 200,
         "POST /projects/:projectId/raw/files/download-links": 500,
+        "POST /references/resolve": 200,
         "POST /uploads/:id/abort": 200,
         "POST /uploads/:id/complete": 503,
         "POST /uploads/:id/sign": 500,

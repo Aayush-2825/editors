@@ -9,14 +9,16 @@ import { and, deliverables, inArray, isNull, projects, reviewRequests, type Scop
 /** Locks the projects of this work, in ascending id; returns the ids that still exist, deleted ones left out. */
 export async function lockProjectsOf(
   tx: ScopedRepository,
-  of: { readonly deliverableIds: readonly string[] } | { readonly requestId: string } | { readonly projectId: string },
+  of: { readonly deliverableIds: readonly string[] } | { readonly requestId: string } | { readonly projectId: string } | { readonly projectIds: readonly string[] },
 ): Promise<string[]> {
   const wanted =
     "projectId" in of
       ? [of.projectId]
-      : "requestId" in of
-        ? tx.select({ id: reviewRequests.projectId }).from(reviewRequests).where(inArray(reviewRequests.id, [of.requestId]))
-        : tx.select({ id: deliverables.projectId }).from(deliverables).where(inArray(deliverables.id, [...of.deliverableIds]));
+      : "projectIds" in of
+        ? [...of.projectIds]
+        : "requestId" in of
+          ? tx.select({ id: reviewRequests.projectId }).from(reviewRequests).where(inArray(reviewRequests.id, [of.requestId]))
+          : tx.select({ id: deliverables.projectId }).from(deliverables).where(inArray(deliverables.id, [...of.deliverableIds]));
   const rows = await tx.select({ id: projects.id }).from(projects).where(and(inArray(projects.id, wanted), isNull(projects.deletedAt))).orderBy(projects.id).for("key share");
   return rows.map((row) => row.id);
 }

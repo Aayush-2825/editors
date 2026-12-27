@@ -4,7 +4,9 @@ import type { ShareTokens } from "@repo/commands";
 import {
   and,
   auditLogs,
+  comments,
   createRepository,
+  asc,
   deliverables,
   desc,
   eq,
@@ -18,17 +20,21 @@ import {
   or,
   shownToClients,
   keyset,
+  latestShownScriptVersion,
+  scripts,
+  scriptVersions,
   shareLinks,
   versions,
   workspaces,
   type Database,
   type ScopedRepository,
-  projects, linkTargetIsLive
+  linkTargetIsLive,
 } from "@repo/db";
 import { findShareLinkByTokenHash } from "@repo/db/lookups";
 import {
   createShareLinkSchema,
   pageQuerySchema,
+  createScriptVersionCommentSchema,
   createVideoCommentSchema,
   decideReviewRequestSchema,
   guestCodeSchema,
@@ -55,6 +61,7 @@ import { shareLinks as shareLinkCommands } from "../commands/index.js";
 import { assertLinkOpen, hashShareToken, noteOpened } from "../commands/share-links.js";
 import { reviews } from "../commands/reviews.js";
 import { idempotently } from "../lib/idempotency.js";
+import { versionGone } from "../commands/scripts.js";
 import { assertDecidable, authorizeDecisionAccess, externalStatus } from "./reviews.js";
 import { requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
@@ -62,6 +69,7 @@ import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import { guestCookie, guestSessionRequired, readGuestToken } from "../lib/guest-cookie.js";
 import { shareScopeWire } from "../lib/media-wire.js";
+import { assertBlock, outsideDocument, outsideScriptComments, outsideScriptVersion } from "../lib/outside-scripts.js";
 import { registryFacts, registryGuests } from "../lib/share-registry.js";
 import { shareLinkUrl } from "../lib/share-url.js";
 import { checkPasscode, hashPasscode } from "../lib/passcode.js";
@@ -126,22 +134,31 @@ export function createShareLinkRoutes(
   }
 
   async function showsSomethingLive(repo: ScopedRepository, link: ShareLinkRow): Promise<boolean> {
-    const [row] = link.deliverableId
-      ? await repo
-          .select({ id: deliverables.id })
-          .from(deliverables)
-          .innerJoin(projects, eq(projects.id, deliverables.projectId))
-          .where(and(eq(deliverables.id, link.deliverableId), isNull(deliverables.deletedAt), isNull(projects.deletedAt)))
-          .limit(1)
-      : await repo
-          .select({ id: projects.id })
-          .from(projects)
-          .where(and(eq(projects.id, link.projectId!), isNull(projects.deletedAt)))
-          .limit(1);
+    const [row] = await repo.select({ id: shareLinks.id }).from(shareLinks).where(and(eq(shareLinks.id, link.id), linkTargetIsLive())).limit(1);
     return row !== undefined;
   }
 
-  /** What a link opens: its scope, limited to versions shared with the client. */
+  /**
+   * The one script of a script's link, at its newest version shown outside, with the notes to
+   * whoever reads there. Null while nothing of it is shown.
+   */
+  async function sharedScript(authz: RequestAuthz, scriptId: string) {
+    const { repo } = authz;
+    const [latest] = await repo
+      .select({ id: scriptVersions.id })
+      .from(scriptVersions)
+      .where(and(eq(scriptVersions.scriptId, scriptId), latestShownScriptVersion()))
+      .limit(1);
+    const version = latest ? await outsideScriptVersion(authz, latest.id) : null;
+    if (!version) return null;
+    const said = await repo
+      .select({ id: comments.id })
+      .from(comments)
+      .where(and(eq(comments.scriptVersionId, version.id), eq(comments.audience, "client")))
+      .orderBy(asc(comments.createdAt), asc(comments.id));
+    return { version, comments: await outsideScriptComments(authz, said.map((row) => row.id), version.content) };
+  }
+
   /**
    * One page of the videos of a link a guest may see, most recently updated
    * first, with their versions. Visibility is in the query, so a page is full.
@@ -304,10 +321,10 @@ export function createShareLinkRoutes(
       if (!link) throw new ApiHttpError(404, "SHARE_LINK_NOT_FOUND", "Share link not found.");
       return link;
     };
-    const scopeOf = (link: ShareLinkRow) =>
-      link.deliverableId
-        ? ({ kind: "deliverable", id: link.deliverableId } as const)
-        : ({ kind: "project", id: link.projectId! } as const);
+    const scopeOf = (link: ShareLinkRow) => {
+      if (link.scriptId) return { kind: "script", id: link.scriptId } as const;
+      return link.deliverableId ? ({ kind: "deliverable", id: link.deliverableId } as const) : ({ kind: "project", id: link.projectId! } as const);
+    };
     const registryItems = async (authz: RequestAuthz, policy: PolicyContext, links: readonly ShareLinkRow[]) => {
       const facts = await registryFacts(authz.repo, links);
       return links.map((l) => ({
@@ -316,6 +333,7 @@ export function createShareLinkRoutes(
         mode: l.mode,
         assetId: l.deliverableId,
         projectId: l.projectId,
+        ...(l.scriptId === null ? {} : { scriptId: l.scriptId }),
         folderName: l.folderName,
         hasPasscode: Boolean(l.passcodeHash),
         expiresAt: l.expiresAt,
@@ -358,7 +376,9 @@ export function createShareLinkRoutes(
         .where(
           and(
             linkTargetIsLive(),
-            projectId ? eq(shareLinks.projectId, projectId) : undefined,
+            projectId
+              ? or(eq(shareLinks.projectId, projectId), inArray(shareLinks.scriptId, repo.select({ id: scripts.id }).from(scripts).where(eq(scripts.projectId, projectId))))
+              : undefined,
             status && ofStatus[status],
             scopeType && eq(shareLinks.scopeType, scopeType),
             keys.after,
@@ -450,26 +470,30 @@ export function createShareLinkRoutes(
 
         // A folder link without a folder name is a link to the whole project.
         const scopeType =
-          body.scope === "video" ? "deliverable" : body.folderName ? "folder" : "project";
+          body.scope === "script" ? "script" : body.scope === "video" ? "deliverable" : body.folderName ? "folder" : "project";
+        if (scopeType === "script" && !body.scriptId) {
+          throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the script to share.");
+        }
         if (scopeType === "deliverable" && !body.assetId) {
           throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the video to share.");
         }
-        if (scopeType !== "deliverable" && !body.projectId) {
+        if ((scopeType === "folder" || scopeType === "project") && !body.projectId) {
           throw new ApiHttpError(400, "SHARE_SCOPE_INCOMPLETE", "Choose the project to share.");
         }
         const policy = await authz.authorize(
-          scopeType === "deliverable"
-            ? { kind: "deliverable", id: body.assetId! }
-            : { kind: "project", id: body.projectId! },
+          scopeType === "script"
+            ? { kind: "script", id: body.scriptId! }
+            : scopeType === "deliverable"
+              ? { kind: "deliverable", id: body.assetId! }
+              : { kind: "project", id: body.projectId! },
           "share_link_create",
         );
         await assertInWorkspace(repo, "asset", body.assetId);
         await assertInWorkspace(repo, "project", body.projectId);
 
+        // A script's link names the script alone (`share_links_scope_check`): its project is the script's to say.
         const projectId =
-          scopeType === "deliverable"
-            ? policy.deliverables.get(body.assetId!)!.projectId
-            : body.projectId!;
+          scopeType === "script" ? null : scopeType === "deliverable" ? policy.deliverables.get(body.assetId!)!.projectId : body.projectId!;
         const passcode = body.passcode
           ? await hashPasscode(body.passcode)
           : { passcodeHash: null, passcodeAlgo: null };
@@ -481,6 +505,7 @@ export function createShareLinkRoutes(
             mode: body.mode,
             deliverableId: scopeType === "deliverable" ? body.assetId! : null,
             projectId,
+            scriptId: scopeType === "script" ? body.scriptId! : null,
             folderName: scopeType === "folder" ? body.folderName! : null,
             ...passcode,
             expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
@@ -489,7 +514,7 @@ export function createShareLinkRoutes(
             canDownload: body.canDownload,
             createdById: userId,
           },
-          requested: { scope: body.scope, mode: body.mode, assetId: body.assetId ?? null },
+          requested: { scope: body.scope, mode: body.mode, assetId: body.assetId ?? null, ...(scopeType === "script" ? { scriptId: body.scriptId! } : {}) },
           audit: { actorUserId: userId, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
         });
 
@@ -570,6 +595,7 @@ export function createShareLinkRoutes(
             deliverables: [],
             versions: [],
             comments: [],
+            ...(link.scriptId ? { script: null } : {}),
             nextCursor: null,
             canComment: false,
             canDecide: false,
@@ -578,6 +604,27 @@ export function createShareLinkRoutes(
         }
 
         await noteOpened(repo, link);
+        const entered = {
+          ...base,
+          requiresPasscode: false,
+          requiresGuestEntry: !guest,
+          guest: guest ? { name: guest.name, email: guest.email } : null,
+          // About the caller's own session alone (B6-PLAN §5.2).
+          ...(guest ? { verification: { email: guest.email, verified: guest.verified } } : {}),
+        };
+        if (link.scriptId) {
+          const script = await sharedScript(await shareAuthz(request, link, repo), link.scriptId);
+          return {
+            ...entered,
+            deliverables: [],
+            versions: [],
+            comments: [],
+            script,
+            nextCursor: null,
+            ...visitorRights(link, workspace, script !== null),
+            workspaceStatus: outsideStatus(workspace),
+          };
+        }
         const { assets, versions: shared, nextCursor } = await resolveShareAssetsAndVersions(repo, link, request.query);
         const authz = await shareAuthz(request, link, repo);
         const media = await externalMedia(
@@ -591,12 +638,7 @@ export function createShareLinkRoutes(
         );
 
         return {
-          ...base,
-          requiresPasscode: false,
-          requiresGuestEntry: !guest,
-          guest: guest ? { name: guest.name, email: guest.email } : null,
-          // About the caller's own session alone (B6-PLAN §5.2).
-          ...(guest ? { verification: { email: guest.email, verified: guest.verified } } : {}),
+          ...entered,
           deliverables: media.deliverables,
           versions: media.versions,
           comments: media.comments,
@@ -788,6 +830,30 @@ export function createShareLinkRoutes(
         return reply
           .status(201)
           .send({ comment: media.comments.find((c) => c.id === comment.id), annotation: null });
+      },
+    );
+
+    app.post(
+      "/api/v1/share/:token/script-versions/:versionId/comments",
+      { schema: { params: z.object({ token: z.string().min(1), versionId: z.string().min(1) }), body: createScriptVersionCommentSchema } },
+      async (request, reply) => {
+        const { link, repo } = await resolveActiveShareLink(request.params.token);
+        const guest = await requireGuestSession(request, link, repo);
+        const authz = await shareAuthz(request, link, repo);
+        const ref = { kind: "script_version", id: request.params.versionId } as const;
+        const policy = await authz.load({ scriptVersionIds: [ref.id] });
+        if (!authorize(policy, ref, "view").allow) throw versionGone();
+        authz.assert(policy, ref, "comment");
+        const { body, parentId, blockId = null } = request.body;
+        const content = await outsideDocument(authz, ref.id);
+        assertBlock(content, blockId);
+        const { comment } = await createComment(repo, {
+          subject: { ...ref, scriptId: policy.scriptVersions.get(ref.id)!.scriptId, blockId },
+          author: { kind: "guest", shareLinkId: link.id, email: guest.email, name: guest.name },
+          body,
+          parentId,
+        });
+        return reply.status(201).send({ comment: (await outsideScriptComments(authz, [comment.id], content))[0] });
       },
     );
 

@@ -33,6 +33,10 @@ import {
   PROJECT_RULES,
   RAW_CASES,
   RAW_RULES,
+  SCRIPT_CASES,
+  SCRIPT_RULES,
+  SCRIPT_VERSION_RULES,
+  SCRIPT_VERSION_SITUATIONS,
   TASK_RULES,
   VERSION_RULES,
   WORKSPACE_RULES,
@@ -52,6 +56,9 @@ import {
   expectedTask,
   expectedVersion,
   expectedRequest,
+  expectedScript,
+  expectedScriptComment,
+  expectedScriptVersion,
   expectedTaskComment,
   expectedTaskScoped,
   TASK_COMMENT_RULES,
@@ -61,6 +68,11 @@ import {
   type Expected,
   type PayoutState,
   type Profile,
+  type ScriptCase,
+  type ScriptCommentState,
+  type ScriptState,
+  type ScriptVersionAction,
+  type ScriptVersionState,
   type SeatState,
   type VersionAction,
   type VersionState,
@@ -129,6 +141,83 @@ const taskCommentWorld =
     if (actor.kind !== "member" || w.memberProjectIds === null) return;
     w.memberProjectIds = (s.access ?? "project") === "project" ? ["p-1"] : [];
     w.tasks[0]!.assigneeId = s.access === "task" ? actor.userId : SOMEONE;
+  };
+const SCRIPT = { kind: "script", id: "s-1" } as const;
+const SCRIPT_VERSION = { kind: "script_version", id: "sv-1" } as const;
+/** The guest's link shares the script and not the video. */
+const scriptLink = (w: World) =>
+  Object.assign(w.shareLinks[0]!, { scopeType: "script", scriptId: "s-1", deliverableId: null, projectId: null });
+/** The script `s-1` as one of the cases of the spec describes it. */
+const scriptWorld =
+  (c: Pick<ScriptCase, "visibility" | "project" | "own" | "member">, s: Partial<ScriptState> = {}) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    base(w, s.workspace ?? "active");
+    scriptLink(w);
+    Object.assign(w.scripts[0]!, {
+      projectId: c.project === null ? null : "p-1",
+      visibility: c.visibility,
+      createdById: c.own && actor.kind === "member" ? actor.userId : SOMEONE,
+      isMember: c.member,
+      isArchived: s.archived ?? false,
+      hasHistory: s.history ?? false,
+    });
+    if (actor.kind !== "member" || w.memberProjectIds === null) return;
+    w.memberProjectIds = c.project === "assigned" ? ["p-1"] : [];
+    w.tasks.forEach((task, n) => (task.assigneeId = c.project === "task" && n === 0 ? actor.userId : SOMEONE));
+  };
+const scriptVersionWorld =
+  (s: ScriptVersionState) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    base(w, s.workspace, s.link);
+    scriptLink(w);
+    const uid = userIdOf(actor);
+    Object.assign(w.scripts[0]!, { visibility: "workspace", projectId: s.project === null ? null : "p-1", isArchived: s.archived });
+    if (actor.kind === "client") w.memberProjectIds = s.project === "granted" ? ["p-1"] : ["p-2"];
+    Object.assign(w.scriptVersions[0]!, {
+      published: s.published,
+      reviewStatus: s.review,
+      isClientVisible: s.clientVisible,
+      clientDownloadEnabled: s.clientDownload,
+      publishedById: s.publisher && uid ? uid : SOMEONE,
+    });
+    const r = w.requests.find((request) => request.scriptVersionId === "sv-1")!;
+    if (s.request === null) {
+      w.requests = [];
+      return;
+    }
+    r.stage = s.request;
+    r.requestedBy = s.requester && uid ? uid : SOMEONE;
+    r.reviewers =
+      s.seat === "none"
+        ? [{ id: "s-other", userId: SOMEONE, guestEmail: null, state: "pending" }]
+        : [{ id: "s-actor", userId: uid, guestEmail: uid ? null : IDS.guestEmail, state: s.seat }];
+  };
+const SCRIPT_VERSION_ACTIONS: ScriptVersionAction[] = [
+  ...(Object.keys(SCRIPT_VERSION_RULES) as (keyof typeof SCRIPT_VERSION_RULES)[]),
+  "approve",
+  "request_changes",
+];
+/** A comment `c-x` on the version, or on the live draft. */
+const scriptCommentWorld =
+  (s: Partial<ScriptCommentState>) =>
+  (actor: Actor) =>
+  (w: World): void => {
+    base(w, s.workspace ?? "active", s.link);
+    scriptLink(w);
+    w.comments = [
+      {
+        id: "c-x",
+        versionId: null,
+        scriptId: "s-1",
+        scriptVersionId: s.on === "draft" ? null : "sv-1",
+        audience: s.audience ?? "client",
+        authorUserId: s.own ? (userIdOf(actor) ?? SOMEONE) : SOMEONE,
+        guestIdentityId: null,
+        deleted: s.deleted ?? false,
+      },
+    ];
   };
 const rawActions = (Object.keys(RAW_RULES) as (keyof typeof RAW_RULES)[]).flatMap((kind) =>
   (Object.keys(RAW_RULES[kind]) as Action[]).map((action) => ({
@@ -562,6 +651,99 @@ describe("generated permission matrix", () => {
             );
           }
     report(mismatches, checked, 1800);
+  });
+
+  it("scripts: every profile, whoever may view it", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const c of SCRIPT_CASES)
+        for (const archived of BOOLS)
+          for (const history of BOOLS)
+            for (const workspace of WORKSPACES)
+              for (const action of Object.keys(SCRIPT_RULES) as (keyof typeof SCRIPT_RULES)[]) {
+                const actor = actorFor(profile);
+                const s = { archived, history, workspace };
+                check(mismatches, actor, scriptWorld(c, s)(actor), SCRIPT, action, expectedScript(profile, action, c, s), () =>
+                  `${c.label} ${JSON.stringify(s)}`,
+                );
+                checked++;
+              }
+    report(mismatches, checked, 11_000);
+  });
+
+  it("script versions: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES) {
+      const member = isMember(profile);
+      for (const sit of SCRIPT_VERSION_SITUATIONS)
+        for (const clientVisible of BOOLS)
+          for (const clientDownload of BOOLS)
+            for (const archived of BOOLS)
+              for (const project of profile === "client" ? (["granted", "other", null] as const) : (["granted", null] as const))
+                for (const seat of sit.request ? SEATS : (["none"] as const))
+                  for (const publisher of member ? BOOLS : [false])
+                    for (const requester of member && sit.request ? BOOLS : [false])
+                      for (const workspace of WORKSPACES)
+                        for (const link of profile === "guest" ? LINKS : [DEFAULT_LINK])
+                          for (const verified of profile === "guest" ? BOOLS : [true]) {
+                            const s = { ...sit, clientVisible, clientDownload, archived, project, seat, publisher, requester, workspace, link, verified };
+                            const actor = actorFor(profile, verified);
+                            const edit = scriptVersionWorld(s)(actor);
+                            for (const action of SCRIPT_VERSION_ACTIONS) {
+                              check(mismatches, actor, edit, SCRIPT_VERSION, action, expectedScriptVersion(profile, action, s), () => JSON.stringify(s));
+                              checked++;
+                            }
+                          }
+    }
+    report(mismatches, checked, 300_000);
+  }, 60_000);
+
+  it("reviews of a script: read and run like those of a video, and a hidden one is unknown", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const stage of ["internal", "client"] as const)
+        for (const requester of isMember(profile) ? BOOLS : [false])
+          for (const workspace of WORKSPACES)
+            for (const action of ["view", "cancel_request", "amend_reviewers"] as const) {
+              const actor = actorFor(profile);
+              const edit = (w: World) => {
+                base(w, workspace);
+                scriptLink(w);
+                const r = w.requests.find((request) => request.id === "r-s1")!;
+                r.stage = stage;
+                r.requestedBy = requester ? userIdOf(actor)! : SOMEONE;
+              };
+              const expected = expectedRequest(profile, action, { stage, status: "open", requester, workspace });
+              check(mismatches, actor, edit, { kind: "review_request", id: "r-s1" }, action, expected === "visibility" ? "not_found" : expected, () =>
+                JSON.stringify({ stage, requester, workspace }),
+              );
+              checked++;
+            }
+    report(mismatches, checked, 200);
+  });
+
+  it("comments on a script: every profile", () => {
+    const mismatches: Mismatch[] = [];
+    let checked = 0;
+    for (const profile of PROFILES)
+      for (const on of ["version", "draft"] as const)
+        for (const audience of on === "draft" ? (["internal"] as const) : (["internal", "client"] as const))
+          for (const deleted of BOOLS)
+            for (const own of BOOLS)
+              for (const workspace of WORKSPACES)
+                for (const link of profile === "guest" ? LINKS : [DEFAULT_LINK])
+                  for (const action of Object.keys(COMMENT_RULES) as (keyof typeof COMMENT_RULES)[]) {
+                    const actor = actorFor(profile);
+                    const s = { on, audience, deleted, own: own && profile !== "guest", workspace, link };
+                    check(mismatches, actor, scriptCommentWorld(s)(actor), { kind: "comment", id: "c-x" }, action, expectedScriptComment(profile, action, s), () =>
+                      JSON.stringify(s),
+                    );
+                    checked++;
+                  }
+    report(mismatches, checked, 2_000);
   });
 
   it("restore: every profile, however they have what was deleted", () => {
@@ -1224,6 +1406,86 @@ it("permission-matrix.md matches the rules", async () => {
         DELETED_CASES.map((item) => ({ label: item.label, ref: DELETED, action: "restore" as const, edit: deletedWorld(item, workspace) })),
       ),
     ),
+    stateTable(
+      "Script: who may view it (SCRIPTS-V2 §3)",
+      "How the person has the script. A hidden one answers as an unknown id does. Clients and guests never see the live draft.",
+      SCRIPT_CASES.map((c) => ({ label: c.label, ref: SCRIPT, action: "view" as const, edit: scriptWorld(c) })),
+    ),
+    ...(
+      [
+        ["Script: someone else's, open to the workspace", { own: false }, {}],
+        ["Script: their own", { own: true }, {}],
+        ["Script: their own, reviewed", { own: true }, { history: true }],
+        ["Script: their own, archived", { own: true }, { archived: true }],
+        ["Script: their own, read-only workspace", { own: true }, { workspace: "read_only" }],
+      ] as const
+    ).map(([title, c, s]) =>
+      table(
+        `${title} (SCRIPTS-V2 §3)`,
+        "What each role may do with the live script.",
+        Object.keys(SCRIPT_RULES) as (keyof typeof SCRIPT_RULES)[],
+        SCRIPT,
+        scriptWorld({ visibility: "workspace", project: null, member: false, ...c }, s),
+      ),
+    ),
+    ...(
+      [
+        ["Script version: internal review open", "The actor holds a pending seat and did not publish it.", {}],
+        ["Script version: client review open", "The actor holds a pending seat on the open client-stage request.", { request: "client" }],
+        ["Script version: its publisher, internal review open", "Staff published it, asked for the review and hold a pending seat.", { publisher: true, requester: true }],
+        ["Script version: published, no request", "Staff published it. No internal review has to come first.", { review: "draft", request: null, seat: "none", publisher: true }],
+        ["Script version: published by someone else, no request", "Only managers ask for its review.", { review: "draft", request: null, seat: "none" }],
+        ["Script version: a snapshot", "Made by a restore or before 0027. It is read, and nothing else.", { published: false, review: "draft", request: null, seat: "none", publisher: true }],
+        ["Script version: not shown to the client", "Another version may be; this one is not.", { clientVisible: false }],
+        ["Script version: of an archived script", "Published, no request.", { archived: true, review: "draft", request: null, seat: "none", publisher: true }],
+        ["Script version: of a script without a project", "Client-visible. Only a link opens it outside.", { project: null, request: "client" }],
+        ["Script version: read-only workspace", "As the first table, with the workspace in `read_only`.", { workspace: "read_only" }],
+      ] as const
+    ).map(([title, note, s]) =>
+      table(`${title} (SCRIPTS-V2 §3)`, note, SCRIPT_VERSION_ACTIONS, SCRIPT_VERSION, (actor) =>
+        scriptVersionWorld({
+          published: true,
+          review: "in_review",
+          request: "internal",
+          clientVisible: true,
+          clientDownload: false,
+          archived: false,
+          project: "granted",
+          seat: "pending",
+          workspace: "active",
+          link: DEFAULT_LINK,
+          verified: true,
+          ...s,
+          publisher: "publisher" in s && actor.kind === "member",
+          requester: "requester" in s && actor.kind === "member" && actor.role !== "editor",
+        })(actor),
+      ),
+    ),
+    stateTable(
+      "Comment on a script (SCRIPTS-V2 §3)",
+      "On a published version, or the team's own beside the live draft.",
+      (
+        [
+          ["read, version, client audience", "view", {}],
+          ["read, version, internal", "view", { audience: "internal" }],
+          ["read, live draft", "view", { on: "draft", audience: "internal" }],
+          ["reply, version, client audience", "comment", {}],
+          ["resolve, someone else's", "resolve", {}],
+          ["resolve, own", "resolve", { own: true }],
+          ["resolve, live draft", "resolve", { on: "draft", audience: "internal" }],
+          ["change its audience, version", "change_audience", {}],
+          ["change its audience, live draft", "change_audience", { on: "draft", audience: "internal" }],
+        ] as const
+      ).map(([label, action, s]) => ({ label, ref: { kind: "comment", id: "c-x" } as const, action, edit: scriptCommentWorld(s) })),
+    ),
+    stateTable("Share links and what they do not open (SCRIPTS-V2 §3)", "The guest holds the link named first.", [
+      { label: "a video link, on a published version of a script", ref: SCRIPT_VERSION, action: "view", edit: () => () => {} },
+      { label: "a script link, on the video of the same project", ref: { kind: "version", id: "v-1" }, action: "view", edit: () => scriptLink },
+      { label: "a script link, on the project", ref: PROJECT, action: "view", edit: () => scriptLink },
+      { label: "a script link, on the live script", ref: SCRIPT, action: "view", edit: () => scriptLink },
+      { label: "a script link, on itself", ref: LINK, action: "view", edit: () => scriptLink },
+      { label: "a script link: share_link_revoke", ref: LINK, action: "share_link_revoke", edit: () => scriptLink },
+    ]),
     ...(["update_member", "remove_member"] as const).map((action) =>
       stateTable(
         action,

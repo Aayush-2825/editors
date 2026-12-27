@@ -22,6 +22,8 @@ import {
   pm,
   project,
   request,
+  script,
+  scriptVersion,
   scriptwriter,
   shareLink,
   system,
@@ -345,7 +347,7 @@ describe("read-only workspace (§5.7)", () => {
 describe("platform admins (D17) and system callers", () => {
   const every = function* () {
     for (const kind of RESOURCE_KINDS) {
-      const id = { project: "p-1", task: "t-1", deliverable: "d-1", version: "v-1", comment: "c-client", review_request: "r-1", share_link: "l-1", payout_request: "po-1", member: "m-ed", project_container: "pc-1", raw_folder: "rf-1", project_file: "pf-1", deleted_item: "deliverable:d-gone", own_view: WS, workspace: WS }[kind];
+      const id = { project: "p-1", task: "t-1", deliverable: "d-1", version: "v-1", comment: "c-client", review_request: "r-1", share_link: "l-1", payout_request: "po-1", member: "m-ed", project_container: "pc-1", raw_folder: "rf-1", project_file: "pf-1", deleted_item: "deliverable:d-gone", script: "s-1", script_version: "sv-1", own_view: WS, workspace: WS }[kind];
       for (const action of RESOURCE_ACTIONS[kind] as readonly Action[]) yield { ref: { kind, id }, action };
     }
   };
@@ -372,6 +374,77 @@ describe("platform admins (D17) and system callers", () => {
 
   it("rejects an action that does not belong to the resource kind", () => {
     expect(() => authorize(ctxFor(pm()), project(), "approve")).toThrow(/not an action on a project/);
+  });
+});
+
+describe("scripts (SCRIPTS-V2 §3)", () => {
+  const scriptLink = (w: World) =>
+    Object.assign(w.shareLinks[0]!, { scopeType: "script", scriptId: "s-1", deliverableId: null, projectId: null });
+
+  it("never lets the publisher decide, even with a seat; the other seated manager may", () => {
+    const priyaPublished = (w: World) => {
+      w.scriptVersions[0]!.publishedById = IDS.pm;
+    };
+    expect(authorize(ctxFor(pm(), priyaPublished), scriptVersion(), "approve")).toEqual(denied("separation_of_duties"));
+    expect(authorize(ctxFor(owner(), priyaPublished), scriptVersion(), "approve")).toEqual(allow);
+  });
+
+  it("an account that is gone published it: nobody is taken for the publisher", () => {
+    const ctx = ctxFor(pm(), (w) => {
+      w.scriptVersions[0]!.publishedById = null;
+    });
+    expect(authorize(ctx, scriptVersion(), "approve")).toEqual(allow);
+  });
+
+  it("an editor asks for no review of a script, not even of a version of their own (403)", () => {
+    const ctx = ctxFor(editor(), (w) => {
+      w.requests = [];
+      Object.assign(w.scriptVersions[0]!, { reviewStatus: "draft", publishedById: IDS.editor });
+    });
+    expect(authorize(ctx, scriptVersion(), "request_review_internal")).toEqual(denied("role"));
+  });
+
+  it("a restricted script is unknown to a scriptwriter it is not shared with (404), and open to an editor it is", () => {
+    expect(authorize(ctxFor(scriptwriter()), script("s-2"), "view")).toEqual(denied("not_found", 404));
+    expect(authorize(ctxFor(otherEditor()), script("s-2"), "view")).toEqual(allow);
+    expect(authorize(ctxFor(otherEditor()), script("s-2"), "update")).toEqual(denied("role"));
+  });
+
+  it("a client gets 404 for the draft, a snapshot and a hidden version, and the same answer as for an unknown id", () => {
+    const unknown = authorize(ctxFor(client()), scriptVersion("nope"), "view");
+    expect(unknown).toEqual(denied("not_found", 404));
+    expect(authorize(ctxFor(client()), scriptVersion(), "view")).toEqual(allow);
+    expect(authorize(ctxFor(client()), script(), "view")).toEqual(unknown);
+    expect(authorize(ctxFor(client()), scriptVersion("sv-0"), "view")).toEqual(unknown);
+    const hidden = ctxFor(client(), (w) => {
+      w.scriptVersions[0]!.isClientVisible = false;
+    });
+    expect(authorize(hidden, scriptVersion(), "view")).toEqual(unknown);
+    const othersClient = ctxFor(client(), (w) => {
+      w.projects[0]!.clientId = "c-2";
+    });
+    expect(authorize(othersClient, scriptVersion(), "view")).toEqual(unknown);
+  });
+
+  it("a video link opens no script, a script link no video and no other script", () => {
+    expect(authorize(ctxFor(guest()), scriptVersion(), "view")).toEqual(denied("not_found", 404));
+    expect(authorize(ctxFor(guest(), scriptLink), scriptVersion(), "view")).toEqual(allow);
+    expect(authorize(ctxFor(guest(), scriptLink), version(), "view")).toEqual(denied("visibility", 404));
+    const another = ctxFor(guest(), (w) => {
+      scriptLink(w);
+      w.shareLinks[0]!.scriptId = "s-2";
+    });
+    expect(authorize(another, scriptVersion(), "view")).toEqual(denied("not_found", 404));
+  });
+
+  it("keeps a script that was reviewed, whoever asks, and says why", () => {
+    for (const actor of [owner(), scriptwriter()]) {
+      const refused = authorize(ctxFor(actor), script(), "delete");
+      expect(refused).toEqual(conflict("SCRIPT_HAS_REVIEW_HISTORY"));
+      if (refused.allow) throw new Error("expected a denial");
+      expect(httpDenial(refused)).toMatchObject({ status: 409, code: "SCRIPT_HAS_REVIEW_HISTORY" });
+    }
+    expect(authorize(ctxFor(owner()), script("s-2"), "delete")).toEqual(allow);
   });
 });
 

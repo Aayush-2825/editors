@@ -59,6 +59,7 @@ import { deleteDeliverable, deleteVersion, setDeliverableArchived, setVersionSwi
 import { setPayableEditor } from "../commands/payable-editor.js";
 import { derivedKeyOrNull, ownObjectKeyOrNull, requireDerivedFolder, requireOwnObjectKey } from "../lib/derived-keys.js";
 import { externalMedia } from "../lib/external-media.js";
+import { outsideDocument, outsideScriptComments } from "../lib/outside-scripts.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { auditDownloads, originalTtl } from "../lib/original-downloads.js";
 import { toAssetWire, toCommentWire, toVersionWire } from "../lib/media-wire.js";
@@ -140,6 +141,8 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
   async function commentNow(authz: RequestAuthz, id: string) {
     const refs = { commentIds: [id] };
     const [policy, data] = await Promise.all([authz.load(refs), loadViewData(authz.repo, refs)]);
+    const scriptVersionId = data.comments.get(id)?.scriptVersionId;
+    if (authz.actor.kind === "client" && scriptVersionId) return (await outsideScriptComments(authz, [id], await outsideDocument(authz, scriptVersionId)))[0] ?? null;
     return (authz.actor.kind === "client" ? toClientView : toStaffView).comment(policy, data, id);
   }
 

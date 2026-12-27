@@ -176,7 +176,7 @@ export function createReviewQueueRoutes(deps: ReviewQueueRoutesDeps): FastifyPlu
             )
             .orderBy(asc(reviewRequests.closedAt));
           // Oldest first, so the latest one stands.
-          for (const row of closed) if (row.closedAt) closedAt.set(row.versionId, row.closedAt);
+          for (const row of closed) if (row.versionId && row.closedAt) closedAt.set(row.versionId, row.closedAt);
         }
 
         // Sign only after `authorize`: a URL is access (§9.4).

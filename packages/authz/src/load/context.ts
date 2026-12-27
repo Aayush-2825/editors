@@ -1,9 +1,10 @@
 /**
  * `loadPolicyContext` (ARCHITECTURE §5.4): everything `authorize` reads, for a
  * whole page of resources, in at most five queries (six with the actor's own),
- * and one more each when containers or raw items of the hierarchy are asked about.
- * Parent rows are reached with scoped subqueries, so no query waits for ids
- * from another and the number of queries never depends on the number of rows.
+ * and one more each when containers or raw items of the hierarchy, or scripts, are asked about.
+ * Parent rows are reached with scoped subqueries, so the number of queries never
+ * depends on the number of rows. Only the scripts wait for another query: a comment, a
+ * request or a link does not say in advance that it is about one.
  */
 import {
   and,
@@ -45,7 +46,9 @@ import type {
 import { cachedGrants, loadActor, NO_GRANTS, type Grants } from "./actor.js";
 import { among, anyOf, unique } from "./conditions.js";
 import { loadDeleted } from "./deleted.js";
+import { addComment, addLink, commentColumns, linkColumns } from "./rows.js";
 import { placedProjectCondition } from "./scope.js";
+import { loadScripts } from "./scripts.js";
 
 /** The resources a request or list page is about. */
 export interface PolicyRefs {
@@ -58,6 +61,8 @@ export interface PolicyRefs {
   readonly commentIds?: readonly string[];
   /** Every comment of these versions (and the versions themselves). */
   readonly commentVersionIds?: readonly string[];
+  readonly scriptIds?: readonly string[];
+  readonly scriptVersionIds?: readonly string[];
   readonly payoutRequestIds?: readonly string[];
   /** `workspace_members.id`. */
   readonly memberIds?: readonly string[];
@@ -77,67 +82,6 @@ export interface PolicyRefs {
  */
 const REQUIRE_INTERNAL_REVIEW = true;
 
-const linkColumns = {
-  linkId: shareLinks.id,
-  linkScopeType: shareLinks.scopeType,
-  linkDeliverableId: shareLinks.deliverableId,
-  linkProjectId: shareLinks.projectId,
-  linkFolderName: shareLinks.folderName,
-  linkMode: shareLinks.mode,
-  linkCanComment: shareLinks.canComment,
-  linkCanApprove: shareLinks.canApprove,
-  linkCanDownload: shareLinks.canDownload,
-  linkStatus: shareLinks.status,
-  linkExpiresAt: shareLinks.expiresAt,
-};
-
-const commentColumns = {
-  commentId: comments.id,
-  commentTaskId: comments.taskId,
-  audience: comments.audience,
-  authorUserId: comments.authorUserId,
-  guestIdentityId: comments.guestIdentityId,
-  commentDeletedAt: comments.deletedAt,
-};
-
-type CommentRow = {
-  [K in keyof typeof commentColumns]: (typeof commentColumns)[K]["_"]["data"] | null;
-};
-
-function addComment(into: Map<string, CommentFacts>, row: CommentRow, versionId: string | null): void {
-  if (row.commentId === null) return;
-  into.set(row.commentId, {
-    id: row.commentId,
-    versionId,
-    taskId: row.commentTaskId,
-    audience: row.audience!,
-    authorUserId: row.authorUserId,
-    guestIdentityId: row.guestIdentityId,
-    deleted: row.commentDeletedAt !== null,
-  });
-}
-
-type LinkRow = {
-  [K in keyof typeof linkColumns]: (typeof linkColumns)[K]["_"]["data"] | null;
-};
-
-function addLink(into: Map<string, ShareLinkFacts>, row: LinkRow, now: number): void {
-  if (row.linkId === null) return;
-  const expired = row.linkExpiresAt !== null && row.linkExpiresAt.getTime() <= now;
-  into.set(row.linkId, {
-    id: row.linkId,
-    scopeType: row.linkScopeType!,
-    deliverableId: row.linkDeliverableId,
-    projectId: row.linkProjectId,
-    folderName: row.linkFolderName,
-    mode: row.linkMode!,
-    canComment: row.linkCanComment!,
-    canApprove: row.linkCanApprove!,
-    canDownload: row.linkCanDownload!,
-    status: row.linkStatus === "revoked" ? "revoked" : expired ? "expired" : "active",
-  });
-}
-
 function emptyContext(actor: Actor, workspaceId: string): PolicyContext {
   return {
     actor,
@@ -153,6 +97,8 @@ function emptyContext(actor: Actor, workspaceId: string): PolicyContext {
     tasks: new Map(),
     deliverables: new Map(),
     versions: new Map(),
+    scripts: new Map(),
+    scriptVersions: new Map(),
     reviewRequests: new Map(),
     openRequestByVersion: new Map(),
     comments: new Map(),
@@ -191,6 +137,7 @@ export async function loadPolicyContext(
   const requestIds = unique(refs.requestIds);
   const commentIds = unique(refs.commentIds);
   const commentVersionIds = unique(refs.commentVersionIds);
+  const scriptVersionIds = unique(refs.scriptVersionIds);
   const payoutIds = unique(refs.payoutRequestIds);
   const memberIds = unique(refs.memberIds);
   const linkIds = unique([...(refs.shareLinkIds ?? []), actor.kind === "guest" ? actor.shareLinkId : null]);
@@ -384,7 +331,16 @@ export async function loadPolicyContext(
     : [];
 
   // 5. Requests asked for by id, and the open request of each requested version.
-  const openOn = requestedVersion(reviewRequests.versionId);
+  const openOn = anyOf(
+    requestedVersion(reviewRequests.versionId),
+    among(reviewRequests.scriptVersionId, scriptVersionIds),
+    requestIds.length > 0
+      ? inArray(
+          reviewRequests.scriptVersionId,
+          repo.select({ id: reviewRequests.scriptVersionId }).from(reviewRequests).where(inArray(reviewRequests.id, requestIds)),
+        )
+      : undefined,
+  );
   const requestFilter = anyOf(
     among(reviewRequests.id, requestIds),
     openOn ? and(eq(reviewRequests.status, "open"), openOn) : undefined,
@@ -394,6 +350,7 @@ export async function loadPolicyContext(
         .select({
           id: reviewRequests.id,
           versionId: reviewRequests.versionId,
+          scriptVersionId: reviewRequests.scriptVersionId,
           stage: reviewRequests.stage,
           status: reviewRequests.status,
           requestedBy: reviewRequests.requestedBy,
@@ -461,6 +418,7 @@ export async function loadPolicyContext(
       request = {
         id: row.id,
         versionId: row.versionId,
+        scriptVersionId: row.scriptVersionId,
         stage: row.stage,
         status: row.status,
         requestedBy: row.requestedBy,
@@ -530,6 +488,20 @@ export async function loadPolicyContext(
     addLink(linkFacts, row, now);
   }
 
+  // 8. Scripts asked for, and those behind a request, a comment or a link that no video or task claimed.
+  const script = await loadScripts(
+    repo,
+    {
+      scriptIds: unique(refs.scriptIds),
+      versionIds: unique([...scriptVersionIds, ...[...reviewRequestFacts.values()].map((r) => r.scriptVersionId)]),
+      commentIds: commentIds.filter((id) => !commentFacts.has(id)),
+      linkIds: linkIds.filter((id) => !linkFacts.has(id)),
+      sharedWith: current.kind === "member" && grants.memberProjectIds !== null ? current.userId : null,
+    },
+    { projects: projectFacts, comments: commentFacts, links: linkFacts },
+    now,
+  );
+
   const payoutFacts = new Map<string, PayoutRequestFacts>();
   for (const row of workspaceRows) {
     if (row.payoutId === null) continue;
@@ -560,9 +532,11 @@ export async function loadPolicyContext(
     tasks: taskFacts,
     deliverables: deliverableFacts,
     versions: versionFacts,
+    scripts: script.scripts,
+    scriptVersions: script.versions,
     reviewRequests: reviewRequestFacts,
     openRequestByVersion: new Map(
-      [...reviewRequestFacts.values()].filter((r) => r.status === "open").map((r) => [r.versionId, r]),
+      [...reviewRequestFacts.values()].filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId)!, r]),
     ),
     comments: commentFacts,
     shareLinks: linkFacts,

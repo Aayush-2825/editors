@@ -25,7 +25,9 @@ export type RequestRow = typeof reviewRequests.$inferSelect;
 export type VersionRow = typeof versions.$inferSelect;
 export type TaskRow = typeof tasks.$inferSelect;
 
-export interface ReviewChain {
+/** A video version under review: the rows its commands hold. */
+export interface VideoReviewChain {
+  readonly kind: "version";
   readonly deliverable: DeliverableRow;
   /** The locked request: the one asked for, else the version's open request. */
   readonly request: RequestRow | null;
@@ -46,7 +48,8 @@ export async function lockTask(tx: ScopedRepository, taskId: string) {
 
 export type ChainKey = { readonly versionId: string } | { readonly requestId: string };
 
-export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Promise<ReviewChain> {
+/** The chain of a video. `lockSubject` is the one for a request about anything. */
+export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Promise<VideoReviewChain> {
   let versionId: string;
   let deliverableId: string;
   if ("requestId" in key) {
@@ -55,8 +58,9 @@ export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Prom
       .from(reviewRequests)
       .where(eq(reviewRequests.id, key.requestId))
       .limit(1);
-    if (!found) throw new ReviewNotFoundError("review_request");
-    ({ versionId, deliverableId } = found);
+    // This is the video's chain: a request about a script is not found here.
+    if (!found || found.versionId === null || found.deliverableId === null) throw new ReviewNotFoundError("review_request");
+    ({ versionId, deliverableId } = found as { versionId: string; deliverableId: string });
   } else {
     const [found] = await tx
       .select({ deliverableId: versions.deliverableId })
@@ -91,5 +95,5 @@ export async function lockReviewChain(tx: ScopedRepository, key: ChainKey): Prom
   if (!version || version.deletedAt !== null) throw new ReviewNotFoundError("version");
 
   const task = deliverable.taskId ? await lockTask(tx, deliverable.taskId) : null;
-  return { deliverable, request: request ?? null, version, task };
+  return { kind: "version", deliverable, request: request ?? null, version, task };
 }

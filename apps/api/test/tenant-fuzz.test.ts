@@ -67,6 +67,12 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
   [`${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: {
     versionId: { a: "script-version-a", b: "script-version-b" },
   },
+  ...Object.fromEntries(
+    ["", "/diff", "/reviewer-candidates", "/visibility", "/review-requests", "/comments"].map((path) => [
+      `${WORKSPACE}/script-versions/:versionId${path}`,
+      { versionId: { a: "script-version-a", b: "script-version-b" } },
+    ]),
+  ),
   // Filled in with user ids once the workspaces are seeded.
   [`${WORKSPACE}/payouts/profiles/:userId`]: { userId: { a: "", b: "" } },
 };
@@ -149,6 +155,22 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/projects/:projectId/claim`]: undefined,
   [`GET ${WORKSPACE}/scripts/:scriptId`]: undefined,
   [`PATCH ${WORKSPACE}/scripts/:scriptId`]: { title: "Taken" },
+  [`DELETE ${WORKSPACE}/scripts/:scriptId`]: undefined,
+  [`PUT ${WORKSPACE}/scripts/:scriptId/access`]: { visibility: "workspace", userIds: [], expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/scripts/:scriptId/archive`]: { expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/scripts/:scriptId/unarchive`]: { expectedRowVersion: 0 },
+  [`GET ${WORKSPACE}/scripts/:scriptId/versions`]: undefined,
+  [`GET ${WORKSPACE}/script-versions/:versionId`]: undefined,
+  [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: undefined,
+  [`GET ${WORKSPACE}/script-versions/:versionId/reviewer-candidates`]: undefined,
+  [`GET ${WORKSPACE}/script-versions/:versionId/comments`]: undefined,
+  [`POST ${WORKSPACE}/script-versions/:versionId/comments`]: { body: "Taken" },
+  [`PATCH ${WORKSPACE}/script-versions/:versionId/visibility`]: { isClientVisible: true, expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/script-versions/:versionId/review-requests`]: {
+    stage: "internal",
+    reviewers: [{ userId: "user-a" }],
+    expectedRowVersion: 0,
+  },
   [`POST ${WORKSPACE}/scripts/:scriptId/versions`]: { label: "Taken" },
   [`POST ${WORKSPACE}/scripts/:scriptId/versions/:versionId/restore`]: undefined,
   [`POST ${WORKSPACE}/scripts/:scriptId/comments`]: { blockId: "intro", body: "Taken" },
@@ -227,6 +249,9 @@ const QUERIES: Record<string, string> = {
   [`DELETE ${WORKSPACE}/hierarchy/containers/:containerId`]: "?expectedRowVersion=0",
   [`DELETE ${WORKSPACE}/projects/:projectId/raw/folders/:folderId`]: "?expectedRowVersion=0",
   [`DELETE ${WORKSPACE}/projects/:projectId/raw/files/:fileId`]: "?expectedRowVersion=0",
+  [`DELETE ${WORKSPACE}/scripts/:scriptId`]: "?expectedRowVersion=0",
+  [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: "?against=script-version-a",
+  [`GET ${WORKSPACE}/script-versions/:versionId/reviewer-candidates`]: "?stage=internal",
   [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: "?stage=internal",
 };
 
@@ -244,6 +269,7 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "GET /api/v1/share/:token/hls/:versionId/master.m3u8",
       "GET /api/v1/share/:token/hls/:versionId/:variantName",
       "POST /api/v1/share/:token/versions/:versionId/comments",
+      "POST /api/v1/share/:token/script-versions/:versionId/comments",
       "POST /api/v1/share/:token/review-requests/:requestId/decisions",
       "GET /api/v1/share/:token/versions/:versionId/download",
     ],
@@ -429,6 +455,7 @@ describe("allowlisted routes", () => {
       ["GET", `${base}/hls/version-b/master.m3u8`],
       ["GET", `${base}/hls/version-b/720p.m3u8`],
       ["POST", `${base}/versions/version-b/comments`, { body: "x", frame: 0 }],
+      ["POST", `${base}/script-versions/script-version-b/comments`, { body: "x" }],
       ["GET", `${base}/versions/version-b/download`],
     ];
     for (const [method, url, payload] of attempts) {

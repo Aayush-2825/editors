@@ -170,6 +170,8 @@ What a role may do in an active workspace.
 | comment_script | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | write_script | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | approve_script | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| create_script | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_templates | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 
 ### Workspace: read-only
 
@@ -204,6 +206,8 @@ The same actions with the workspace in `read_only` (§5.7).
 | comment_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | write_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 | approve_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| create_script | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
+| manage_templates | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND |
 
 ### One's own view preferences (MASTER P3-A2)
 
@@ -482,6 +486,353 @@ Owners, PMs, and whoever deleted it while they still see where it was.
 | a raw file, deleted by them, with only a task left | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
 | a video, deleted by them, the project no longer theirs | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
 | a folder of Tree A | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script: who may view it (SCRIPTS-V2 §3)
+
+How the person has the script. A hidden one answers as an unknown id does. Clients and guests never see the live draft.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| workspace, no project | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| workspace, in a project not theirs | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| project, assigned to it | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| project, only a task there | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| project, not theirs | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| project, not theirs, a name on it | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| project, their own, no longer on the project | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| project, but it has none | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| restricted, shared with them | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| restricted, not shared, assigned to the project | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| restricted, their own | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script: someone else's, open to the workspace (SCRIPTS-V2 §3)
+
+What each role may do with the live script.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| convert | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script: their own (SCRIPTS-V2 §3)
+
+What each role may do with the live script.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| convert | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_access | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script: their own, reviewed (SCRIPTS-V2 §3)
+
+What each role may do with the live script.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| convert | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_access | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | state → 409 SCRIPT_HAS_REVIEW_HISTORY | state → 409 SCRIPT_HAS_REVIEW_HISTORY | role → 403 FORBIDDEN | state → 409 SCRIPT_HAS_REVIEW_HISTORY | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script: their own, archived (SCRIPTS-V2 §3)
+
+What each role may do with the live script.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| convert | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_access | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script: their own, read-only workspace (SCRIPTS-V2 §3)
+
+What each role may do with the live script.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| convert | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_access | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script version: internal review open (SCRIPTS-V2 §3)
+
+The actor holds a pending seat and did not publish it.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+| request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+
+### Script version: client review open (SCRIPTS-V2 §3)
+
+The actor holds a pending seat on the open client-stage request.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+
+### Script version: its publisher, internal review open (SCRIPTS-V2 §3)
+
+Staff published it, asked for the review and hold a pending seat.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| approve | separation_of_duties → 403 FORBIDDEN | separation_of_duties → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+| request_changes | separation_of_duties → 403 FORBIDDEN | separation_of_duties → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+
+### Script version: published, no request (SCRIPTS-V2 §3)
+
+Staff published it. No internal review has to come first.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | ✅ | ✅ | role → 403 FORBIDDEN | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| amend_reviewers | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| approve | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_changes | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script version: published by someone else, no request (SCRIPTS-V2 §3)
+
+Only managers ask for its review.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| amend_reviewers | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| approve | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_changes | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script version: a snapshot (SCRIPTS-V2 §3)
+
+Made by a restore or before 0027. It is read, and nothing else.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| download | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_client | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| resolve | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| set_client_visible | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| set_download_access | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_review_internal | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_review_client | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| cancel_request | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| amend_reviewers | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| approve | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_changes | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script version: not shown to the client (SCRIPTS-V2 §3)
+
+Another version may be; this one is not.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| resolve | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script version: of an archived script (SCRIPTS-V2 §3)
+
+Published, no request.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| resolve | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | state → 409 INVALID_TRANSITION | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| cancel_request | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| amend_reviewers | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| approve | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_changes | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Script version: of a script without a project (SCRIPTS-V2 §3)
+
+Client-visible. Only a link opens it outside.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | role → 403 FORBIDDEN |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | role → 403 FORBIDDEN |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | role → 403 FORBIDDEN |
+| cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | role → 403 FORBIDDEN |
+| amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | role → 403 FORBIDDEN |
+| approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | ✅ |
+| request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | ✅ |
+
+### Script version: read-only workspace (SCRIPTS-V2 §3)
+
+As the first table, with the workspace in `read_only`.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN |
+| comment_internal | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN |
+| resolve | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| amend_reviewers | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| approve | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+| request_changes | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+
+### Comment on a script (SCRIPTS-V2 §3)
+
+On a published version, or the team's own beside the live draft.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| read, version, client audience | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| read, version, internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| read, live draft | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| reply, version, client audience | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| resolve, someone else's | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| resolve, own | ✅ | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN |
+| resolve, live draft | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| change its audience, version | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| change its audience, live draft | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Share links and what they do not open (SCRIPTS-V2 §3)
+
+The guest holds the link named first.
+
+| State | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| a video link, on a published version of a script | ✅ | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND |
+| a script link, on the video of the same project | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+| a script link, on the project | ✅ | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND |
+| a script link, on the live script | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| a script link, on itself | ✅ | ✅ | ✅ | ✅ | visibility → 404 NOT_FOUND | ✅ |
+| a script link: share_link_revoke | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | role → 403 FORBIDDEN |
 
 ### update_member
 

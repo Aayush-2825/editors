@@ -13,7 +13,9 @@ import { guestCodes, guestMail, handle } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { as, decisionsOf, deliverableRow, ids, open, requestRow, startReviewsHarness, stopHarness, versionRow, world } from "../test/reviews-harness.js";
+import { openOnScript, scriptVersionRow, scriptWorld } from "../test/script-reviews.js";
 import { deleteDeliverable, deleteVersion } from "./commands/deliverables.js";
+import { reviews } from "./commands/reviews.js";
 
 beforeAll(startReviewsHarness, 90_000);
 afterAll(stopHarness);
@@ -753,5 +755,46 @@ describe("what the share page says its visitor may do", () => {
         "{"workspaceName":"Aurora","scope":"video","mode":"review","requiresPasscode":false,"requiresGuestEntry":false,"guest":{"name":"Gina","email":"gina@client.test"},"verification":{"email":"gina@client.test","verified":false},"deliverables":[{"id":"id-0","projectId":"project-a","name":"Hero","folderName":null,"status":"awaiting_review","deliveredAt":null,"versionCount":1,"currentVersion":{"id":"id-1","versionNumber":1,"reviewStatus":"awaiting_review"},"_perm":{"actions":["view"],"rowVersion":1}}],"versions":[{"id":"id-1","deliverableId":"id-0","versionNumber":1,"processingStatus":"ready","reviewStatus":"awaiting_review","durationFrames":null,"fpsNum":null,"fpsDen":null,"width":null,"height":null,"createdAt":"TIME","posterUrl":null,"openRequest":{"id":"id-2","versionId":"id-1","stage":"client","status":"open","message":null,"dueAt":null,"requestedBy":{"name":"pm","role":"project_manager"}},"_perm":{"actions":["view"],"rowVersion":1}}],"comments":[],"nextCursor":null}",
       ]
     `);
+  });
+});
+
+describe("deciding on a script", () => {
+  /** Gina's code is entered on a video's link, and she has a seat on a script's review too. */
+  async function alsoSeated() {
+    const { link, browser } = await verified();
+    const w = await scriptWorld();
+    const requestId = await openOnScript(w, "pm", { stage: "client", reviewers: [{ guestEmail: GINA.email }], makeClientVisible: true });
+    return { ...w, requestId, link, browser };
+  }
+
+  it("not by a link to a video, whoever holds it", async () => {
+    const s = await alsoSeated();
+    expect(answer(await decide(s.browser, s.link.token, s.requestId))).toEqual([404, "not_found"]);
+    expect((await requestRow(s.requestId)).status).toBe("open");
+  });
+
+  // The routes are in script-outside.integration.test.ts; the command judges the link it locked all the same.
+  it("by a link to that script and to no other", async () => {
+    const s = await alsoSeated();
+    const { id: sessionId, guestIdentityId } = await sessionOf(s.link.id);
+    const deciding = () =>
+      reviews.decide(createRepository(handle.db).systemScope("a", "test: a guest decides"), {
+        requestId: s.requestId,
+        decision: "approve",
+        actor: { kind: "guest", workspaceId: "a", guestId: guestIdentityId!, email: GINA.email, emailVerified: true, shareLinkId: s.link.id },
+        guestSessionId: sessionId,
+        workspaceStatus: "active",
+        audit: { actorUserId: null },
+      });
+    const point = (scriptId: string) =>
+      handle.db.update(shareLinks).set({ scopeType: "script", deliverableId: null, scriptId }).where(eq(shareLinks.id, s.link.id));
+    await expect(deciding()).rejects.toMatchObject({ statusCode: 404 });
+    await point((await scriptWorld()).scriptId);
+    await expect(deciding()).rejects.toMatchObject({ statusCode: 404 });
+    expect(await decisionsOf(s.requestId)).toEqual([]);
+    await point(s.scriptId);
+    expect((await deciding()).version.reviewStatus).toBe("approved");
+    expect((await scriptVersionRow(s.versionId)).reviewStatus).toBe("approved");
+    expect(await decisionsOf(s.requestId)).toEqual([expect.objectContaining({ decidedByKind: "guest" })]);
   });
 });

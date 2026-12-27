@@ -11,6 +11,7 @@ import { createEmailWorker, forgetFinishedMail } from "./email/worker.js";
 import { createDigestWorker, scheduleDailyDigest } from "./digest/digest-worker.js";
 import { loadWorkerEnv } from "./env.js";
 import { createWorkerHealthServer } from "./health.js";
+import { createScriptCommentsWorker, scheduleScriptComments } from "./conversions/script-comments.js";
 import { finishWithin, reportWorkerErrors, SHUTDOWN_MS, sweepTranscodeTmp } from "./lifecycle.js";
 import { createUploadJanitorWorker, reviveUploadCleanups, scheduleUploadJanitor } from "./uploads/upload-janitor.js";
 import { createPurgeWorker, schedulePurge } from "./purge/purge-worker.js";
@@ -235,6 +236,17 @@ void scheduleUploadJanitor(redis).catch((err: unknown) => {
   console.error("[worker] Could not schedule the upload janitor:", err instanceof Error ? err.message : String(err));
 });
 
+const scriptCommentsWorker = createScriptCommentsWorker({ connection: redis, db: dbHandle.db });
+scriptCommentsWorker.on("completed", (_job, { scripts, converted, resolved }) => {
+  if (scripts > 0) console.log(`[worker] Moved ${converted} old comment(s) of ${scripts} script(s), ${resolved} resolved since`);
+});
+scriptCommentsWorker.on("failed", (job, err) => {
+  console.error(`[worker] Script comments ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
+void scheduleScriptComments(redis).catch((err: unknown) => {
+  console.error("[worker] Could not schedule the script comments:", err instanceof Error ? err.message : String(err));
+});
+
 videoWorker.on("completed", (job, result) => {
   console.log(
     `[worker] Video transcode ${job.id ?? "unknown"} (${result.versionId}) ready`,
@@ -268,6 +280,7 @@ const workers = [
   emailReconcileWorker,
   purgeWorker,
   janitorWorker,
+  scriptCommentsWorker,
 ];
 reportWorkerErrors(workers);
 

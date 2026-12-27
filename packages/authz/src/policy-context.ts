@@ -3,6 +3,7 @@ import type {
   ReviewStatus,
   ReviewStageValue,
   ReviewerState,
+  ScriptVisibility,
   ShareLinkMode,
   ShareLinkScopeType,
   WorkspaceRole,
@@ -42,9 +43,15 @@ export interface PolicyContext {
   readonly tasks: ReadonlyMap<string, TaskFacts>;
   readonly deliverables: ReadonlyMap<string, DeliverableFacts>;
   readonly versions: ReadonlyMap<string, VersionFacts>;
+  /** Live scripts asked about, or above something asked about. */
+  readonly scripts: ReadonlyMap<string, ScriptFacts>;
+  readonly scriptVersions: ReadonlyMap<string, ScriptVersionFacts>;
   /** Every loaded review request, open or closed, by id. */
   readonly reviewRequests: ReadonlyMap<string, ReviewRequestFacts>;
-  /** The open request of a version, by version id (at most one, `rr_one_open_per_version`). */
+  /**
+   * The open request of a version, by the id of the video or script version (at most one,
+   * `rr_one_open_per_version` and `rr_one_open_per_script_version`).
+   */
   readonly openRequestByVersion: ReadonlyMap<string, ReviewRequestFacts>;
   readonly comments: ReadonlyMap<string, CommentFacts>;
   readonly shareLinks: ReadonlyMap<string, ShareLinkFacts>;
@@ -137,6 +144,31 @@ export interface VersionFacts {
   readonly hasHistory: boolean;
 }
 
+export interface ScriptFacts {
+  readonly id: string;
+  /** Null for a script of the workspace: no client has it, and it cannot be reviewed. */
+  readonly projectId: string | null;
+  readonly visibility: ScriptVisibility;
+  readonly createdById: string | null;
+  /** Shared with the actor by name (`script_members`). Not asked for managers, who see every script. */
+  readonly isMember: boolean;
+  readonly isArchived: boolean;
+  /** A review request points at one of its versions: it is kept, not deleted. */
+  readonly hasHistory: boolean;
+}
+
+export interface ScriptVersionFacts {
+  readonly id: string;
+  readonly scriptId: string;
+  /** Who published it, and so never decides on it. Null once their account is gone. */
+  readonly publishedById: string | null;
+  /** Published by someone, with its content fixed; else a snapshot (before a restore, or older than 0027). */
+  readonly published: boolean;
+  readonly reviewStatus: ReviewStatus;
+  readonly isClientVisible: boolean;
+  readonly clientDownloadEnabled: boolean;
+}
+
 export interface ReviewerSeat {
   readonly id: string;
   /** A member or client user; null for a guest seat. */
@@ -148,7 +180,9 @@ export interface ReviewerSeat {
 
 export interface ReviewRequestFacts {
   readonly id: string;
-  readonly versionId: string;
+  /** What it is about: a video version, or else a published script version. */
+  readonly versionId: string | null;
+  readonly scriptVersionId?: string | null;
   readonly stage: ReviewStageValue;
   readonly status: ReviewRequestStatus;
   readonly requestedBy: string;
@@ -157,9 +191,11 @@ export interface ReviewRequestFacts {
 
 export interface CommentFacts {
   readonly id: string;
-  /** What it is about: a version, or else a task (the team's own, always internal). */
+  /** What it is about: a version, a task, or a script (a version of it, or its live draft). On a task or a draft it is the team's own. */
   readonly versionId: string | null;
   readonly taskId?: string | null;
+  readonly scriptId?: string | null;
+  readonly scriptVersionId?: string | null;
   readonly audience: CommentAudience;
   readonly authorUserId: string | null;
   readonly guestIdentityId: string | null;
@@ -169,10 +205,12 @@ export interface CommentFacts {
 
 export interface ShareLinkFacts {
   readonly id: string;
-  readonly scopeType: ShareLinkScopeType;
+  readonly scopeType: ShareLinkScopeType | "script";
   readonly deliverableId: string | null;
   readonly projectId: string | null;
   readonly folderName: string | null;
+  /** Set for the scope `script`, which names nothing else. */
+  readonly scriptId?: string | null;
   readonly mode: ShareLinkMode;
   readonly canComment: boolean;
   readonly canApprove: boolean;

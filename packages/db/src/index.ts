@@ -5,6 +5,7 @@
 export * from "./schema/index.js";
 export * from "./chat-access.js";
 export * from "./expressions.js";
+export * from "./script-comments.js";
 export * from "./helpers.js";
 export * from "./pagination.js";
 export * from "./plan-config.js";

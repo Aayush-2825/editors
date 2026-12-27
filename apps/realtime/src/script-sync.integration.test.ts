@@ -8,23 +8,37 @@ import type { AddressInfo } from "node:net";
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import { createAuth, createRedisClient } from "@repo/auth";
 import {
+  and,
+  auditLogs,
   createTestDatabase,
   eq,
   generateId,
   projectMemberAssignments,
   projects,
+  scriptMembers,
   scripts,
+  scriptVersions,
   waitForLockWaits,
   workspaceMembers,
   workspaces,
   type TestDatabase,
 } from "@repo/db/testing";
-import { carriesScriptContent, REALTIME_ACCESS_CHANNEL, updateScriptSchema, type AccessChangedEvent, type AuthEmailPayload } from "@repo/shared";
+import {
+  carriesScriptContent,
+  LIVE_SCRIPT_CHANNEL,
+  liveScriptReplyKey,
+  REALTIME_ACCESS_CHANNEL,
+  updateScriptSchema,
+  type AccessChangedEvent,
+  type AuthEmailPayload,
+  type LiveScriptReply,
+} from "@repo/shared";
 import WebSocket from "ws";
 import * as Y from "yjs";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPerson as signUpPerson, type Person } from "../test/people.js";
 import { createRealtimeServer } from "./index.js";
+import { scriptBlocks } from "./script-blocks.js";
 import { fillEmptyScript, scriptPlainText } from "./script-text.js";
 
 const SECRET = "realtime-sync-test-secret-0123456789abcdef";
@@ -166,6 +180,8 @@ const until = async (check: () => boolean | Promise<boolean>, what: string, ms =
   }
   throw new Error(`timed out waiting for ${what}`);
 };
+/** Long enough for what should not happen to have happened. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
 const within = <T>(ms: number, promise: Promise<T>, what: string) =>
   Promise.race([promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} did not happen within ${ms} ms`)), ms))]);
 const storedText = async (scriptId: string) => {
@@ -341,7 +357,6 @@ describe("a workspace that is locked", () => {
   };
   afterEach(() => database.migrator.db.update(workspaces).set({ status: "active", lockSource: null }).where(eq(workspaces.id, ids.wsA)));
   const connections = (scriptId: string = ids.script) => server.hocuspocus.documents.get(`script:${scriptId}`)?.getConnections() ?? [];
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 800));
 
   it("closes its scripts within 5 seconds; they open again read-only, and writable once it is unlocked", async () => {
     const [owner, writer] = [connect(people.owner, ids.script), connect(people.writer, ids.script)];
@@ -418,7 +433,10 @@ describe("a workspace that is locked", () => {
     await owner.synced;
     await setStatus("suspended");
     await within(5_000, owner.closed, "the connection to close");
-    await within(5_000, owner.failed, "the next one to be refused");
+    // Its pages are no longer ours, so the next socket is refused before anything is asked on it,
+    // and from the app's own page the document is.
+    expect(await rawUpgrade({ cookie: people.owner.cookie, origin: ORIGIN })).toEqual({ status: 403 });
+    await within(5_000, connect(people.owner, ids.script, { origin: "http://localhost:3000" }).failed, "the next one to be refused");
     expect(connections()).toEqual([]);
   });
 
@@ -461,6 +479,34 @@ const row = async () => (await database.migrator.db.select().from(scripts).where
 const setRow = (values: Partial<typeof scripts.$inferInsert>) =>
   database.migrator.db.update(scripts).set(values).where(eq(scripts.id, ids.script));
 const linesOf = (doc: Y.Doc) => scriptPlainText(doc).split("\n").filter(Boolean).sort();
+/** Asks the live server as the API does, over Redis. */
+const ask = async (request: object): Promise<LiveScriptReply> => {
+  const requestId = randomUUID();
+  const waiting = redis.duplicate();
+  try {
+    await redis.publish(LIVE_SCRIPT_CHANNEL, JSON.stringify({ requestId, scriptId: ids.script, until: Date.now() + 5_000, ...request }));
+    const answer = await waiting.blpop(liveScriptReplyKey(requestId), 8);
+    if (!answer) throw new Error("the live server did not answer");
+    expect(await redis.llen(liveScriptReplyKey(requestId))).toBe(0);
+    return JSON.parse(answer[1]) as LiveScriptReply;
+  } finally {
+    waiting.disconnect();
+  }
+};
+const restoreOf = (versionId: string, actor: Person = people.owner) =>
+  ({ kind: "restore", versionId, actorUserId: actor.userId, ipAddress: null, userAgent: null });
+/** A version whose document holds these lines. */
+const versionOf = async (text: string, scriptId = ids.script, workspaceId = ids.wsA) => {
+  const doc = new Y.Doc();
+  fillEmptyScript(doc, text);
+  const last = await database.migrator.db.select({ n: scriptVersions.versionNumber }).from(scriptVersions).where(eq(scriptVersions.scriptId, scriptId));
+  const id = randomUUID();
+  await database.migrator.db.insert(scriptVersions).values({
+    id, workspaceId, scriptId, versionNumber: Math.max(0, ...last.map(({ n }) => n)) + 1, title: "Kept", label: "Kept",
+    yjsState: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64"), plainText: text,
+  });
+  return id;
+};
 const leave = async (...clients: Client[]) => {
   for (const client of clients) client.provider.destroy();
   await until(() => !server.hocuspocus.documents.has(`script:${ids.script}`), "the document to unload");
@@ -468,7 +514,7 @@ const leave = async (...clients: Client[]) => {
 
 describe("the live document is the only source of a script (SV1b)", () => {
   it("stores plain text that matches what two people wrote", async () => {
-    await setRow({ yjsState: null, plainText: "" });
+    await setRow({ yjsState: null, yjsStateBin: null, plainText: "" });
     const a = connect(people.owner, ids.script);
     const b = connect(people.writer, ids.script);
     await Promise.all([a.synced, b.synced]);
@@ -487,7 +533,7 @@ describe("the live document is the only source of a script (SV1b)", () => {
   }, 20_000);
 
   it("two people and a save with old content in it never lose an edit", async () => {
-    await setRow({ yjsState: null, plainText: "", title: "Pilot" });
+    await setRow({ yjsState: null, yjsStateBin: null, plainText: "", title: "Pilot" });
     const a = connect(people.owner, ids.script);
     const b = connect(people.writer, ids.script);
     await Promise.all([a.synced, b.synced]);
@@ -518,7 +564,7 @@ describe("the live document is the only source of a script (SV1b)", () => {
   it("opens a script that has text but no document, once, however many times it is loaded", async () => {
     // "AAA=" is an empty document: what a browser sent before the editor wrote to the shared one.
     for (const yjsState of [null, "AAA="]) {
-      await setRow({ yjsState, plainText: "First line\n\nThird line" });
+      await setRow({ yjsState, yjsStateBin: null, plainText: "First line\n\nThird line" });
       const a = connect(people.owner, ids.script);
       await a.synced;
       expect(scriptPlainText(a.doc)).toBe("First line\n\nThird line");
@@ -540,7 +586,7 @@ describe("the live document is the only source of a script (SV1b)", () => {
     const byServer = new Y.Doc();
     fillEmptyScript(byServer, "");
     for (const doc of [byEditor, byServer]) {
-      await setRow({ yjsState: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64"), plainText: "The only copy\nof two lines" });
+      await setRow({ yjsState: Buffer.from(Y.encodeStateAsUpdate(doc)).toString("base64"), yjsStateBin: null, plainText: "The only copy\nof two lines" });
       const a = connect(people.owner, ids.script);
       await a.synced;
       expect(scriptPlainText(a.doc)).toBe("The only copy\nof two lines");
@@ -553,7 +599,7 @@ describe("the live document is the only source of a script (SV1b)", () => {
   it("lets nobody edit a script of an archived project, and still shows it", async () => {
     const setProject = (status: "active" | "archived") =>
       database.migrator.db.update(projects).set({ status }).where(eq(projects.id, ids.project));
-    await setRow({ yjsState: null, plainText: "Final script" });
+    await setRow({ yjsState: null, yjsStateBin: null, plainText: "Final script" });
     await setProject("archived");
     try {
       const a = connect(people.owner, ids.script);
@@ -579,8 +625,293 @@ describe("the live document is the only source of a script (SV1b)", () => {
     await within(5_000, a.synced, "the first sync");
   });
 
+  /** Every line of the live document and of the versions kept before a restore. */
+  const kept = async () =>
+    (await database.migrator.db.select().from(scriptVersions).where(and(eq(scriptVersions.scriptId, ids.script), eq(scriptVersions.reason, "restore"))).orderBy(scriptVersions.versionNumber));
+
   // Tried on this server with a second person in the script: writing the row, making everyone
   // reload it, and applying the old state all lose the restored text; only replacing the content
-  // inside the live document keeps it. Until SV2 does that, the route answers 409 RESTORE_UNAVAILABLE.
-  it.todo("SV2 (SCRIPTS-V2-PLAN 5.2): a restored version survives the other person's next edit");
+  // inside the live document keeps it.
+  it("SV2 (SCRIPTS-V2-PLAN 5.2): a restored version survives the other person's next edit", async () => {
+    await setRow({ yjsState: null, yjsStateBin: null, plainText: "" });
+    const version = await versionOf("Restored one\nRestored two");
+    const a = connect(people.owner, ids.script);
+    const b = connect(people.writer, ids.script);
+    await Promise.all([a.synced, b.synced]);
+    typeLine(b.doc, "written since");
+    await until(() => linesOf(a.doc).includes("written since"), "A to see B's line");
+
+    expect(await ask(restoreOf(version))).toEqual({ ok: true });
+    await until(() => linesOf(b.doc).includes("Restored one"), "B to see the restored text");
+    typeLine(b.doc, "B's next edit");
+    await until(() => linesOf(a.doc).includes("B's next edit"), "A to see it");
+    const wanted = ["B's next edit", "Restored one", "Restored two"];
+    expect([linesOf(a.doc), linesOf(b.doc)]).toEqual([wanted, wanted]);
+    await leave(a, b);
+
+    // A refresh shows the same, and what was there before is a version of its own.
+    const c = connect(people.owner, ids.script);
+    await c.synced;
+    expect(linesOf(c.doc)).toEqual(wanted);
+    expect((await row()).plainText.split("\n").filter(Boolean).sort()).toEqual(wanted);
+    const [before, ...more] = await kept();
+    expect(more).toEqual([]);
+    expect(before!.plainText.trim()).toBe("written since");
+    expect(before).toMatchObject({ createdByUserId: people.owner.userId, reviewStatus: "draft" });
+    const audit = await database.migrator.db.select().from(auditLogs).where(and(eq(auditLogs.targetId, ids.script), eq(auditLogs.action, "script.restored")));
+    expect(audit.map((entry) => [entry.actorUserId, entry.metadata])).toEqual([[people.owner.userId, { versionId: version, versionNumber: 1, keptVersionId: before!.id }]]);
+  }, 20_000);
+
+  it("two people who type all through a restore end with the same text, and no line of theirs is lost", async () => {
+    await database.migrator.db.delete(scriptVersions).where(eq(scriptVersions.scriptId, ids.script));
+    await setRow({ yjsState: null, yjsStateBin: null, plainText: "" });
+    const version = await versionOf("Restored one\nRestored two");
+    const a = connect(people.owner, ids.script);
+    const b = connect(people.writer, ids.script);
+    await Promise.all([a.synced, b.synced]);
+    const typed: string[] = [];
+    const type = (client: Client, who: string) => {
+      const line = `${who} ${String(typed.length).padStart(3, "0")}`;
+      typed.push(line);
+      typeLine(client.doc, line);
+    };
+    const typing = setInterval(() => (type(a, "A"), type(b, "B")), 5);
+    try {
+      await until(() => typed.length > 40, "some lines before");
+      expect(await ask(restoreOf(version))).toEqual({ ok: true });
+      const then = typed.length;
+      await until(() => typed.length > then + 40, "some lines after");
+    } finally {
+      clearInterval(typing);
+    }
+    const last = typed.slice(-2);
+    await until(() => [a, b].every(({ doc }) => last.every((line) => linesOf(doc).includes(line))), "both to have the last lines");
+    expect(scriptPlainText(a.doc)).toBe(scriptPlainText(b.doc));
+    const live = linesOf(a.doc);
+    expect(live.filter((line) => line.startsWith("Restored"))).toEqual(["Restored one", "Restored two"]);
+    const [before] = await kept();
+    const old = before!.plainText.split("\n").filter(Boolean);
+    expect(old.length).toBeGreaterThan(0);
+    expect(old.filter((line) => live.includes(line))).toEqual([]);
+    expect([...old, ...live.filter((line) => !line.startsWith("Restored"))].sort()).toEqual([...typed].sort());
+    await leave(a, b);
+    expect((await row()).plainText.split("\n").filter(Boolean).sort()).toEqual(live);
+  }, 30_000);
+
+  it("answers what everyone has at this moment, before it is stored, and of a script nobody has open", async () => {
+    await setRow({ yjsState: null, yjsStateBin: null, plainText: "Stored" });
+    const read = async () => {
+      const reply = await ask({ kind: "read" });
+      if (!reply.ok || !reply.snapshot) throw new Error(JSON.stringify(reply));
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, new Uint8Array(Buffer.from(reply.snapshot.yjsState, "base64")));
+      expect(scriptPlainText(doc)).toBe(reply.snapshot.plainText);
+      expect(scriptBlocks(doc)).toEqual(reply.snapshot.content);
+      return reply.snapshot.plainText;
+    };
+    expect(await read()).toBe("Stored");
+    await until(() => server.hocuspocus.documents.size === 0, "the document to unload");
+    const a = connect(people.owner, ids.script);
+    await a.synced;
+    typeLine(a.doc, "not stored yet");
+    await until(() => server.hocuspocus.documents.get(`script:${ids.script}`)!.getXmlFragment("document-store").toString().includes("not stored yet"), "the server to have it");
+    expect(await read()).toBe("Stored\nnot stored yet");
+    expect(a.codes).toEqual([]);
+  }, 20_000);
+
+  it("refuses a restore that may not be, and changes nothing", async () => {
+    await setRow({ yjsState: null, yjsStateBin: null, plainText: "As it is" });
+    await database.migrator.db.delete(scriptVersions).where(eq(scriptVersions.scriptId, ids.script));
+    const version = await versionOf("Older");
+    const foreign = await versionOf("Another studio's", ids.scriptB, ids.wsB);
+    const beside = randomUUID();
+    await database.migrator.db.insert(scripts).values({ id: beside, workspaceId: ids.wsA, projectId: ids.project, title: "Beside it" });
+    const neighbour = await versionOf("The script beside it", beside);
+    const huge = await versionOf("x".repeat(LIMITS.documentBytes + 1));
+    const cases: [object, string][] = [
+      [restoreOf(foreign), "VERSION_NOT_FOUND"],
+      [restoreOf(neighbour), "VERSION_NOT_FOUND"],
+      [restoreOf(randomUUID()), "VERSION_NOT_FOUND"],
+      [restoreOf(version, people.editor), "FORBIDDEN"],
+      [restoreOf(version, people.other), "FORBIDDEN"],
+      [restoreOf(huge), "DOCUMENT_TOO_LARGE"],
+    ];
+    const a = connect(people.owner, ids.script);
+    await a.synced;
+    for (const [request, code] of cases) expect(await ask(request), code).toEqual({ ok: false, code });
+    expect(linesOf(a.doc)).toEqual(["As it is"]);
+
+    // The database refuses the version that would keep the old text: the old text comes back.
+    await database.migrator.pool.query(`
+      create function refuse_restore() returns trigger language plpgsql as $$ begin raise exception 'no'; end $$;
+      create trigger refuse_restore before insert on script_versions for each row execute function refuse_restore();`);
+    try {
+      expect(await ask(restoreOf(version))).toEqual({ ok: false, code: "FAILED" });
+    } finally {
+      await database.migrator.pool.query("drop trigger refuse_restore on script_versions; drop function refuse_restore()");
+    }
+    typeLine(a.doc, "goes on");
+    await leave(a);
+    expect((await row()).plainText).toBe("As it is\ngoes on");
+    expect(await kept()).toEqual([]);
+  }, 30_000);
+
+  describe("something changes between the first look and the write (the script's row is held meanwhile)", () => {
+    const setProject = (status: "active" | "archived") => `update projects set status = '${status}' where id = '${ids.project}'`;
+    const setWorkspace = (status: "active" | "read_only") => `update workspaces set status = '${status}' where id = '${ids.wsA}'`;
+    const setRole = (role: "scriptwriter" | "editor") => `update workspace_members set role = '${role}' where id = '${people.writer.memberId}'`;
+    const CHANGES: [string, () => string, () => string, string][] = [
+      ["the script is archived", () => `update scripts set archived_at = now() where id = '${ids.script}'`, () => `update scripts set archived_at = null where id = '${ids.script}'`, "SCRIPT_ARCHIVED"],
+      ["its project is archived", () => setProject("archived"), () => setProject("active"), "SCRIPT_ARCHIVED"],
+      ["the workspace is locked", () => setWorkspace("read_only"), () => setWorkspace("active"), "FORBIDDEN"],
+      ["they may only read now", () => setRole("editor"), () => setRole("scriptwriter"), "FORBIDDEN"],
+      ["the script is no longer theirs to open", () => `update scripts set visibility = 'restricted' where id = '${ids.script}'`, () => `update scripts set visibility = 'project' where id = '${ids.script}'`, "FORBIDDEN"],
+      ["the script is deleted", () => `update scripts set deleted_at = now() where id = '${ids.script}'`, () => `update scripts set deleted_at = null where id = '${ids.script}'`, "SCRIPT_NOT_FOUND"],
+    ];
+
+    it.each(CHANGES)("%s: the old text comes back, and what was typed meanwhile stays", async (_what, change, undo, code) => {
+      await setRow({ yjsState: null, yjsStateBin: null, plainText: "As it is" });
+      await database.migrator.db.delete(scriptVersions).where(eq(scriptVersions.scriptId, ids.script));
+      const version = await versionOf("Older");
+      const a = connect(people.owner, ids.script);
+      await a.synced;
+      const holder = await database.migrator.pool.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("select 1 from scripts where id = $1 for update", [ids.script]);
+        const answer = ask(restoreOf(version, people.writer));
+        await waitForLockWaits(database.runtime.pool, 1);
+        await until(() => linesOf(a.doc).includes("Older"), "the text that is being restored");
+        typeLine(a.doc, "typed meanwhile");
+        await holder.query(change());
+        await holder.query("COMMIT");
+        expect(await answer).toEqual({ ok: false, code });
+        await until(() => linesOf(a.doc).includes("As it is"), "the old text to come back");
+        expect(linesOf(a.doc)).toEqual(["As it is", "typed meanwhile"]);
+        expect(await kept()).toEqual([]);
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        await database.migrator.pool.query(undo());
+      }
+    }, 20_000);
+
+    it("and what is so from the start is refused before anything is shown", async () => {
+      await setRow({ yjsState: null, yjsStateBin: null, plainText: "As it is", archivedAt: new Date() });
+      try {
+        expect(await ask(restoreOf(await versionOf("Older")))).toEqual({ ok: false, code: "SCRIPT_ARCHIVED" });
+        expect((await row()).plainText).toBe("As it is");
+      } finally {
+        await setRow({ archivedAt: null });
+      }
+    });
+  });
+
+  it("does one request once: with two servers listening, and one after the other when two come together", async () => {
+    await database.migrator.db.delete(scriptVersions).where(eq(scriptVersions.scriptId, ids.script));
+    await setRow({ yjsState: null, yjsStateBin: null, plainText: "Before" });
+    const [first, second] = [await versionOf("First"), await versionOf("Second")];
+    const twin = createRealtimeServer(serverOptions());
+    await listen(twin);
+    try {
+      const a = connect(people.owner, ids.script);
+      await a.synced;
+      expect(await Promise.all([ask(restoreOf(first)), ask(restoreOf(second))])).toEqual([{ ok: true }, { ok: true }]);
+      await until(() => linesOf(a.doc).length === 1 && linesOf(a.doc)[0] !== "Before", "the restored text");
+      // Long enough for the second server to have done it as well, if it did.
+      await settle();
+      const [one, two, ...more] = await kept();
+      expect(more).toEqual([]);
+      expect([one!.versionNumber, two!.versionNumber]).toEqual([3, 4]);
+      expect(one!.plainText).toBe("Before");
+      expect([two!.plainText, ...linesOf(a.doc)].sort()).toEqual(["First", "Second"]);
+    } finally {
+      for (const dispose of disposables.splice(0)) dispose();
+      await twin.close();
+    }
+  }, 30_000);
+});
+
+describe("access that changed and nobody said so", () => {
+  let deaf: typeof server;
+  let address = "";
+  beforeAll(async () => {
+    deaf = createRealtimeServer({ ...serverOptions(), statusSweepMs: 300 });
+    address = await listen(deaf);
+  });
+  afterEach(async () => {
+    for (const dispose of disposables.splice(0)) dispose();
+    await until(() => deaf.hocuspocus.documents.size === 0, "every document to unload");
+  });
+  afterAll(() => deaf.close());
+
+  const held = () => deaf.hocuspocus.documents.get(`script:${ids.script}`)?.getConnections() ?? [];
+  const open = async (person: Person) => {
+    const client = connect(person, ids.script, { url: address });
+    await client.synced;
+    await until(() => held().length === 1, "the connection");
+    return client;
+  };
+  const becomes = (readOnly: boolean) => until(() => held().length === 1 && held()[0]!.readOnly === readOnly, `a connection with readOnly ${readOnly}`);
+
+  it("an open tab of a project that is archived is told, and may write again when it is not", async () => {
+    const writer = await open(people.writer);
+    expect(held()[0]!.readOnly).toBe(false);
+    await database.migrator.db.update(projects).set({ status: "archived" }).where(eq(projects.id, ids.project));
+    try {
+      expect(await within(5_000, writer.closed, "the connection to close")).toMatchObject({ reason: "WORKSPACE_STATUS_CHANGED" });
+      await becomes(true);
+      expect(writer.provider.authorizedScope).toBe("readonly");
+    } finally {
+      await database.migrator.db.update(projects).set({ status: "active" }).where(eq(projects.id, ids.project));
+    }
+    await becomes(false);
+  }, 20_000);
+
+  it("a scriptwriter who is now an editor only reads", async () => {
+    const writer = await open(people.writer);
+    await database.migrator.db.update(workspaceMembers).set({ role: "editor" }).where(eq(workspaceMembers.id, people.writer.memberId));
+    try {
+      await within(5_000, writer.closed, "the connection to close");
+      await becomes(true);
+    } finally {
+      await database.migrator.db.update(workspaceMembers).set({ role: "scriptwriter" }).where(eq(workspaceMembers.id, people.writer.memberId));
+    }
+  }, 20_000);
+
+  it("an archived script only reads; a deleted one, and one no longer shared by name, is closed", async () => {
+    const writer = await open(people.writer);
+    await setRow({ archivedAt: new Date() });
+    await within(5_000, writer.closed, "the connection to close");
+    await becomes(true);
+    await setRow({ archivedAt: null });
+    await becomes(false);
+
+    await setRow({ deletedAt: new Date() });
+    await until(() => held().length === 0, "the deleted script to close");
+    expect(await within(5_000, writer.failed, "the refusal")).toBeTruthy();
+    await setRow({ deletedAt: null, visibility: "restricted" });
+    for (const dispose of disposables.splice(0)) dispose();
+
+    await database.migrator.db.insert(scriptMembers).values({ workspaceId: ids.wsA, scriptId: ids.script, userId: people.writer.userId });
+    try {
+      const shared = await open(people.writer);
+      await database.migrator.db.delete(scriptMembers).where(eq(scriptMembers.scriptId, ids.script));
+      expect(await within(5_000, shared.closed, "the connection to close")).toMatchObject({ reason: "FORBIDDEN" });
+    } finally {
+      await setRow({ visibility: "project" });
+    }
+  }, 30_000);
+
+  it("a message about the script does it at once", async () => {
+    const a = connect(people.writer, ids.script);
+    await a.synced;
+    await setRow({ visibility: "restricted" });
+    try {
+      await redis.publish(REALTIME_ACCESS_CHANNEL, JSON.stringify({ workspaceId: ids.wsA, scriptId: ids.script, change: "script_access" }));
+      expect(await within(5_000, a.closed, "the connection to close")).toMatchObject({ reason: "FORBIDDEN" });
+    } finally {
+      await setRow({ visibility: "project" });
+    }
+  });
 });

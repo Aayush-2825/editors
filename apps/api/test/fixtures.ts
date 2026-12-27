@@ -54,6 +54,7 @@ import type { Redis } from "ioredis";
 import { buildApiServer, type BuildApiServerDeps } from "../src/app.js";
 import { createMailbox, signUpInvited, type InvitedUser, type InvitedUserInput } from "./invited-user.js";
 import type { DomainConfig } from "../src/lib/domain.js";
+import type { LiveScripts } from "../src/lib/live-scripts.js";
 import type { GuestCodeMail } from "../src/services/email-queue.js";
 
 
@@ -255,15 +256,18 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     workspaceId: ws,
     scriptId: `script-${ws}`,
     versionNumber: 1,
+    title: `${mark} draft`,
     label: `${mark} draft`,
   });
-  await db.insert(scriptComments).values({
+  await db.insert(comments).values({
     id: `script-comment-${ws}`,
     workspaceId: ws,
     scriptId: `script-${ws}`,
-    blockId: "intro",
+    scriptBlockId: "intro",
     authorUserId: userId,
-    body: `${mark} line note`,
+    body: {},
+    plainText: `${mark} line note`,
+    audience: "internal",
   });
   const sessionId = ws === "a" ? UPLOAD_A : UPLOAD_B;
   await db.insert(uploadReservations).values({
@@ -351,6 +355,16 @@ const unreachableStorage = new Proxy({} as StorageClient, {
         },
 });
 
+/** No live server runs here: a script is as it is stored, and its document as blocks is empty. */
+const storedScripts: LiveScripts = {
+  read: async (scriptId) => {
+    const [row] = await handle.db.select().from(scripts).where(eq(scripts.id, scriptId));
+    return { yjsState: row!.yjsState ?? "", plainText: row!.plainText, content: [] };
+  },
+  restore: () => Promise.reject(new Error("no live server runs in this suite")),
+  accessChanged: () => Promise.resolve(),
+};
+
 export const WEBHOOK_SECRET = "test-billing-webhook-secret";
 
 /** A billing webhook delivery signed as a provider signs it (A9: raw body + timestamp). */
@@ -421,6 +435,7 @@ export async function startHarnessWith(
     billingWebhookSecret: WEBHOOK_SECRET,
     allowPublicSignUp: false,
     storage,
+    liveScripts: storedScripts,
     ...(redis ? { redis } : {}),
     onRoute: ({ method, url }) => {
       for (const verb of [method].flat()) routes.push({ method: verb, url });

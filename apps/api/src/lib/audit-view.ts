@@ -70,6 +70,8 @@ const CHANGES: Record<string, readonly [string, string]> = {
   "review_request.created": ["version.from", "version.to"],
   "review_request.decided": ["before", "after"],
   "review_request.superseded": ["version.from", "version.to"],
+  "script.access_changed": ["before", "after"],
+  "script.client_visibility_changed": ["before", "after"],
   "script.reviewed": ["before", "after"],
   "task.moved": ["fromCategory", "toCategory"],
   "task.updated": ["fromCategory", "toCategory"],
@@ -142,7 +144,12 @@ interface Found {
 const LOOKUPS: Record<string, (repo: ScopedRepository, ids: string[]) => Promise<(Found & { id: string })[]>> = {
   client: (repo, ids) => repo.select({ id: clients.id, name: clients.name }).from(clients).where(inArray(clients.id, ids)),
   comment: (repo, ids) =>
-    repo.select({ id: comments.id, versionId: comments.versionId, taskId: comments.taskId }).from(comments).where(inArray(comments.id, ids)),
+    repo
+      // On a video or a task the name comes from there.
+      .select({ id: comments.id, versionId: comments.versionId, taskId: comments.taskId, name: scripts.title, projectId: scripts.projectId })
+      .from(comments)
+      .leftJoin(scripts, eq(scripts.id, comments.scriptId))
+      .where(inArray(comments.id, ids)),
   deliverable: (repo, ids) =>
     repo
       .select({ id: deliverables.id, name: deliverables.name, projectId: deliverables.projectId, deliverableId: deliverables.id })
@@ -172,11 +179,14 @@ const LOOKUPS: Record<string, (repo: ScopedRepository, ids: string[]) => Promise
     repo
       .select({
         id: reviewRequests.id,
+        name: scripts.title,
         projectId: reviewRequests.projectId,
         deliverableId: reviewRequests.deliverableId,
         versionId: reviewRequests.versionId,
       })
       .from(reviewRequests)
+      // A video's request is called by its video, below.
+      .leftJoin(scripts, eq(scripts.id, reviewRequests.scriptId))
       .where(inArray(reviewRequests.id, ids)),
   script: (repo, ids) =>
     repo.select({ id: scripts.id, name: scripts.title, projectId: scripts.projectId }).from(scripts).where(inArray(scripts.id, ids)),

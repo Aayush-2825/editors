@@ -6,7 +6,7 @@
  */
 import * as Y from "yjs";
 
-const FRAGMENT = "document-store";
+export const SCRIPT_FRAGMENT = "document-store";
 /** Elements that only hold other blocks. */
 const HOLDS_BLOCKS = new Set(["blockGroup", "blockContainer", "table"]);
 /** Written by the server, never by a person: every load of the same text makes the same document. */
@@ -20,7 +20,7 @@ const pushChildren = (stack: Node[], parent: Y.XmlFragment) => {
 };
 
 /** The words inside one block, in order. */
-function wordsOf(block: Y.XmlFragment): string {
+export function wordsOf(block: Y.XmlFragment): string {
   let words = "";
   const stack: Node[] = [];
   pushChildren(stack, block);
@@ -43,7 +43,7 @@ function wordsOf(block: Y.XmlFragment): string {
 export function scriptPlainText(doc: Y.Doc): string {
   const lines: string[] = [];
   const stack: Node[] = [];
-  pushChildren(stack, doc.getXmlFragment(FRAGMENT));
+  pushChildren(stack, doc.getXmlFragment(SCRIPT_FRAGMENT));
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!(node instanceof Y.XmlElement)) continue;
     if (HOLDS_BLOCKS.has(node.nodeName)) {
@@ -95,14 +95,14 @@ const paragraphsOf = (text: string) =>
  * same row makes the same update, and a tab that still holds an earlier one merges into it.
  */
 export function fillEmptyScript(doc: Y.Doc, text: string): void {
-  if (doc.getXmlFragment(FRAGMENT).length > 0 && (!text || scriptPlainText(doc))) return;
+  if (doc.getXmlFragment(SCRIPT_FRAGMENT).length > 0 && (!text || scriptPlainText(doc))) return;
 
   const filled = new Y.Doc();
   Y.applyUpdate(filled, Y.encodeStateAsUpdate(doc));
   filled.clientID = FILL_CLIENT_ID;
 
   filled.transact(() => {
-    const root = filled.getXmlFragment(FRAGMENT);
+    const root = filled.getXmlFragment(SCRIPT_FRAGMENT);
     const top = root.length > 0 ? root.get(0) : null;
     if (top instanceof Y.XmlElement && top.nodeName === "blockGroup" && !isSkeleton(root)) {
       // Cards without words: they stay, below the text.

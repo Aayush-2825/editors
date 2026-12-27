@@ -14,7 +14,7 @@ import { RESTRICTED_EDITOR_CATEGORIES } from "@repo/shared";
 import { ALLOW, deny, type Action, type Decision } from "../actions.js";
 import { isManager, type Actor, type MemberRole } from "../actor.js";
 import { domainActorFor, findSeat } from "../actor-classes.js";
-import type { PolicyContext, ReviewRequestFacts, ShareLinkFacts } from "../policy-context.js";
+import type { CommentFacts, PolicyContext, ReviewRequestFacts, ShareLinkFacts, VersionFacts } from "../policy-context.js";
 import type { Target } from "./target.js";
 
 /**
@@ -28,6 +28,13 @@ import type { Target } from "./target.js";
  * `not_found` for a request action on a version with no open request.
  */
 export function actionRule(ctx: PolicyContext, target: Target, action: Action): Decision {
+  const decision = ruleOf(ctx, target, action);
+  // A snapshot of a script is its history: it is read, and nothing else happens to it.
+  const snapshot = target.ref.kind === "script_version" && target.scriptVersion?.published === false;
+  return decision.allow && snapshot && action !== "view" ? deny("state") : decision;
+}
+
+function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
   const { actor } = ctx;
   switch (action) {
     case "view":
@@ -45,11 +52,12 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "resolve":
       return resolve(actor, target);
     case "change_audience":
-      if (!isManager(actor) || target.comment?.versionId === null) return deny("role");
+      // A comment on a task or beside a live draft is the team's for good.
+      if (!isManager(actor) || (target.comment && !isOnVersion(target.comment))) return deny("role");
       return target.comment?.deleted ? deny("state") : ALLOW;
     case "set_client_visible":
       if (!isManager(actor)) return deny("role");
-      return target.version?.processingStatus === "ready" ? ALLOW : deny("state");
+      return reviewed(ctx, target)?.processingStatus === "ready" ? ALLOW : deny("state");
     case "upload":
       if (actor.kind !== "member") return deny("role");
       // A new deliverable needs project membership; task-scoped access covers its own tasks only.
@@ -89,12 +97,12 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "archive":
       if (target.ref.kind === "task") return taskCommand(actor, target, "archive");
       if (!isManager(actor)) return deny("role");
-      return target.deliverable?.isArchived ? deny("state") : ALLOW;
+      return (target.deliverable ?? target.script)?.isArchived ? deny("state") : ALLOW;
     // A `state` denial of archive or unarchive on a deliverable is not the HTTP answer: the
     // route falls through to the command, which answers 409 INVALID_TRANSITION under its locks.
     case "unarchive":
       if (!isManager(actor)) return deny("role");
-      return target.deliverable?.isArchived ? ALLOW : deny("state");
+      return (target.deliverable ?? target.script)?.isArchived ? ALLOW : deny("state");
     case "delete_deliverable":
       return deleteDeliverable(actor, target);
     case "set_payable_editor":
@@ -117,13 +125,22 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "billing_purchase_storage":
       return allowRoles(actor, OWNER);
     case "update":
+      if (target.script) return writeScript(actor, target, SCRIPT_WRITERS);
       if (target.raw) return ownRaw(ctx, target);
       if (target.ref.kind === "project" || target.ref.kind === "project_container") return allowRoles(actor, MANAGERS);
       // Content edits of a task or deliverable; status changes are domain commands.
       // Role first: `state` reaches only someone who could otherwise act.
       if (actor.kind !== "member") return deny("role");
       return target.ref.kind === "deliverable" && target.deliverable?.isArchived ? deny("state") : ALLOW;
+    case "publish_version":
+      return writeScript(actor, target, SCRIPT_WRITERS);
+    case "convert":
+      return writeScript(actor, target, MANAGERS);
     case "delete":
+      if (target.script) {
+        const may = ownScript(actor, target);
+        return may.allow && target.script.hasHistory ? deny("state", "SCRIPT_HAS_REVIEW_HISTORY") : may;
+      }
       if (target.ref.kind === "raw_folder") return allowRoles(actor, MANAGERS);
       if (target.raw) return ownRaw(ctx, target);
       if (target.ref.kind === "project" || target.ref.kind === "project_container") return allowRoles(actor, MANAGERS);
@@ -137,13 +154,15 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "set_download_access":
     case "upload_client_visible":
     case "manage_upload":
-    case "manage_access":
     case "assign":
     case "delete_folder":
     case "create_closed_task":
     case "assign_raw":
       return allowRoles(actor, MANAGERS);
+    case "manage_access":
+      return target.script ? ownScript(actor, target) : allowRoles(actor, MANAGERS);
     case "view_members":
+    case "export":
       return allowRoles(actor, STAFF);
     // A task alone shows its project, not the project's files.
     case "view_project_files":
@@ -162,6 +181,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "comment_script":
       return allowRoles(actor, STAFF);
     case "write_script":
+    case "create_script":
       return allowRoles(actor, SCRIPT_WRITERS);
     // Asking to be assigned to a project (B2c): owners and PMs already have every one.
     case "request_project_access":
@@ -179,6 +199,7 @@ export function actionRule(ctx: PolicyContext, target: Target, action: Action): 
     case "manage_channels":
     case "moderate_messages":
     case "approve_script":
+    case "manage_templates":
       return allowRoles(actor, MANAGERS);
     case "grant_privileged_role":
     case "manage_payouts":
@@ -209,6 +230,63 @@ function allowRoles(actor: Actor, roles: readonly MemberRole[]): Decision {
 function inProject(ctx: PolicyContext, target: Target): boolean {
   if (isManager(ctx.actor) || ctx.memberProjectIds === null) return true;
   return ctx.memberProjectIds.has(target.raw?.projectId ?? target.project?.id ?? "");
+}
+
+/** The live script, for whoever may view it: an archived one is put back before it changes. */
+function writeScript(actor: Actor, target: Target, roles: readonly MemberRole[]): Decision {
+  const may = allowRoles(actor, roles);
+  return may.allow && target.script?.isArchived ? deny("state") : may;
+}
+
+/** Managers, or the scriptwriter who created it. */
+function ownScript(actor: Actor, target: Target): Decision {
+  const own = actor.kind === "member" && actor.role === "scriptwriter" && target.script?.createdById === actor.userId;
+  return isManager(actor) || own ? ALLOW : deny("role");
+}
+
+/** A comment on a version, of a video or of a script: the only kind that can be shown outside. */
+const isOnVersion = (comment: CommentFacts): boolean => comment.versionId !== null || Boolean(comment.scriptVersionId);
+
+/** What the review rules ask of a version, whatever it is a version of (STORYBOARDS-PLAN §3, SCRIPTS-V2 §3). */
+interface Reviewed extends Pick<VersionFacts, "processingStatus" | "reviewStatus" | "clientDownloadEnabled"> {
+  /** Never decides on it (§5.5 #1). Null once their account is gone. */
+  readonly madeBy: string | null;
+  /** Someone other than a manager who may ask the team to review it. */
+  readonly mayAskTeam: (userId: string, role: MemberRole) => boolean;
+  /** D2: the client is asked only after the team has approved. */
+  readonly requireInternalReview: boolean;
+  readonly isArchived: boolean;
+}
+
+function reviewed(ctx: PolicyContext, target: Target): Reviewed | null {
+  const { version, scriptVersion } = target;
+  if (version) {
+    const { processingStatus, reviewStatus, clientDownloadEnabled, uploadedBy } = version;
+    return {
+      processingStatus,
+      reviewStatus,
+      clientDownloadEnabled,
+      madeBy: uploadedBy,
+      // §5.6: an editor, for their own upload or their task's deliverable.
+      mayAskTeam: (userId, role) => role === "editor" && (uploadedBy === userId || target.task?.assigneeId === userId),
+      requireInternalReview: ctx.workspace.requireInternalReview,
+      isArchived: target.deliverable?.isArchived ?? false,
+    };
+  }
+  if (scriptVersion) {
+    const { reviewStatus, clientDownloadEnabled, publishedById } = scriptVersion;
+    return {
+      // A published version is complete; `actionRule` stops a snapshot.
+      processingStatus: "ready",
+      reviewStatus,
+      clientDownloadEnabled,
+      madeBy: publishedById,
+      mayAskTeam: (userId, role) => role === "scriptwriter" && publishedById === userId,
+      requireInternalReview: false,
+      isArchived: target.script?.isArchived ?? false,
+    };
+  }
+  return null;
 }
 
 /** Managers; people of the project, what they created or uploaded themselves (FH §9). */
@@ -266,7 +344,7 @@ function download(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
   // A project file has no review state: whoever sees it may take it.
   if (target.raw) return ALLOW;
-  const version = target.version;
+  const version = reviewed(ctx, target);
   if (!version) return deny("not_found");
   if (actor.kind === "client" && !version.clientDownloadEnabled) return deny("role");
   if (actor.kind === "guest") {
@@ -295,7 +373,8 @@ function comment(ctx: PolicyContext, target: Target): Decision {
 }
 
 function resolve(actor: Actor, target: Target): Decision {
-  let allowed = actor.kind === "member" && actor.role !== "scriptwriter";
+  // Everyone on the team resolves on a script; on a video a scriptwriter does not.
+  let allowed = actor.kind === "member" && (actor.role !== "scriptwriter" || target.script !== undefined);
   // Clients resolve their own comments only; at version level they have no blanket resolve.
   if (actor.kind === "client" && target.comment) allowed = target.comment.authorUserId === actor.userId;
   if (!allowed) return deny("role");
@@ -308,21 +387,17 @@ function requestReview(
   command: Extract<VersionReviewCommand, "open_internal_review" | "open_client_review">,
 ): Decision {
   const { actor } = ctx;
-  const version = target.version;
+  const version = reviewed(ctx, target);
   if (!version) return deny("not_found");
-  let allowed = isManager(actor);
-  if (command === "open_internal_review" && actor.kind === "member" && actor.role === "editor") {
-    // §5.6: an editor may request internal review of their own upload or their task's deliverable.
-    allowed = version.uploadedBy === actor.userId || target.task?.assigneeId === actor.userId;
-  }
-  if (!allowed) return deny("role");
+  const asksTeam = command === "open_internal_review" && actor.kind === "member" && version.mayAskTeam(actor.userId, actor.role);
+  if (!isManager(actor) && !asksTeam) return deny("role");
   // Whoever were asked could not open archived work.
-  if (target.deliverable?.isArchived) return deny("state", "INVALID_TRANSITION");
+  if (version.isArchived) return deny("state", "INVALID_TRANSITION");
   // One open request per version: the version is `in_review`, which the table does not open again.
   if (target.request) return deny("state", "INVALID_TRANSITION");
   const context = {
     processingStatus: version.processingStatus,
-    requireInternalReview: ctx.workspace.requireInternalReview,
+    requireInternalReview: version.requireInternalReview,
   };
   const opens = versionReviewMachine.transitions.some(
     (row) =>
@@ -347,7 +422,7 @@ function requestCommand(actor: Actor, target: Target, command: "cancel" | "amend
 /** §5.5 #1–#3, §5.6 "Decide" and D10. */
 function decide(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
-  const version = target.version;
+  const version = reviewed(ctx, target);
   const request: ReviewRequestFacts | undefined = target.request;
   // Like every request action: no open request, nothing to act on.
   if (!version || !request) return deny("not_found");
@@ -361,7 +436,7 @@ function decide(ctx: PolicyContext, target: Target): Decision {
     if (!link || !linkPermits(link, "decide")) return deny("link_permission");
     // Before the seat: whoever only typed an address must not learn that it has one.
     if (!actor.emailVerified) return deny("email_unverified");
-  } else if (version.uploadedBy === actor.userId) {
+  } else if (version.madeBy === actor.userId) {
     return deny("separation_of_duties"); // §5.5 #1
   }
 

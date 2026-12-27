@@ -24,6 +24,7 @@ const GLOBAL_USER = "points at the global users table, which has no workspace_id
 const TREE_ORIGIN = "where a deleted row hung; that parent may be purged first, so no key";
 const DELETION = "groups the rows of one delete; not a row";
 const OUTBOX_EVENT = "an outbox event id; consumer records outlive pruned events, so no key";
+const BLOCK = "a block inside a script's document, which is not a row";
 
 /** `*_id` columns that deliberately have no composite key. */
 const EXEMPT_COLUMNS: Record<string, string> = {
@@ -37,6 +38,7 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "channel_members.user_id": GLOBAL_USER,
   "channels.created_by_id": GLOBAL_USER,
   "comments.author_user_id": GLOBAL_USER,
+  "comments.script_block_id": BLOCK,
   "consent_records.user_id": GLOBAL_USER,
   "dashboard_layouts.user_id": GLOBAL_USER,
   "deliverables.created_by_id": GLOBAL_USER,
@@ -84,6 +86,8 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "script_comments.resolved_by_user_id": GLOBAL_USER,
   "script_versions.created_by_user_id": GLOBAL_USER,
   "scripts.created_by_user_id": GLOBAL_USER,
+  "script_block_tasks.block_id": BLOCK,
+  "script_templates.created_by_id": GLOBAL_USER,
   "sessions.user_id": GLOBAL_USER,
   "sessions.active_organization_id": "session preference; membership is re-checked per request",
   "share_links.created_by_id": GLOBAL_USER,
@@ -136,6 +140,7 @@ const D18_TABLES = [
   "review_decisions",
   "review_request_reviewers",
   "review_requests",
+  "script_templates",
   "upload_sessions",
 ];
 

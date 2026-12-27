@@ -11,7 +11,7 @@
 | Status | planning only; nothing was run |
 | Approved, 22 Dec 2026 | all eight decisions of §10 and amendments A1 to A10 of §9 |
 
-**In one line:** seven phases with seventeen PRs, after a carry-over step C0 of three small PRs. One docs-only PR during P3 is not counted. On 23 Dec 2026 P3-B was split into P3-B1 and P3-B2, and RD1 was added (fifteen became seventeen).
+**In one line:** seven phases with nineteen PRs, after a carry-over step C0 of three small PRs. One docs-only PR during P3 is not counted. On 23 Dec 2026 P3-B was split into P3-B1 and P3-B2, and RD1 was added (fifteen became seventeen). On 26 Dec 2026 P4-B was split into P4-B1 (server) and P4-B2 (web), and P5-A into P5-A1 (storyboards) and P5-A2 (canvas): seventeen became nineteen, and every slot after 0029 moved up by one.
 
 ---
 
@@ -46,14 +46,15 @@ Where the rest of the old project page goes: **Tasks** becomes its own page (`/t
 | 0025 | P3-A1 | invoice states and payment fields |
 | 0026 | P3-A2 | soft delete, view preferences, time zone |
 | 0027 | P4-A | scripts, review subjects |
-| 0028 | P4-B | mentions, digest |
-| 0029 | P5-A | storyboards, canvas |
-| 0030 | P6-A | chat |
-| 0031 | P7-A | statuses, fields, templates, branding, domains, billing automation |
-| 0032 | P7-B | row-level security |
-| 0033 | the import lane, if it is built | import tables |
+| 0028 | P4-B1 | mentions, digest |
+| 0029 | P5-A1 | storyboards |
+| 0030 | P5-A2 | canvas |
+| 0031 | P6-A | chat |
+| 0032 | P7-A | statuses, fields, templates, branding, domains, billing automation |
+| 0033 | P7-B | row-level security |
+| 0034 | the import lane, if it is built | import tables |
 
-PRs without a line here have no migration, B7d and SV1b of C0 included.
+PRs without a line here have no migration, B7d and SV1b of C0 and P4-B2 included. Plans written before 26 Dec 2026 still name the older numbers for P5-A to P7-B and the import lane; this table wins.
 
 - **One migration for each PR.** It is generated last, after `main` is merged into the branch: `drizzle-kit generate`, `drizzle-kit check`, then a run from an empty database.
 - **The slots follow the order of merging, not of starting.** If P1-A is ready before B6a is merged, P1-A becomes 0022. The PR that merges second deletes its own unmerged migration and snapshot, restores the journal with `git checkout origin/main -- packages/db/drizzle/meta/_journal.json` so that no orphaned entry remains, and then **generates it again**. Nobody renames a file or edits a snapshot or the journal by hand.
@@ -90,8 +91,10 @@ At a review point the agent pushes, asks for a review and **does not start the n
 | P3-B2 | the end, before the Gate 1 run |
 | RD1 | **the batch presign endpoint**, with an Antigravity review of that path |
 | P4-A | **the RG1 commit** · `authz: scripts` · **W5** (script review locks) · **W6** (portal and share) |
-| P4-B | the mention server commits (candidates, who may be mentioned) · the end |
-| P5-A | **W3** (board review locks) · **W4** (canvas authorization and lock order) · **W5** (publication and external view) |
+| P4-B1 | the mention server commits (candidates, who may be mentioned) · the end |
+| P4-B2 | the end |
+| P5-A1 | **W3** (board review locks) |
+| P5-A2 | **W4** (canvas authorization and lock order) · **W5** (publication and external view) |
 | P5-B | the canvas spike (stop rule) · portal and share view |
 | P6-A | **W1** (message migration on a copy) · **W2** (authorization) · **W3** (eviction and socket payloads) |
 | P6-B | Client Chat |
@@ -116,8 +119,8 @@ A PR **splits** when it passes roughly **25 commits or 8,000 added non-test line
 | **P1** Clients, folders, production workspace | P1-A, P1-B | `phase-1/hierarchy-raw-server`, `phase-1/production-workspace-web` | B7d merged before P1-A; SV1b merged before P1-B | | Demo 1 |
 | **P2** Review, send to client, Inbox | P2-A, P2-B | `phase-2/review-sharing-server`, `phase-2/review-inbox-web` | P2-A: B6a, P1-A; P2-B: P2-A, P1-B | | Demo 2 |
 | **P3** Running the agency | P3-A1, P3-A2, P3-B1, P3-B2, RD1 (+ docs) | `phase-3/billing-console-server`, `phase-3/operations-server`, `phase-3/operations-web-1`, `phase-3/operations-web`, `phase-3/raw-folder-download` | P3-A1: P2-A; P3-B1: P2-B, P3-A1; P3-B2: P3-B1, P3-A2; RD1: after Gate 1 | **Gate 1** | Demo 3 |
-| **P4** Scripts and mentions | P4-A, P4-B | `phase-4/scripts-engine-server`, `phase-4/scripts-mentions-web` | P3 | | Demo 4 |
-| **P5** Storyboards and canvas | P5-A, P5-B | `phase-5/storyboards-canvas-server`, `phase-5/storyboards-canvas-web` | P4 | | Demo 5 |
+| **P4** Scripts and mentions | P4-A, P4-B1, P4-B2 | `phase-4/scripts-engine-server`, `phase-4/mentions-server`, `phase-4/scripts-mentions-web` | P3 | | Demo 4 |
+| **P5** Storyboards and canvas | P5-A1, P5-A2, P5-B | `phase-5/storyboards-server`, `phase-5/canvas-server`, `phase-5/storyboards-canvas-web` | P4 | | Demo 5 |
 | **P6** Chat, DMs, Client Chat | P6-A, P6-B | `phase-6/chat-server`, `phase-6/chat-web` | P5 | **Gate 2** | Demo 6 |
 | **P7** Customisation, billing, hardening | P7-A, P7-B | `phase-7/customisation-billing`, `phase-7/launch-hardening` | P6, and the two P3 plans | **Gate 3** | Launch |
 
@@ -126,7 +129,7 @@ Every PR targets `main` and starts from the `main` that holds the PRs it needs.
 ```
 B7d ─→ P1-A ─┬────────────┐
 SV1b ────────┴→ P1-B ─────│──────┐
-B6a ──────────────────────┴→ P2-A ┴→ P2-B ─────────────────→ P3-B2 → RD1 → P4-A → P4-B → P5-A → P5-B → P6-A → P6-B → P7-A → P7-B
+B6a ──────────────────────┴→ P2-A ┴→ P2-B ─────────────────→ P3-B2 → RD1 → P4-A → P4-B1 → P4-B2 → P5-A1 → P5-A2 → P5-B → P6-A → P6-B → P7-A → P7-B
                               └→ P3-A1 → P3-A2 ────┘   (P3-A1 → P3-B1 → P3-B2)
                                                               Gate 1                             Gate 2          Gate 3
                                              docs in P3: the two Phase 7 plans ───────────────────────────────────→ P7-A
@@ -144,10 +147,10 @@ B6a ──────────────────────┴→ P2-
 |---|---|---|---|
 | 1 | P2-A (CMT1) | task; `version_id` becomes nullable | a video version |
 | 2 | P4-A | script, script version, block | + a script version |
-| 3 | P5-A, first half | storyboard, its version, frame | + a storyboard version |
-| 4 | P5-A, second half | canvas, publication, pin | + a canvas publication |
+| 3 | P5-A1 | storyboard, its version, frame | + a storyboard version |
+| 4 | P5-A2 | canvas, publication, pin | + a canvas publication |
 
-`review_requests.rr_subject_check` works the same way: script in P4-A, storyboard in P5-A. The canvas is never a review subject. `share_links_scope_check`: `script` in P4-A, `storyboard` and `canvas` in P5-A.
+`review_requests.rr_subject_check` works the same way: script in P4-A, storyboard in P5-A1. The canvas is never a review subject. `share_links_scope_check`: `script` in P4-A, `storyboard` in P5-A1, `canvas` in P5-A2.
 
 ---
 
@@ -433,7 +436,7 @@ Detail: HUB-PLAN (K1, K2, HUB2b, HUB3), B7-PLAN, DASHBOARDS-PLAN D1 to D3, ROADM
 
 #### P3-B1 `phase-3/operations-web-1`, no migration, base `main` with P2-B and P3-A1
 
-**P3-B1 `phase-3/operations-web-1`** (web only; base `main` with P3-A1, P2-B and P1-B; built beside P3-A2): P2-B review lows, the guest page's share rights, platform console (B7c), Billing and Storage settings (B7e), read-only in every shell (B7f web), audit log (B8), sign-in screens B1c-d. **B1c-b and B1c-c are dropped from the MVP:** no file of the repository or its history ever defined them. The inline disabled reasons on Library, Guides and Scripts move to **P4-B**, which rebuilds the script screens.
+**P3-B1 `phase-3/operations-web-1`** (web only; base `main` with P3-A1, P2-B and P1-B; built beside P3-A2): P2-B review lows, the guest page's share rights, platform console (B7c), Billing and Storage settings (B7e), read-only in every shell (B7f web), audit log (B8), sign-in screens B1c-d. **B1c-b and B1c-c are dropped from the MVP:** no file of the repository or its history ever defined them. The inline disabled reasons on Library, Guides and Scripts move to **P4-B2**, which rebuilds the script screens.
 
 #### P3-B2 `phase-3/operations-web`, no migration, base `main` with P3-B1 and P3-A2
 
@@ -456,7 +459,7 @@ Download a whole raw folder, with its subfolders, to the disk.
 
 #### P3 docs `phase-3/p7-plans`, docs only, before P7
 
-Two short plans in the form of B3-PLAN, each ending with its open questions, each merged and approved before P7-A starts: `COMPARISON-VIEWER-PLAN.md` (the comparison viewer) and `BILLING-AUTOMATION-PLAN.md` (metering, monthly invoices, Razorpay and Stripe). Today both have only roadmap lines. This PR is not one of the seventeen.
+Two short plans in the form of B3-PLAN, each ending with its open questions, each merged and approved before P7-A starts: `COMPARISON-VIEWER-PLAN.md` (the comparison viewer) and `BILLING-AUTOMATION-PLAN.md` (metering, monthly invoices, Razorpay and Stripe). Today both have only roadmap lines. This PR is not one of the nineteen.
 
 - **`COMPARISON-VIEWER-PLAN.md`** (reconciled with this file): P7-A W5; the viewer has no table, action, endpoint or lock and changes no frozen contract, while the drawings of W5 need one database `CHECK` (size of `video_annotations.elements`), which is part of the one migration in W1; its extra review points are the two-stream spike, the client and guest view, and the drawings.
 - **`BILLING-AUTOMATION-PLAN.md`** (reconciled with this file): P7-A W1 (tables, in the one migration) and W4; adds a review point after the monthly invoice; the golden test allows `kind`, `periodStart`, `periodEnd` and `number` on `GET /workspace/billing/invoices` (#71); its §13 amendments, the lock order among them, are applied by the first commit of P7-A (§2), before any of its tables.
@@ -494,13 +497,19 @@ Detail: SCRIPTS-V2-PLAN, STORYBOARDS-PLAN (RG1, RG2), CONVERSATIONS-PLAN part A.
 
 **Verification:** SCRIPTS-V2 §8 and STORYBOARDS §8 for RG1 and RG2: a script never counts as a video in the queue, the ledger, workload or reports; reconcile with several subjects has no deadlock; publish × decide; lose access × typing. Mutations on `scriptViewCondition`, the resolver's answer, and the second subject in `decide`.
 
-#### P4-B `phase-4/scripts-mentions-web`, slot 0028, base `main` with P4-A
+P4-B was one PR. On 26 Dec 2026 it was split into P4-B1, the server, and P4-B2, the web.
 
-A vertical slice: `comment_mentions`, `comments.about_comment_id`, `notification_preferences.time_zone` and `.digest_sent_for`; candidates and mentions on comments; "Discuss with team"; one daily digest. No new action. Then the screens: the script section with scene and shot blocks, **videos, pictures, files and notes dragged in from Edited and Raw, or added by menu and `/`** (SCRIPTS-V2 §12.1), running time, a two-column view, the shot list with footage coverage and hook variants (§12.2), versions and compare, comments and review in the side panel, the picker for several scripts, the ideas board on `/scripts`, templates, the client's script view, the mention composer.
+#### P4-B1 `phase-4/mentions-server`, slot 0028, base `main` with P4-A
 
-**Leak rules:** a person can be mentioned only if they may see that comment; an unknown id and an invisible person get the same answer; no email in the candidate list; an internal thread about a client's note is never hinted at outside.
+`comment_mentions`, `comments.about_comment_id`, `notification_preferences.time_zone` and `.digest_sent_for`; candidates and mentions on comments; "Discuss with team"; one daily digest. No new action.
 
-**Verification:** SCRIPTS-V2 §12.4; CONVERSATIONS §8 part A; the candidate oracle for every subject and audience; the digest cannot be sent twice for a day.
+#### P4-B2 `phase-4/scripts-mentions-web`, no migration, base `main` with P4-B1
+
+The screens: the script section with scene and shot blocks, **videos, pictures, files and notes dragged in from Edited and Raw, or added by menu and `/`** (SCRIPTS-V2 §12.1), running time, a two-column view, the shot list with footage coverage and hook variants (§12.2), versions and compare, comments and review in the side panel, the picker for several scripts, the ideas board on `/scripts`, templates, the client's script view, the mention composer, "Discuss with team", the digest preferences.
+
+**Leak rules (both):** a person can be mentioned only if they may see that comment; an unknown id and an invisible person get the same answer; no email in the candidate list; an internal thread about a client's note is never hinted at outside.
+
+**Verification:** P4-B1: CONVERSATIONS §8 part A; the candidate oracle for every subject and audience; the digest cannot be sent twice for a day. P4-B2: SCRIPTS-V2 §12.4.
 
 > **Demo 4.** Write scenes and shots inside the project, drag a clip and a picture from Raw to a line of the script, see its running time and which shots have no footage, compare two versions, turn a shot into a task, send the script to the client and get it approved. Mention a colleague in a comment and discuss a client's note without the client knowing.
 
@@ -510,9 +519,12 @@ A vertical slice: `comment_mentions`, `comments.about_comment_id`, `notification
 
 Detail: STORYBOARDS-PLAN S1 to S7, CANVAS-MODE-PLAN.
 
-#### P5-A `phase-5/storyboards-canvas-server`, slot 0029, base `main` with P4
+P5-A was one PR. On 26 Dec 2026 it was split into two server PRs, each with its own migration:
 
-**Database:** `storyboards`, `storyboard_frames`, `storyboard_images`, `storyboard_versions`, `storyboard_version_frames`, `storyboard_exports`; storyboard columns of `review_requests` and `comments`; `share_links.storyboard_id`. Then `canvases`, `canvas_items`, `canvas_edges`, `canvas_publications`, `canvas_publication_items`, `canvas_publication_edges`; canvas columns of `comments`; `share_links.canvas_id`; unique `(workspace_id, project_id, id)` on `tasks`.
+#### P5-A1 `phase-5/storyboards-server`, slot 0029, base `main` with P4
+#### P5-A2 `phase-5/canvas-server`, slot 0030, base `main` with P5-A1
+
+**Database:** P5-A1: `storyboards`, `storyboard_frames`, `storyboard_images`, `storyboard_versions`, `storyboard_version_frames`, `storyboard_exports`; storyboard columns of `review_requests` and `comments`; `share_links.storyboard_id`. P5-A2: `canvases`, `canvas_items`, `canvas_edges`, `canvas_publications`, `canvas_publication_items`, `canvas_publication_edges`; canvas columns of `comments`; `share_links.canvas_id`; unique `(workspace_id, project_id, id)` on `tasks`.
 
 **Actions**
 
@@ -529,11 +541,11 @@ Detail: STORYBOARDS-PLAN S1 to S7, CANVAS-MODE-PLAN.
 
 **Leak rules:** STORYBOARDS §3 and CANVAS §7. A publication cannot store a note, a task, a raw file, a person or a canvas id. Every external read checks each item again and drops it with its arrows. `canvas` and `storyboard` links open nothing else of the project.
 
-**Windows:** W1 `db: storyboards` · `authz` · `api: boards and frames` · W2 `worker: frame images` · `api: links, versions, comments` · W3 `api: board reviews, portal, share` · `worker: PDF` · W4 `db: canvas` · `api: canvas and arrows` · W5 `api: publications and external view` · `realtime: canvas rooms` · W6 suites, races, mutations.
+**Windows:** P5-A1: W1 `db: storyboards` · `authz` · `api: boards and frames` · W2 `worker: frame images` · `api: links, versions, comments` · W3 `api: board reviews, portal, share` · `worker: PDF` · suites, races, mutations. P5-A2: W4 `db: canvas` · `api: canvas and arrows` · W5 `api: publications and external view` · `realtime: canvas rooms` · W6 suites, races, mutations.
 
-**Verification:** STORYBOARDS §8 and CANVAS §13. The mixed-batch deadlock test runs against a real decision.
+**Verification:** P5-A1: STORYBOARDS §8. P5-A2: CANVAS §13. The mixed-batch deadlock test runs against a real decision.
 
-#### P5-B `phase-5/storyboards-canvas-web`, no migration
+#### P5-B `phase-5/storyboards-canvas-web`, no migration, base `main` with P5-A2
 
 First commit: the canvas spike with its stop rule (CANVAS §2). Then the storyboard editor with links and clip beside the frame, versions and comments, the client's view, exports, animatic and coverage (L-Should, last); then the `Canvas` tab, the single shared player, "Add from project", the list view, publications, the canvas in portal and share view, and the right drawer slot.
 
@@ -547,7 +559,7 @@ First commit: the canvas spike with its stop rule (CANVAS §2). Then the storybo
 
 Detail: CONVERSATIONS-PLAN part B.
 
-#### P6-A `phase-6/chat-server`, slot 0030, base `main` with P5
+#### P6-A `phase-6/chat-server`, slot 0031, base `main` with P5
 
 **Database:** `channels`, `channel_members`, `messages`, `message_reactions` changed; `message_mentions`, `message_references` **new** (one typed column for each target); search index (CONVERSATIONS §2B).
 
@@ -573,7 +585,7 @@ One chat component in two places: the page `/chat` and the **right drawer** of a
 
 Detail: DASHBOARDS-PLAN D4 to D9, FUTURE_REVIEW_PRO R1 to R3, ROADMAP Phase 7.
 
-#### P7-A `phase-7/customisation-billing`, slot 0031, base `main` with P6
+#### P7-A `phase-7/customisation-billing`, slot 0032, base `main` with P6
 
 **Database:** `workspace_dashboard_configs`, `workflow_statuses` additions, `custom_field_definitions` and `custom_field_values` for projects, `work_templates`, `workspace_branding`, `workspace_domains` (DASHBOARDS §2); provider references, invoice periods and receipts for automatic billing.
 
@@ -589,7 +601,7 @@ Detail: DASHBOARDS-PLAN D4 to D9, FUTURE_REVIEW_PRO R1 to R3, ROADMAP Phase 7.
 
 **Verification:** DASHBOARDS §8; webhook replay and disorder; two frames compared at the same number; annotation data round trip.
 
-#### P7-B `phase-7/launch-hardening`, slot 0032, base `main` with P7-A
+#### P7-B `phase-7/launch-hardening`, slot 0033, base `main` with P7-A
 
 Row-level security on every tenant table as a second wall; load test (100 editors, 10,000 tasks, trees at their limits, a full canvas); `EXPLAIN` of the authorization loader on real sizes; owner 2FA rule; export and deletion of a person's data; restore from backup, tried for real; metrics and alerts; dependency and licence list; terms and privacy; a pilot with the agency's own team.
 
@@ -634,14 +646,22 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 | K1b, HUB2b web, HUB3b, K2 web, B8a, B8b, D2, D3 web, B9 | P3-B2 |
 | Whole-folder Raw download (new) | RD1 |
 | RG1, RG2, SV2 to SV7 server | P4-A |
-| SV2 to SV7 web, CV1 to CV4 | P4-B |
-| S1 to S7 | P5-A, P5-B |
-| Canvas (new) | P5-A, P5-B |
+| CV1 to CV4 server | P4-B1 |
+| SV2 to SV7 web, CV2 to CV4 web | P4-B2 |
+| S1 to S7 | P5-A1, P5-B |
+| Canvas (new) | P5-A2, P5-B |
 | CH1 to CH7 | P6-A, P6-B |
 | D4 to D9, comparison, drawings, C12 | P7-A |
 | C14, the Gate 3 items of ROADMAP | P7-B |
 | D10 (time tracking), IM0 to IM5, B1.1, marketing site | outside the count; L-Should or after launch |
 | Items of ROADMAP "Deferred items" | #75 → P6-A; #76 → P3-A1; #77 → P4-A; #73 → P2; RG1 → P4-A |
+
+**Left over from PR 112, to build after P4-A.** Neither is in P4-A.
+
+| Item | Waits for | Rule |
+|---|---|---|
+| Remove `POST /tasks/:taskId/move` | the eight API suites that call it (`board`, `concurrency`, `deliver`, `internal-columns`, `phase2`, `phase4`, `projects-access`, `tenant-isolation`) use `/transition` or `/reorder`, and the unused `moveTask` of `apps/web` is deleted | the coverage moves first, then the route goes |
+| `purgeWorkspace` holds row locks while it deletes from S3 | the backend hardening PR | two steps, in this order: restore checks `purge_after` again **under its lock**; only then may the purge release its lock around the S3 calls. The other way round, a restore can leave a live row whose files are gone |
 
 ---
 
@@ -660,7 +680,7 @@ Row-level security on every tenant table as a second wall; load test (100 editor
 | **A7** | ARCHITECTURE §11.3, §11.5 | P1-B | "Colours, type, radii, icons and layout: DESIGN_SYSTEM, whose §12 is the rule for new screens." Version page: one scrolling side panel. Project page: `Normal` and `Canvas`. Kanban: on Tasks |
 | **A8** | AGENTS.md §2, §3, §5 | P1-A | §2: Hocuspocus serves `/yjs` since #77. §3: "Out of scope: what MASTER-EXECUTION-PLAN places in a later phase. Canvas, chat and scripts are built in their phases." §5: "Branches are named in MASTER-EXECUTION-PLAN §3. PRs as listed there, built as a stack of single-concern commits, each green, with the review points and size cap of its §2." |
 | **A9** | CONTEXT, custom blocks of the editor | P4-A | "Six blocks: the four above, `sceneBlock` and `shotBlock`. A block never copies another object's data." |
-| **A10** | CONTEXT, canvas | P5-A | "Canvas: React Flow (`@xyflow/react`, MIT), rows in PostgreSQL. Excalidraw stays for drawings on video frames." |
+| **A10** | CONTEXT, canvas | P5-A2 | "Canvas: React Flow (`@xyflow/react`, MIT), rows in PostgreSQL. Excalidraw stays for drawings on video frames." |
 
 ---
 

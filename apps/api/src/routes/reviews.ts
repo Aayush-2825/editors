@@ -4,8 +4,8 @@
  * the staff projection; clients and guests get only their version's status.
  */
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, deny, isManager } from "@repo/authz";
-import type { ShareTokens } from "@repo/commands";
+import { actorUserId, authorize, deny, isManager, type PolicyContext, type PolicyRefs } from "@repo/authz";
+import type { ShareTokens, SubjectKind } from "@repo/commands";
 import type { Database } from "@repo/db";
 import {
   amendReviewersSchema,
@@ -40,6 +40,20 @@ export interface ReviewRoutesDeps {
   shareTokens: ShareTokens;
 }
 
+/** What can be reviewed: where its versions are in the API, and where its facts are in the policy. */
+const SUBJECTS: Record<SubjectKind, { path: string; refs: (id: string) => PolicyRefs; isArchived: (policy: PolicyContext, id: string) => boolean }> = {
+  version: {
+    path: "videos/versions",
+    refs: (id) => ({ versionIds: [id] }),
+    isArchived: (policy, id) => policy.deliverables.get(policy.versions.get(id)!.deliverableId)!.isArchived,
+  },
+  script_version: {
+    path: "script-versions",
+    refs: (id) => ({ scriptVersionIds: [id] }),
+    isArchived: (policy, id) => policy.scripts.get(policy.scriptVersions.get(id)!.scriptId)!.isArchived,
+  },
+};
+
 /**
  * Before the idempotency claim: may this caller see the request, and is their
  * role one that ever decides? `view` first (404 for what they cannot see).
@@ -65,11 +79,12 @@ export function assertDecidable(
   decision: ReviewDecisionValue,
 ) {
   const fact = policy.reviewRequests.get(requestId)!;
+  const subject = fact.versionId !== null ? ({ kind: "version", id: fact.versionId } as const) : ({ kind: "script_version", id: fact.scriptVersionId! } as const);
   // A stale tab names an older request of the same version: it is closed, whatever is open now.
-  if (fact.status !== "open" || policy.openRequestByVersion.get(fact.versionId)?.id !== requestId) {
+  if (fact.status !== "open" || policy.openRequestByVersion.get(subject.id)?.id !== requestId) {
     throw new AuthzDeniedError(deny("state", "REQUEST_CLOSED"));
   }
-  authz.assert(policy, { kind: "version", id: fact.versionId }, decision === "approve" ? "approve" : "request_changes");
+  authz.assert(policy, subject, decision === "approve" ? "approve" : "request_changes");
 }
 
 type ClientReviewStatus = "awaiting_review" | "changes_requested" | "approved";
@@ -83,74 +98,78 @@ export function externalStatus(requestStatus: string, versionStatus: string): Cl
 
 export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
-    // Who the picker may offer (B3a). Allowed to whoever could open a request of
-    // this stage, or amend the open one of the same stage.
-    app.get(
-      "/api/v1/workspace/videos/versions/:versionId/reviewer-candidates",
-      {
-        schema: {
-          params: z.object({ versionId: z.string().min(1) }),
-          querystring: reviewerCandidatesQuerySchema,
+    for (const kind of ["version", "script_version"] as const) {
+      const { path, refs, isArchived } = SUBJECTS[kind];
+      // Who the picker may offer (B3a). Allowed to whoever could open a request of
+      // this stage, or amend the open one of the same stage.
+      app.get(
+        `/api/v1/workspace/${path}/:versionId/reviewer-candidates`,
+        {
+          schema: {
+            params: z.object({ versionId: z.string().min(1) }),
+            querystring: reviewerCandidatesQuerySchema,
+          },
         },
-      },
-      async (request) => {
-        const authz = await requireRequestAuthz(deps, request);
-        const { stage } = request.query;
-        const ref = { kind: "version", id: request.params.versionId } as const;
-        const policy = await authz.load({ versionIds: [ref.id] });
-        authz.assert(policy, ref, "view");
-        const mayRequest = authorize(policy, ref, stage === "internal" ? "request_review_internal" : "request_review_client");
-        // Nobody can be asked about archived work: the command answers 404.
-        const archived = policy.deliverables.get(policy.versions.get(ref.id)!.deliverableId)!.isArchived;
-        if (!mayRequest.allow && !(mayRequest.reason === "state" && archived)) {
-          const open = policy.openRequestByVersion.get(ref.id);
-          // The stages must match: an internal requester never reads the client's people.
-          if (open?.stage !== stage) assertAllowed(mayRequest);
-          else authz.assert(policy, { kind: "review_request", id: open.id }, "amend_reviewers");
-        }
-        return { candidates: await reviews.reviewerCandidates(authz.repo, ref.id, stage) };
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/videos/versions/:versionId/review-requests",
-      {
-        schema: {
-          params: z.object({ versionId: z.string().min(1) }),
-          body: createReviewRequestSchema,
+        async (request) => {
+          const authz = await requireRequestAuthz(deps, request);
+          const { stage } = request.query;
+          const ref = { kind, id: request.params.versionId };
+          const policy = await authz.load(refs(ref.id));
+          authz.assert(policy, ref, "view");
+          const mayRequest = authorize(policy, ref, stage === "internal" ? "request_review_internal" : "request_review_client");
+          // Nobody can be asked about archived work: the command answers 404.
+          const archived = isArchived(policy, ref.id);
+          if (!mayRequest.allow && !(mayRequest.reason === "state" && archived)) {
+            const open = policy.openRequestByVersion.get(ref.id);
+            // The stages must match: an internal requester never reads the client's people.
+            if (open?.stage !== stage) assertAllowed(mayRequest);
+            else authz.assert(policy, { kind: "review_request", id: open.id }, "amend_reviewers");
+          }
+          return { candidates: await reviews.reviewerCandidates(authz.repo, kind, ref.id, stage) };
         },
-      },
-      async (request, reply) => {
-        const authz = await requireRequestAuthz(deps, request);
-        const { repo, actor } = authz;
-        const ref = { kind: "version", id: request.params.versionId } as const;
-        const policy = await authz.load({ versionIds: [ref.id] });
-        const decision = authorize(
-          policy,
-          ref,
-          request.body.stage === "internal" ? "request_review_internal" : "request_review_client",
-        );
-        // A version in the wrong state goes on to the command, which checks the
-        // caller's copy first and answers with the current row (§6.6).
-        if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
-        // Showing the version to the client is its own right, whoever may ask for the review (Q2).
-        if (request.body.makeClientVisible) {
-          const reveal = authorize(policy, ref, "set_client_visible");
-          if (!reveal.allow && reveal.reason !== "state") assertAllowed(reveal);
-        }
+      );
 
-        return idempotently(repo, request, reply, actorUserId(actor)!, (complete) =>
-          reviews.requestReview(repo, {
-            versionId: ref.id,
-            body: request.body,
-            actor,
-            workspaceStatus: policy.workspace.status,
-            audit: { actorUserId: actorUserId(actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
-            complete,
-          }),
-        );
-      },
-    );
+      app.post(
+        `/api/v1/workspace/${path}/:versionId/review-requests`,
+        {
+          schema: {
+            params: z.object({ versionId: z.string().min(1) }),
+            body: createReviewRequestSchema,
+          },
+        },
+        async (request, reply) => {
+          const authz = await requireRequestAuthz(deps, request);
+          const { repo, actor } = authz;
+          const ref = { kind, id: request.params.versionId };
+          const policy = await authz.load(refs(ref.id));
+          const decision = authorize(
+            policy,
+            ref,
+            request.body.stage === "internal" ? "request_review_internal" : "request_review_client",
+          );
+          // A version in the wrong state goes on to the command, which checks the
+          // caller's copy first and answers with the current row (§6.6).
+          if (!decision.allow && decision.reason !== "state") assertAllowed(decision);
+          // Showing the version to the client is its own right, whoever may ask for the review (Q2).
+          if (request.body.makeClientVisible) {
+            const reveal = authorize(policy, ref, "set_client_visible");
+            if (!reveal.allow && reveal.reason !== "state") assertAllowed(reveal);
+          }
+
+          return idempotently(repo, request, reply, actorUserId(actor)!, (complete) =>
+            reviews.requestReview(repo, {
+              kind,
+              versionId: ref.id,
+              body: request.body,
+              actor,
+              workspaceStatus: policy.workspace.status,
+              audit: { actorUserId: actorUserId(actor), ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
+              complete,
+            }),
+          );
+        },
+      );
+    }
 
     app.post(
       "/api/v1/workspace/videos/versions/:versionId/send-to-client",

@@ -75,7 +75,7 @@ const purged = (tx: ScopedRepository, targetType: string, targetId: string, proj
   });
 
 /** Money and decisions are never purged; a delete refuses them, so this is the second lock on that door. */
-async function hasHistory(tx: ScopedRepository, deliverableIds: readonly string[]): Promise<boolean> {
+async function hasHistory(tx: ScopedRepository, deliverableIds: readonly string[], projectId?: string): Promise<boolean> {
   const [paid] = await tx
     .select({ id: editorLedgerEntries.id })
     .from(editorLedgerEntries)
@@ -84,7 +84,8 @@ async function hasHistory(tx: ScopedRepository, deliverableIds: readonly string[
   const [reviewed] = await tx
     .select({ id: reviewRequests.id })
     .from(reviewRequests)
-    .where(inArray(reviewRequests.deliverableId, [...deliverableIds]))
+    // A project's own requests, whatever they are about: a script's names no deliverable.
+    .where(projectId === undefined ? inArray(reviewRequests.deliverableId, [...deliverableIds]) : eq(reviewRequests.projectId, projectId))
     .limit(1);
   return Boolean(paid ?? reviewed);
 }
@@ -102,7 +103,7 @@ async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteM
     .orderBy(asc(shareLinks.id))
     .for("update");
   await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, id)).orderBy(asc(deliverables.id)).for("update");
-  if (await hasHistory(tx, deliverableIds)) throw new Error("has review or payment history");
+  if (await hasHistory(tx, deliverableIds, id)) throw new Error("has review or payment history");
   const cut = await tx.select().from(versions).where(inArray(versions.deliverableId, deliverableIds));
   const files = await tx.select().from(projectFiles).where(eq(projectFiles.projectId, id));
   await deleteMedia(await mediaOf(tx, cut, files));
