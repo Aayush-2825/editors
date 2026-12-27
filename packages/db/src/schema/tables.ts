@@ -105,6 +105,7 @@ import {
   boolean,
   check,
   customType,
+  date,
   foreignKey,
   index,
   integer,
@@ -1072,6 +1073,8 @@ export const comments = pgTable(
     /** The block of the document it stands beside; null for the script as a whole. */
     scriptBlockId: text("script_block_id"),
     parentId: text("parent_id"),
+    /** The client's note that this team thread is about (CONVERSATIONS §5A, "Discuss with team"). */
+    aboutCommentId: text("about_comment_id"),
     /** Exactly one of `author_user_id` / `guest_identity_id` is set (`comments_one_author`). */
     /** History keeps its author, so users with comments are not hard-deleted. */
     authorUserId: text("author_user_id").references(() => users.id),
@@ -1156,6 +1159,16 @@ export const comments = pgTable(
       sql`${table.audience} <> 'client' OR num_nonnulls(${table.versionId}, ${table.scriptVersionId}) = 1`,
     ),
     check("comments_guest_name_check", guestNameOnlyIf(sql`${table.guestIdentityId} IS NOT NULL`, table.guestName)),
+    foreignKey({
+      name: "comments_ws_about_fk",
+      columns: [table.workspaceId, table.aboutCommentId],
+      foreignColumns: [table.workspaceId, table.id],
+    }),
+    // A thread about a client's note is the team's: no client reads it, and no change of audience hands it over.
+    check("comments_about_internal_check", sql`${table.aboutCommentId} IS NULL OR ${table.audience} = 'internal'`),
+    uniqueIndex("comments_ws_about_uidx")
+      .on(table.workspaceId, table.aboutCommentId)
+      .where(sql`${table.aboutCommentId} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     index("comments_workspace_version_frame_idx").on(
       table.workspaceId,
       table.versionId,
@@ -1167,6 +1180,30 @@ export const comments = pgTable(
     index("comments_workspace_script_created_idx")
       .on(table.workspaceId, table.scriptId, table.createdAt)
       .where(sql`${table.scriptId} IS NOT NULL`),
+  ],
+);
+
+/** Who a comment names. The row is why they are told; it gives no access to anything. */
+export const commentMentions = pgTable(
+  "comment_mentions",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    commentId: text("comment_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.commentId, table.userId] }),
+    foreignKey({
+      name: "comment_mentions_ws_comment_fk",
+      columns: [table.workspaceId, table.commentId],
+      foreignColumns: [comments.workspaceId, comments.id],
+    }).onDelete("cascade"),
+    index("comment_mentions_ws_user_created_idx").on(table.workspaceId, table.userId, table.createdAt),
   ],
 );
 
@@ -1659,6 +1696,10 @@ export const notificationPreferences = pgTable(
     emailDailyDigest: boolean("email_daily_digest").notNull().default(true),
     quietHoursStart: integer("quiet_hours_start"),
     quietHoursEnd: integer("quiet_hours_end"),
+    /** IANA name; null means the workspace's zone. */
+    timeZone: text("time_zone"),
+    /** The last local day a digest went out: what keeps a second one from going that day. */
+    digestSentFor: date("digest_sent_for", { mode: "string" }),
     unsubscribeToken: text("unsubscribe_token").notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1667,6 +1708,7 @@ export const notificationPreferences = pgTable(
       table.workspaceId,
       table.userId,
     ),
+    check("notification_preferences_time_zone_check", sql`char_length(${table.timeZone}) BETWEEN 1 AND ${sql.raw(String(TIME_ZONE_LENGTH))}`),
   ],
 );
 
