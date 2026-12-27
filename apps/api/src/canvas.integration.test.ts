@@ -199,6 +199,18 @@ describe("the live board", () => {
     expect(outcome(await as("pm", "POST", `${at}/canvas/edges`, { fromItemId: a!.id, toItemId: randomUUID() }))).toEqual([404, "CANVAS_ITEM_NOT_FOUND"]);
   });
 
+  it("loses the cards of a script that is moved to another project", async () => {
+    await clear();
+    const s = await script();
+    const [card, note_] = await added([{ kind: "script", ref: { id: s.scriptId } }, note()]);
+    await arrow(card!.id, note_!.id);
+    const [row] = await handle.db.select().from(scripts).where(eq(scripts.id, s.scriptId));
+    ok(await as("pm", "PATCH", `/scripts/${s.scriptId}`, { projectId: null, expectedRowVersion: row!.rowVersion }));
+    const board = await read();
+    expect(board.items.map((item: { id: string }) => item.id)).toEqual([note_!.id]);
+    expect(board.edges).toEqual([]);
+  });
+
   it("holds 2,000 cards, however two adds arrive", async () => {
     await clear();
     const [first] = await added([note()]);

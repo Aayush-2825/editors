@@ -5,6 +5,10 @@
 import { authorize, type ResourceRef } from "@repo/authz";
 import {
   and,
+  comments,
+  storyboardFrames,
+  storyboardImages,
+  storyboards,
   deliverables,
   eq,
   inArray,
@@ -42,8 +46,9 @@ const versionIdsOf = (refs: readonly Reference[]) => [...new Set(refs.flatMap((r
 const byId = <Row extends { id: string }>(rows: readonly Row[]) => new Map(rows.map((row) => [row.id, row]));
 
 /** What `view` is asked of: the thing, and the version when one is named. That the two belong together is the loader's. */
-const REFERS_TO: Record<Exclude<ReferenceKind, "library_item">, (ref: Reference) => ResourceRef[]> = {
+const REFERS_TO: Record<Exclude<ReferenceKind, "library_item" | "storyboard_frame">, (ref: Reference) => ResourceRef[]> = {
   task: ({ id }) => [{ kind: "task", id }],
+  comment: ({ id }) => [{ kind: "comment", id }],
   project_file: ({ id }) => [{ kind: "project_file", id }],
   deliverable: ({ id, versionId }) => [{ kind: "deliverable", id }, ...(versionId ? [{ kind: "version" as const, id: versionId }] : [])],
   script: ({ id, versionId }) => [{ kind: "script", id }, ...(versionId ? [{ kind: "script_version" as const, id: versionId }] : [])],
@@ -91,6 +96,37 @@ function loaders(repo: ScopedRepository, storage: StorageClient | undefined): { 
           posterUrl: await signed(isWorkspaceObjectKey(posterKey, repo.workspaceId) ? posterKey : null),
           playable: media === "ready" && proxyKey !== null,
         };
+      };
+    },
+
+    storyboard_frame: async (refs) => {
+      const rows = byId(
+        await repo
+          .select({ id: storyboardFrames.id, storyboardId: storyboardFrames.storyboardId, projectId: storyboards.projectId, shotNumber: storyboardFrames.shotNumber, caption: storyboardFrames.caption, imageKey: storyboardImages.thumbObjectKey })
+          .from(storyboardFrames)
+          .innerJoin(storyboards, eq(storyboards.id, storyboardFrames.storyboardId))
+          .leftJoin(storyboardImages, eq(storyboardImages.id, storyboardFrames.imageId))
+          .where(and(inArray(storyboardFrames.id, idsOf(refs)), isNull(storyboardFrames.deletedAt), isNull(storyboards.deletedAt))),
+      );
+      return async ({ id }) => {
+        const row = rows.get(id);
+        if (!row) return null;
+        const { imageKey, ...frame } = row;
+        return { ...frame, imageUrl: await signed(derivedKeyOrNull(imageKey, repo.workspaceId)) };
+      };
+    },
+
+    comment: async (refs) => {
+      const rows = byId(
+        await repo
+          .select({ id: comments.id, plainText: comments.plainText, userName: users.name, guestName: comments.guestName })
+          .from(comments)
+          .leftJoin(users, eq(users.id, comments.authorUserId))
+          .where(and(inArray(comments.id, idsOf(refs)), isNull(comments.deletedAt))),
+      );
+      return ({ id }) => {
+        const row = rows.get(id);
+        return row ? { id, plainText: row.plainText ?? "", authorName: row.userName ?? row.guestName } : null;
       };
     },
 
@@ -178,7 +214,16 @@ export function createReferenceRoutes(deps: ReferenceRoutesDeps): FastifyPluginA
       const { repo } = authz;
       const { refs } = request.body;
       const of = (kind: ReferenceKind) => refs.filter((ref) => ref.kind === kind);
+      // A frame is judged by its board, so the boards of the frames asked for are read first.
+      const frameIds = idsOf(of("storyboard_frame"));
+      const boardOf = new Map(
+        frameIds.length === 0
+          ? []
+          : (await repo.select({ id: storyboardFrames.id, storyboardId: storyboardFrames.storyboardId }).from(storyboardFrames).where(inArray(storyboardFrames.id, frameIds))).map((row) => [row.id, row.storyboardId]),
+      );
       const policy = await authz.load({
+        storyboardIds: [...new Set(boardOf.values())],
+        commentIds: idsOf(of("comment")),
         taskIds: idsOf(of("task")),
         projectFileIds: idsOf(of("project_file")),
         deliverableIds: idsOf(of("deliverable")),
@@ -189,7 +234,11 @@ export function createReferenceRoutes(deps: ReferenceRoutesDeps): FastifyPluginA
       authz.assert(policy, { kind: "workspace", id: repo.workspaceId }, "view_studio");
 
       // The library is the whole team's: there is nothing more to ask of an item than that it exists.
-      const mayView = (ref: Reference) => ref.kind === "library_item" || REFERS_TO[ref.kind](ref).every((resource) => authorize(policy, resource, "view").allow);
+      const mayView = (ref: Reference) => {
+        if (ref.kind === "library_item") return true;
+        const resources: ResourceRef[] = ref.kind === "storyboard_frame" ? [{ kind: "storyboard", id: boardOf.get(ref.id) ?? "" }] : REFERS_TO[ref.kind](ref);
+        return resources.every((resource) => authorize(policy, resource, "view").allow);
+      };
       const allowed = refs.filter(mayView);
       const load = loaders(repo, deps.storage);
       const show = new Map<ReferenceKind, Shown<ReferenceKind>>(

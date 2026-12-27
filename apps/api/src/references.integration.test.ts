@@ -13,6 +13,9 @@ import {
   versions,
   workspaceResources,
   workspaces,
+  comments,
+  storyboards,
+  storyboardFrames,
 } from "@repo/db/testing";
 import type { Reference, ResolvedReference } from "@repo/shared";
 import type { PresignWindow, StorageClient } from "@repo/storage";
@@ -201,10 +204,32 @@ describe("what is not", () => {
   it("a client has no such route, and a request is 1 to 100 references that make sense", async () => {
     expect((await as("client", "POST", "/references/resolve", { refs: refsOf("mine") })).statusCode).toBe(403);
     const one = { kind: "task", id: "x" };
-    for (const refs of [[], Array(101).fill(one), [{ kind: "comment", id: "x" }], [{ ...one, versionId: "v" }], [{ kind: "script", id: "x", blockId: "b" }]]) {
+    for (const refs of [[], Array(101).fill(one), [{ kind: "note", id: "x" }], [{ ...one, versionId: "v" }], [{ kind: "script", id: "x", blockId: "b" }]]) {
       expect((await as("pm", "POST", "/references/resolve", { refs })).statusCode).toBe(400);
     }
   });
+});
+
+it("a frame of a board and a note, to whoever may open what they are on", async () => {
+  await fill("cards", "Cards");
+  const { db } = handle;
+  const [boardId, frameId, goneId, noteId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await db.insert(storyboards).values({ id: boardId, workspaceId: "a", projectId: "cards", title: "Board" });
+  await db.insert(storyboardFrames).values([
+    { id: frameId, workspaceId: "a", storyboardId: boardId, position: "a0", shotNumber: "1A", caption: "Cards shot", notes: "team notes" },
+    { id: goneId, workspaceId: "a", storyboardId: boardId, position: "a1", deletedAt: new Date() },
+  ]);
+  await db.insert(comments).values({ id: noteId, workspaceId: "a", taskId: "task-cards", authorUserId: userIds.pm, body: {}, plainText: "Cards said", audience: "internal" });
+  const refs = [{ kind: "storyboard_frame", id: frameId }, { kind: "comment", id: noteId }, { kind: "storyboard_frame", id: goneId }, { kind: "comment", id: "nope" }];
+  const { items } = await resolve("pm", refs);
+  expect(items).toEqual([
+    { available: true, kind: "storyboard_frame", view: { id: frameId, storyboardId: boardId, projectId: "cards", shotNumber: "1A", caption: "Cards shot", imageUrl: null } },
+    { available: true, kind: "comment", view: { id: noteId, plainText: "Cards said", authorName: expect.any(String) } },
+    NOTHING,
+    NOTHING,
+  ]);
+  // Someone who is not on the project is told the same of all four.
+  expect((await resolve("editor", refs)).items).toEqual(refs.map(() => NOTHING));
 });
 
 it("a hundred references of every kind cost as many queries as one of each", async () => {

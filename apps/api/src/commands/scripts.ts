@@ -22,6 +22,9 @@ import {
   workspaceMembers,
   writeAuditLog,
   type ScopedRepository,
+  asc,
+  canvases,
+  canvasItems,
 } from "@repo/db";
 import { REVIEW_OPEN_CODE, REVIEW_OPEN_REASON, type CreateScriptInput, type ScriptSnapshot, type ScriptVersionReason, type ScriptVisibility, type UpdateScriptInput } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
@@ -113,6 +116,16 @@ export interface ScriptAccessInput {
   readonly userIds: readonly string[];
 }
 
+/**
+ * A board holds only things of its own project, so a script that moves takes its cards off the
+ * one it leaves, and their arrows with them. Scripts come before canvases in the lock order.
+ */
+async function leaveBoards(tx: ScopedRepository, scriptId: string): Promise<void> {
+  const cards = tx.select({ canvasId: canvasItems.canvasId }).from(canvasItems).where(eq(canvasItems.scriptId, scriptId));
+  await tx.select({ id: canvases.id }).from(canvases).where(inArray(canvases.id, cards)).orderBy(asc(canvases.id)).for("share");
+  await tx.delete(canvasItems).where(eq(canvasItems.scriptId, scriptId));
+}
+
 export const scriptCommands = {
   /** The caller has been allowed `create_script`, and `view` of the project. */
   create: (repo: ScopedRepository, caller: ScriptCaller, { allowedUserIds, ...input }: CreateScriptInput): Promise<ScriptRow> =>
@@ -158,6 +171,7 @@ export const scriptCommands = {
         if (allowedUserIds !== undefined && people.some((id) => !team.includes(id) && !row.allowedUserIds.includes(id))) throw notOnTeam();
         sharing = await share(tx, caller, row, { visibility: visibility ?? row.visibility, userIds: allowedUserIds === undefined ? null : people.filter((id) => team.includes(id)) });
       }
+      if (moves) await leaveBoards(tx, scriptId);
       if (moves) await writeAudit(tx, caller, "script.moved", scriptId, { from: row.projectId, to: projectId });
 
       const script = await update(tx, row, {

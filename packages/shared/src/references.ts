@@ -7,7 +7,7 @@ import { id } from "./input.js";
 import type { ProcessingStatus, ProjectFileKind, ProjectFileMediaStatus, ReviewStatus } from "./review.js";
 import { SCRIPT_BLOCK_ID_LENGTH, type ScriptProductionStatus } from "./script-limits.js";
 
-export const REFERENCE_KINDS = ["task", "project_file", "library_item", "deliverable", "script"] as const;
+export const REFERENCE_KINDS = ["task", "project_file", "library_item", "deliverable", "script", "storyboard_frame", "comment"] as const;
 export type ReferenceKind = (typeof REFERENCE_KINDS)[number];
 export const REFERENCES_LIMIT = 100;
 
@@ -61,6 +61,16 @@ export interface ReferenceViews {
     readonly posterUrl: string | null;
     readonly playable: boolean;
   };
+  readonly storyboard_frame: {
+    readonly id: string;
+    readonly storyboardId: string;
+    readonly projectId: string;
+    readonly shotNumber: string;
+    readonly caption: string;
+    readonly imageUrl: string | null;
+  };
+  /** A note, as a card on a canvas shows it. */
+  readonly comment: { readonly id: string; readonly plainText: string; readonly authorName: string | null };
   readonly script: {
     readonly id: string;
     readonly projectId: string | null;
