@@ -15,6 +15,8 @@ import {
   scriptVersions,
   shareLinks,
   versions,
+  clientProjectAccess,
+  waitForLockWaits,
 } from "@repo/db/testing";
 import { CANVAS_ITEM_LIMIT } from "@repo/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -231,7 +233,6 @@ describe("the live board", () => {
   it("takes a video while it is being decided on, in either order, without a deadlock", async () => {
     await clear();
     await added([note()]);
-    const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, PROJECT));
     for (let round = 0; round < 3; round++) {
       for (const addLeads of ORDERS) {
         const w = await world({ uploader: "editor" });
@@ -249,8 +250,95 @@ describe("the live board", () => {
         expect(await decisionsOf(requestId)).toHaveLength(1);
       }
     }
-    expect(canvas).toBeDefined();
   }, 120_000);
+
+  const boardId = async () => (await handle.db.select({ id: canvases.id }).from(canvases).where(eq(canvases.projectId, PROJECT)))[0]!.id;
+
+  it("takes a script that is being moved away only if it gets there first, and then loses the card", async () => {
+    for (const addLeads of ORDERS) {
+      await clear();
+      await added([note()]);
+      const s = await script();
+      const [row] = await handle.db.select().from(scripts).where(eq(scripts.id, s.scriptId));
+      const adding = () => add([{ kind: "script", ref: { id: s.scriptId } }]);
+      const moving = () => as("pm", "PATCH", `/scripts/${s.scriptId}`, { projectId: null, expectedRowVersion: row!.rowVersion });
+      const held = { table: "scripts", id: s.scriptId } as const;
+      const [added_, moved] = addLeads ? await inOrder(held, adding, moving) : (await inOrder(held, moving, adding)).reverse();
+      expect(moved!.statusCode, moved!.body).toBe(200);
+      expect(outcome(added_!)[0]).toBe(addLeads ? 201 : 404);
+      expect((await read()).items.map((item: { kind: string }) => item.kind)).toEqual(["note"]);
+    }
+  });
+
+  it("leaves no arrow to a card removed while it was being drawn", async () => {
+    for (const drawLeads of ORDERS) {
+      await clear();
+      const [from, to] = await added([note(), note("other", 400)]);
+      const draw = () => as("pm", "POST", `${at}/canvas/edges`, { fromItemId: from!.id, toItemId: to!.id });
+      const remove = () => as("editor", "DELETE", `${at}/canvas/items`, { ids: [to!.id] });
+      const held = { table: "canvases", id: await boardId() } as const;
+      const [drawn, removed] = drawLeads ? await inOrder(held, draw, remove) : (await inOrder(held, remove, draw)).reverse();
+      expect(removed!.statusCode, removed!.body).toBe(200);
+      expect(drawn!.statusCode, drawn!.body).toBe(drawLeads ? 201 : 404);
+      expect((await read()).edges).toEqual([]);
+    }
+  });
+
+  it("publishes one state of a board that is being moved", async () => {
+    for (const publishLeads of ORDERS) {
+      await clear();
+      const { shown } = await videos();
+      const other = await world();
+      const [a, b] = await added([videoCard(shown), videoCard(other, 400)]);
+      const move = () =>
+        as("editor", "PATCH", `${at}/canvas/items`, { items: [{ id: a!.id, expectedRowVersion: 0, x: 1_000 }, { id: b!.id, expectedRowVersion: 0, x: 1_900 }] });
+      const held = { table: "canvases", id: await boardId() } as const;
+      const [made, moved] = publishLeads ? await inOrder(held, () => publish(), move) : (await inOrder(held, move, () => publish())).reverse();
+      expect([made!.statusCode, moved!.statusCode]).toEqual([201, 200]);
+      const seen = ok(await portal()).items.map((item: { x: number }) => item.x);
+      expect(seen.sort((left: number, right: number) => left - right)).toEqual(publishLeads ? [0, 400] : [0, 900]);
+    }
+  });
+
+  it("never gives the client a video hidden while it was being published", async () => {
+    for (const publishLeads of ORDERS) {
+      await clear();
+      const { shown } = await videos();
+      const other = await world();
+      await added([videoCard(shown), videoCard(other, 400)]);
+      const [version] = await handle.db.select().from(versions).where(eq(versions.id, shown.versionId));
+      const hide = () => as("pm", "PATCH", `/videos/versions/${shown.versionId}/visibility`, { isClientVisible: false, expectedRowVersion: version!.rowVersion });
+      const held = { table: "deliverables", id: shown.deliverableId } as const;
+      const [made, hidden_] = publishLeads ? await inOrder(held, () => publish(), hide) : (await inOrder(held, hide, () => publish())).reverse();
+      expect([made!.statusCode, hidden_!.statusCode], made!.body + hidden_!.body).toEqual([201, 200]);
+      const seen = await portal();
+      expect(ok(seen).items).toHaveLength(1);
+      expect(seen.body).not.toContain(shown.deliverableId);
+    }
+  });
+
+  it("answers a client whose access is being removed until the removal commits, and 404 from then", async () => {
+    await clear();
+    const { shown } = await videos();
+    await added([videoCard(shown)]);
+    await published();
+    const [grant] = await handle.db.select().from(clientProjectAccess).where(eq(clientProjectAccess.projectId, PROJECT));
+    const client = await handle.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM client_project_access WHERE id = $1 FOR UPDATE", [grant!.id]);
+      const removal = Promise.resolve(as("owner", "PUT", `${at}/client-access`, { memberId: grant!.memberId, granted: false }));
+      await waitForLockWaits(handle.pool, 1);
+      expect((await portal()).statusCode).toBe(200);
+      await client.query("COMMIT");
+      expect((await removal).statusCode).toBe(200);
+      expect((await portal()).statusCode).toBe(404);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+      await handle.db.insert(clientProjectAccess).values(grant!).onConflictDoNothing();
+    }
+  });
 });
 
 describe("publishing", () => {
