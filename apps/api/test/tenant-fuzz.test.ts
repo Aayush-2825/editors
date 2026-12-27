@@ -91,6 +91,7 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
       { versionId: { a: BOARD_VERSION_A, b: BOARD_VERSION_B } },
     ]),
   ),
+  [`${WORKSPACE}/portal/storyboard-versions/:versionId`]: { versionId: { a: BOARD_VERSION_A, b: BOARD_VERSION_B } },
   // Filled in with user ids once the workspaces are seeded.
   [`${WORKSPACE}/payouts/profiles/:userId`]: { userId: { a: "", b: "" } },
 };
@@ -191,6 +192,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`GET ${WORKSPACE}/storyboards/:storyboardId/comments`]: undefined,
   [`POST ${WORKSPACE}/storyboards/:storyboardId/comments`]: { body: "Taken" },
   [`GET ${WORKSPACE}/storyboard-versions/:versionId`]: undefined,
+  [`GET ${WORKSPACE}/portal/storyboard-versions/:versionId`]: undefined,
   [`GET ${WORKSPACE}/storyboard-versions/:versionId/comments`]: undefined,
   [`POST ${WORKSPACE}/storyboard-versions/:versionId/comments`]: { body: "Taken" },
   [`GET ${WORKSPACE}/storyboard-versions/:versionId/reviewer-candidates`]: undefined,
@@ -318,6 +320,7 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "GET /api/v1/share/:token/hls/:versionId/:variantName",
       "POST /api/v1/share/:token/versions/:versionId/comments",
       "POST /api/v1/share/:token/script-versions/:versionId/comments",
+      "POST /api/v1/share/:token/storyboard-versions/:versionId/comments",
       "POST /api/v1/share/:token/review-requests/:requestId/decisions",
       "GET /api/v1/share/:token/versions/:versionId/download",
     ],

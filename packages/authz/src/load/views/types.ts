@@ -229,6 +229,39 @@ export interface ClientScriptCommentView extends Omit<ClientCommentView, "versio
   blockId: string | null;
 }
 
+/** A published version of a board. */
+export interface ClientStoryboardVersionView {
+  id: string;
+  title: string;
+  aspectRatio: string;
+  projectId: string;
+  versionNumber: number;
+  reviewStatus: ClientReviewStatus;
+  downloadEnabled: boolean;
+  publishedAt: string;
+  openRequest: Omit<ClientReviewRequestView, "_perm"> | null;
+  _perm: Perm<ResourceAction<"storyboard_version">>;
+}
+
+export interface FrameImageView {
+  width: number | null;
+  height: number | null;
+  displayUrl: string | null;
+  thumbUrl: string | null;
+}
+
+export interface ClientStoryboardFrameView {
+  id: string;
+  shotNumber: string;
+  caption: string;
+  durationMs: number | null;
+  image: FrameImageView | null;
+}
+
+export interface ClientStoryboardCommentView extends Omit<ClientCommentView, "versionId" | "frame" | "frameEnd" | "annotations"> {
+  frameId: string | null;
+}
+
 /* Guest: what a client sees, and less of the project. */
 
 export interface GuestProjectView {
@@ -243,3 +276,6 @@ export type GuestVersionView = ClientVersionView;
 export type GuestCommentView = ClientCommentView;
 export type GuestScriptVersionView = ClientScriptVersionView;
 export type GuestScriptCommentView = ClientScriptCommentView;
+export type GuestStoryboardVersionView = ClientStoryboardVersionView;
+export type GuestStoryboardFrameView = ClientStoryboardFrameView;
+export type GuestStoryboardCommentView = ClientStoryboardCommentView;

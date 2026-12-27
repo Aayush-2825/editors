@@ -8,8 +8,11 @@ import {
   eq,
   inLiveProject,
   latestShownScriptVersion,
+  latestShownStoryboardVersion,
   scripts,
   scriptVersions,
+  storyboards,
+  storyboardVersions,
   generateId,
   guestSessions,
   shownToClients,
@@ -42,6 +45,7 @@ export function toShareLinkView(row: ShareLinkRow) {
     projectId: row.projectId,
     // Named only where there is one, so that every other link reads as it always did.
     ...(row.scriptId === null ? {} : { scriptId: row.scriptId }),
+    ...(row.storyboardId === null ? {} : { storyboardId: row.storyboardId }),
     folderName: row.folderName,
     canComment: row.canComment,
     canApprove: row.canApprove,
@@ -107,10 +111,11 @@ export async function lockLinksOf(tx: ScopedRepository, of: { deliverableId: str
     .from(shareLinksTable)
     .where(
       "projectId" in of
-        ? // A link to one video need not name its project, and one to a script never does.
+        ? // A link to one video need not name its project, and one to a script or a board never does.
           or(
             eq(shareLinksTable.projectId, of.projectId),
             inArray(shareLinksTable.scriptId, tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.projectId, of.projectId))),
+            inArray(shareLinksTable.storyboardId, tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.projectId, of.projectId))),
             inArray(shareLinksTable.deliverableId, tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.projectId, of.projectId))),
           )
         : eq(shareLinksTable.deliverableId, of.deliverableId),
@@ -231,7 +236,7 @@ export interface CreateShareLinkInput {
   readonly values: Omit<typeof shareLinksTable.$inferInsert, "id" | "workspaceId" | "tokenHash" | "tokenKeyId">;
   readonly tokens: ShareTokens;
   /** Written to the audit row: what the caller asked for. */
-  readonly requested: { readonly scope: string; readonly mode: string; readonly assetId: string | null; readonly scriptId?: string };
+  readonly requested: { readonly scope: string; readonly mode: string; readonly assetId: string | null; readonly scriptId?: string; readonly storyboardId?: string };
   readonly audit: AuditSource;
 }
 
@@ -271,7 +276,14 @@ export async function insertLink(tx: ScopedRepository, input: CreateShareLinkInp
 
 /** Someone who opens the link would find something: a version the client may see. */
 async function assertSomethingToShow(tx: ScopedRepository, scope: CreateShareLinkInput["values"]): Promise<void> {
-  const [shown] = scope.scriptId
+  const [shown] = scope.storyboardId
+    ? await tx
+        .select({ id: storyboards.id })
+        .from(storyboards)
+        .innerJoin(storyboardVersions, eq(storyboardVersions.storyboardId, storyboards.id))
+        .where(and(eq(storyboards.id, scope.storyboardId), isNull(storyboards.archivedAt), latestShownStoryboardVersion()))
+        .limit(1)
+    : scope.scriptId
     ? await tx
         .select({ id: scripts.id })
         .from(scripts)
@@ -302,7 +314,7 @@ async function assertSomethingToShow(tx: ScopedRepository, scope: CreateShareLin
  */
 export async function create(repo: ScopedRepository, input: CreateShareLinkInput) {
   return repo.transaction(async (tx) => {
-    const { projectId, deliverableId, scriptId } = input.values;
+    const { projectId, deliverableId, scriptId, storyboardId } = input.values;
     if (projectId && (await lockProjectsOf(tx, { projectId })).length === 0) throw scopeGone();
     if (deliverableId) {
       const [video] = await tx.select({ id: deliverables.id }).from(deliverables).where(eq(deliverables.id, deliverableId)).for("key share");
@@ -322,6 +334,13 @@ export async function create(repo: ScopedRepository, input: CreateShareLinkInput
       await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.id, scriptId)).for("key share");
       const live = and(eq(scripts.id, scriptId), isNull(scripts.deletedAt), inLiveProject(scripts.projectId));
       if ((await tx.select({ id: scripts.id }).from(scripts).where(live)).length === 0) throw scopeGone();
+    }
+    if (storyboardId) {
+      const [board] = await tx.select({ projectId: storyboards.projectId }).from(storyboards).where(eq(storyboards.id, storyboardId)).limit(1);
+      if (board) await lockProjectsOf(tx, { projectId: board.projectId });
+      await tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.id, storyboardId)).for("key share");
+      const live = and(eq(storyboards.id, storyboardId), isNull(storyboards.deletedAt), inLiveProject(storyboards.projectId));
+      if ((await tx.select({ id: storyboards.id }).from(storyboards).where(live)).length === 0) throw scopeGone();
     }
     await assertSomethingToShow(tx, input.values);
     return insertLink(tx, input);

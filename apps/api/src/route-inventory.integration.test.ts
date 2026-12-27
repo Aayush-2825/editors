@@ -73,6 +73,7 @@ const PUBLIC = [
   `GET ${SHARE}/hls/:versionId/:variantName`,
   `POST ${SHARE}/versions/:versionId/comments`,
   `POST ${SHARE}/script-versions/:versionId/comments`,
+  `POST ${SHARE}/storyboard-versions/:versionId/comments`,
   // A guest decision needs the code entered in this session (D10).
   `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
@@ -127,6 +128,7 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   // Reviews, comments and share links.
   [`GET ${WORKSPACE}/portal`]: { url: "/portal" },
   [`GET ${WORKSPACE}/portal/scripts`]: { url: "/portal/scripts" },
+  [`GET ${WORKSPACE}/portal/storyboards`]: { url: "/portal/storyboards" },
   [`GET ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks" },
   [`PUT ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks", payload: { lens: "list" } },
   [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
@@ -488,6 +490,7 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`GET ${WORKSPACE}/storyboards/:storyboardId/comments`]: { url: `/storyboards/${BOARD_A}/comments` },
   [`POST ${WORKSPACE}/storyboards/:storyboardId/comments`]: { url: `/storyboards/${BOARD_A}/comments`, payload: { body: "Hi" } },
   [`GET ${WORKSPACE}/storyboard-versions/:versionId`]: { url: `/storyboard-versions/${BOARD_VERSION_A}` },
+  [`GET ${WORKSPACE}/portal/storyboard-versions/:versionId`]: { url: `/portal/storyboard-versions/${BOARD_VERSION_A}` },
   [`GET ${WORKSPACE}/storyboard-versions/:versionId/comments`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/comments` },
   [`POST ${WORKSPACE}/storyboard-versions/:versionId/comments`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/comments`, payload: { body: "Hi" } },
   [`GET ${WORKSPACE}/storyboard-versions/:versionId/reviewer-candidates`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/reviewer-candidates?stage=internal` },
@@ -572,6 +575,7 @@ const REFUSED_ELSEWHERE = [
   `PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`, // guest-decisions.integration.test.ts
   `POST ${SHARE}/versions/:versionId/comments`, // guest-decisions.integration.test.ts
   `POST ${SHARE}/script-versions/:versionId/comments`, // script-outside.integration.test.ts
+  `POST ${SHARE}/storyboard-versions/:versionId/comments`, // storyboard-versions.integration.test.ts
   `POST ${SHARE}/review-requests/:requestId/decisions`, // guest-decisions.integration.test.ts
   "POST /api/v1/invitations/:invitationId/accept", // invitations.integration.test.ts
 ];

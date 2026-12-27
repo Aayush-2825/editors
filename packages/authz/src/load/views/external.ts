@@ -13,6 +13,10 @@ import type {
   ClientReviewStatus,
   ClientScriptCommentView,
   ClientScriptVersionView,
+  ClientStoryboardCommentView,
+  ClientStoryboardFrameView,
+  ClientStoryboardVersionView,
+  FrameImageView,
   ClientVersionView,
   GuestProjectView,
 } from "./types.js";
@@ -41,7 +45,7 @@ function clientStatus(
   if (version.reviewStatus === "approved") return delivered ? "delivered" : "approved";
   const atClientStage = (status: "open" | "changes_requested") =>
     [...data.requests.values()].some(
-      (r) => (r.versionId ?? r.scriptVersionId) === version.id && r.stage === "client" && r.status === status,
+      (r) => (r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId) === version.id && r.stage === "client" && r.status === status,
     );
   if (version.reviewStatus === "in_review" && atClientStage("open")) return "awaiting_review";
   if (version.reviewStatus === "changes_requested" && atClientStage("changes_requested")) {
@@ -52,7 +56,7 @@ function clientStatus(
 
 /** Internal-stage requests are invisible to clients and guests (§5.6). `id` is a version of a video or of a script. */
 function openRequestOf(data: ViewData, id: string): ClientScriptVersionView["openRequest"] {
-  const open = [...data.requests.values()].find((r) => (r.versionId ?? r.scriptVersionId) === id && r.status === "open" && r.stage === "client");
+  const open = [...data.requests.values()].find((r) => (r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId) === id && r.status === "open" && r.stage === "client");
   return open ? requestBody(data, open, id) : null;
 }
 
@@ -150,6 +154,58 @@ function externalViews(audience: "client" | "guest") {
         id: said.id,
         parentId: said.parentId,
         blockId: row.scriptBlockId !== null && shownBlocks.has(row.scriptBlockId) ? row.scriptBlockId : null,
+        body: said.body,
+        plainText: said.plainText,
+        author: said.author,
+        createdAt: said.createdAt,
+        updatedAt: said.updatedAt,
+        resolvedAt: said.resolvedAt,
+        deleted: said.deleted,
+        replyCount: repliesShown(data, id),
+        _perm: perm(ctx, "comment", id),
+      };
+    },
+
+    storyboardVersion(ctx: PolicyContext, data: ViewData, id: string): ClientStoryboardVersionView | null {
+      const row = visible(ctx, audience, "storyboard_version", id, data.storyboardVersions.get(id));
+      if (!row) return null;
+      return {
+        id: row.id,
+        title: row.title,
+        aspectRatio: row.aspectRatio,
+        projectId: row.projectId,
+        versionNumber: row.versionNumber,
+        reviewStatus: clientStatus(data, row, false),
+        downloadEnabled: row.clientDownloadEnabled,
+        publishedAt: row.createdAt.toISOString(),
+        openRequest: openRequestOf(data, id),
+        _perm: perm(ctx, "storyboard_version", id, row.rowVersion),
+      };
+    },
+
+    /** The frames of a version, in order; none for one the reader may not see. `images` holds signed URLs by image id. */
+    storyboardFrames(ctx: PolicyContext, data: ViewData, versionId: string, images: ReadonlyMap<string, FrameImageView>): ClientStoryboardFrameView[] {
+      if (!visible(ctx, audience, "storyboard_version", versionId, data.storyboardVersions.get(versionId))) return [];
+      return data.storyboardFrames
+        .filter((frame) => frame.versionId === versionId)
+        .map((frame) => ({
+          id: frame.id,
+          shotNumber: frame.shotNumber,
+          caption: frame.caption,
+          durationMs: frame.durationMs,
+          image: (frame.imageId !== null && images.get(frame.imageId)) || null,
+        }));
+    },
+
+    /** `shownFrames`: the frames of the version; any other is not named. */
+    storyboardComment(ctx: PolicyContext, data: ViewData, id: string, shownFrames: ReadonlySet<string>): ClientStoryboardCommentView | null {
+      const row = visible(ctx, audience, "comment", id, data.comments.get(id));
+      if (!row || row.audience !== "client" || row.storyboardVersionId === null) return null;
+      const said = commentContent(data, row);
+      return {
+        id: said.id,
+        parentId: said.parentId,
+        frameId: row.storyboardFrameId !== null && shownFrames.has(row.storyboardFrameId) ? row.storyboardFrameId : null,
         body: said.body,
         plainText: said.plainText,
         author: said.author,

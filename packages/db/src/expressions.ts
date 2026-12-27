@@ -7,7 +7,7 @@ import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { GRACE_PERIOD_DAYS, TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import { storyboards,
+import { storyboards, storyboardVersions,
   auditLogs,
   clients,
   comments,
@@ -181,6 +181,13 @@ export function latestShownScriptVersion(): SQL<boolean> {
   return sql<boolean>`(${scriptVersions.isClientVisible} and ${publishedScriptVersion()} and not exists (select 1 from ${scriptVersions} later
     where later.workspace_id = ${scriptVersions.workspaceId} and later.script_id = ${scriptVersions.scriptId} and later.version_number > ${scriptVersions.versionNumber}
     and later.is_client_visible and later.reason = 'manual' and later.content is not null))`;
+}
+
+/** For a query over `storyboard_versions`: the newest version of its board that the client may see. */
+export function latestShownStoryboardVersion(): SQL<boolean> {
+  return sql<boolean>`(${storyboardVersions.isClientVisible} and not exists (select 1 from ${storyboardVersions} later
+    where later.workspace_id = ${storyboardVersions.workspaceId} and later.storyboard_id = ${storyboardVersions.storyboardId}
+    and later.version_number > ${storyboardVersions.versionNumber} and later.is_client_visible))`;
 }
 
 /**

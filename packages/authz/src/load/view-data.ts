@@ -16,6 +16,9 @@ import {
   reviewRequests,
   scripts,
   scriptVersions,
+  storyboards,
+  storyboardVersionFrames,
+  storyboardVersions,
   users,
   versions,
   videoAnnotations,
@@ -31,6 +34,8 @@ export interface ViewRefs {
   readonly versionIds?: readonly string[];
   /** Without their documents, which no projection reads. */
   readonly scriptVersionIds?: readonly string[];
+  /** With their frames, as published. */
+  readonly storyboardVersionIds?: readonly string[];
   readonly requestIds?: readonly string[];
   /** Also loads their replies, for the reply count. */
   readonly commentIds?: readonly string[];
@@ -55,6 +60,7 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
   const deliverableIds = unique(refs.deliverableIds);
   const versionIds = unique(refs.versionIds);
   const scriptVersionIds = unique(refs.scriptVersionIds);
+  const storyboardVersionIds = unique(refs.storyboardVersionIds);
   const requestIds = unique(refs.requestIds);
   const commentIds = unique(refs.commentIds);
   const commentVersionIds = unique(refs.commentVersionIds);
@@ -117,6 +123,42 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
           .where(and(inArray(scriptVersions.id, scriptVersionIds), isNull(scripts.deletedAt)))
       : [];
 
+  const storyboardVersionRows =
+    storyboardVersionIds.length > 0
+      ? await repo
+          .select({
+            id: storyboardVersions.id,
+            title: storyboardVersions.title,
+            aspectRatio: storyboardVersions.aspectRatio,
+            projectId: storyboards.projectId,
+            versionNumber: storyboardVersions.versionNumber,
+            reviewStatus: storyboardVersions.reviewStatus,
+            clientDownloadEnabled: storyboardVersions.clientDownloadEnabled,
+            createdAt: storyboardVersions.createdAt,
+            rowVersion: storyboardVersions.rowVersion,
+          })
+          .from(storyboardVersions)
+          .innerJoin(storyboards, eq(storyboards.id, storyboardVersions.storyboardId))
+          .where(and(inArray(storyboardVersions.id, storyboardVersionIds), isNull(storyboards.deletedAt)))
+      : [];
+
+  // What a client or guest may be shown of a frame: no notes (they are not copied) and no links.
+  const storyboardFrameRows =
+    storyboardVersionIds.length > 0
+      ? await repo
+          .select({
+            versionId: storyboardVersionFrames.storyboardVersionId,
+            id: storyboardVersionFrames.frameId,
+            shotNumber: storyboardVersionFrames.shotNumber,
+            caption: storyboardVersionFrames.caption,
+            durationMs: storyboardVersionFrames.durationMs,
+            imageId: storyboardVersionFrames.imageId,
+          })
+          .from(storyboardVersionFrames)
+          .where(inArray(storyboardVersionFrames.storyboardVersionId, storyboardVersionIds))
+          .orderBy(storyboardVersionFrames.ordinal)
+      : [];
+
   const requestFilter = anyOf(
     among(reviewRequests.id, requestIds),
     versionIds.length > 0
@@ -130,6 +172,7 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
         among(reviewRequests.versionId, versionIds),
         among(reviewRequests.deliverableId, deliverableIds),
         among(reviewRequests.scriptVersionId, scriptVersionIds),
+        among(reviewRequests.storyboardVersionId, storyboardVersionIds),
       ) ?? inArray(reviewRequests.id, []),
     ),
   );
@@ -228,6 +271,8 @@ export async function loadViewData(repo: ScopedRepository, refs: ViewRefs) {
     deliverables: new Map(deliverableRows.map((row) => [row.id, row])),
     versions: versionMap,
     scriptVersions: new Map(scriptVersionRows.map((row) => [row.id, row])),
+    storyboardVersions: new Map(storyboardVersionRows.map((row) => [row.id, row])),
+    storyboardFrames: storyboardFrameRows,
     requests,
     comments: commentMap,
     people,

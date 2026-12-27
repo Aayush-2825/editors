@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   asc,
   eq,
+  reviewRequestReviewers,
   reviewRequests,
   scripts,
   storyboardFrames,
@@ -13,9 +14,9 @@ import {
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inboxOf, runInbox } from "../test/consume.js";
-import { handle } from "../test/fixtures.js";
+import { app, handle } from "../test/fixtures.js";
 import { inOrder } from "../test/in-order.js";
-import { as, decide, decisionsOf, ids, json, requestRow, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
+import { as, decide, decisionsOf, HEADERS, ids, json, requestRow, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
 
 beforeAll(startReviewsHarness, 60_000);
 afterAll(stopHarness);
@@ -194,12 +195,16 @@ describe("review of a version", () => {
     expect(hidden.statusCode).toBe(409);
   });
 
-  it("closes the last grant's seat with a board open", async () => {
+  it("marks a seat ineligible when its holder loses the project", async () => {
     const b = await board();
     const versionId = await published(b.boardId);
     const requestId = await openOn(versionId, { stage: "client", makeClientVisible: true, reviewers: [{ userId: ids.client }] });
-    expect((await as("pm", "PUT", "/projects/project-a/client-access", { memberId: "m-client", granted: false })).statusCode).toBeLessThan(500);
+    const grant = async (projectIds: string[]) => ok(await as("owner", "PUT", "/members/m-client/client-access", { projectIds }));
+    await grant([]);
+    const seats = await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId));
+    expect(seats.map((seat) => seat.state)).toEqual(["ineligible"]);
     expect((await requestRow(requestId)).status).toBe("open");
+    await grant(["project-a"]);
   });
 });
 
@@ -251,5 +256,78 @@ describe("races on one board", () => {
     const [a, c] = await inOrder(BOARD(b.boardId), asking, asking);
     expect([a.statusCode, c.statusCode]).toEqual([201, 409]);
     expect(await handle.db.select().from(reviewRequests).where(eq(reviewRequests.storyboardId, b.boardId))).toHaveLength(1);
+  });
+});
+
+describe("what a client and a guest are shown", () => {
+  const SECRET = "team only";
+  async function shown() {
+    const b = await board(["first", "second"]);
+    const versionId = await published(b.boardId);
+    ok(await as("pm", "POST", `/storyboard-versions/${versionId}/comments`, { body: "team talk" }), 201);
+    ok(await as("pm", "POST", `/storyboard-versions/${versionId}/comments`, { body: "for you", visibility: "client", frameId: b.frames[0] }), 201);
+    ok(await as("pm", "POST", `/storyboards/${b.boardId}/comments`, { body: "draft talk" }), 201);
+    return { ...b, versionId };
+  }
+  const show = async (versionId: string, isClientVisible = true) =>
+    ok(await as("pm", "PATCH", `/storyboard-versions/${versionId}/visibility`, { isClientVisible, expectedRowVersion: (await versionRow(versionId)).rowVersion }));
+  const listed = async () => ok(await as("client", "GET", "/portal/storyboards")).storyboards.map((row: { id: string }) => row.id);
+
+  it("only a version shown to them, its frames and the notes written to them", async () => {
+    const b = await shown();
+    const read = () => as("client", "GET", `/portal/storyboard-versions/${b.versionId}`);
+    expect((await read()).statusCode).toBe(404);
+    expect((await as("client", "GET", `/storyboard-versions/${b.versionId}/comments`)).statusCode).toBe(404);
+    expect(await listed()).not.toContain(b.versionId);
+    await show(b.versionId);
+    expect(await listed()).toContain(b.versionId);
+    const version = ok(await read()).version;
+    expect(version.frames.map((frame: { caption: string }) => frame.caption)).toEqual(["first", "second"]);
+    expect(Object.keys(version.frames[0]).sort()).toEqual(["caption", "durationMs", "id", "image", "shotNumber"]);
+    expect(JSON.stringify(version)).not.toContain(SECRET);
+    expect(version).not.toHaveProperty("label");
+    const said = ok(await as("client", "GET", `/storyboard-versions/${b.versionId}/comments`)).comments;
+    expect(said.map((comment: { plainText: string }) => comment.plainText)).toEqual(["for you"]);
+    const answer = ok(await as("client", "POST", `/storyboard-versions/${b.versionId}/comments`, { body: "from the client", frameId: b.frames[1] }), 201).comment;
+    expect(answer).toMatchObject({ frameId: b.frames[1], plainText: "from the client" });
+    // Neither the board nor a client of another project.
+    expect((await as("client", "GET", `/storyboards/${b.boardId}`)).statusCode).toBe(403);
+    expect((await as("client2", "GET", `/portal/storyboard-versions/${b.versionId}`)).statusCode).toBe(404);
+    await show(b.versionId, false);
+    expect((await read()).statusCode).toBe(404);
+  });
+
+  it("the same to a guest of the board's link, and no other board", async () => {
+    const b = await shown();
+    const other = await shown();
+    expect(outcome(await as("pm", "POST", "/share-links", { scope: "storyboard", storyboardId: b.boardId }))).toEqual([422, "EMPTY_SCOPE"]);
+    await show(b.versionId);
+    await show(other.versionId);
+    const made = ok(await as("pm", "POST", "/share-links", { scope: "storyboard", storyboardId: b.boardId }), 201);
+    const opened = await app.inject({ method: "GET", url: `/api/v1/share/${made.token}`, headers: HEADERS });
+    const body = ok(opened);
+    expect(body.storyboard.version.id).toBe(b.versionId);
+    expect(body.storyboard.comments.map((comment: { plainText: string }) => comment.plainText)).toEqual(["for you"]);
+    for (const hidden of [SECRET, "team talk", "draft talk", other.versionId, other.boardId]) expect(opened.body).not.toContain(hidden);
+    const listedLinks = ok(await as("pm", "GET", "/share-links?projectId=project-a")).shareLinks;
+    expect(listedLinks.find((link: { id: string }) => link.id === made.shareLink.id).target).toMatchObject({ type: "storyboard", name: "Cold open" });
+    await show(b.versionId, false);
+    expect(ok(await app.inject({ method: "GET", url: `/api/v1/share/${made.token}`, headers: HEADERS })).storyboard).toBeNull();
+  });
+
+  const BOARD = (id: string) => ({ table: "storyboards", id }) as const;
+  it.each(ORDERS)("hide × a client's note, the note first: %s", async (noteFirst) => {
+    const b = await shown();
+    await show(b.versionId);
+    const { rowVersion } = await versionRow(b.versionId);
+    const noting = () => as("client", "POST", `/storyboard-versions/${b.versionId}/comments`, { body: "late" });
+    const hiding = () => as("pm", "PATCH", `/storyboard-versions/${b.versionId}/visibility`, { isClientVisible: false, expectedRowVersion: rowVersion });
+    if (noteFirst) {
+      const [noted, hidden] = await inOrder(BOARD(b.boardId), noting, hiding);
+      expect([noted.statusCode, hidden.statusCode]).toEqual([201, 200]);
+    } else {
+      const [hidden, noted] = await inOrder(BOARD(b.boardId), hiding, noting);
+      expect([hidden.statusCode, noted.statusCode]).toEqual([200, 404]);
+    }
   });
 });

@@ -37,7 +37,7 @@ export const COMMENT_VISIBILITIES = ["internal", "client"] as const;
 export type CommentVisibility = (typeof COMMENT_VISIBILITIES)[number];
 export const commentVisibilitySchema = z.enum(COMMENT_VISIBILITIES);
 
-export const SHARE_LINK_SCOPES = ["video", "folder", "script"] as const;
+export const SHARE_LINK_SCOPES = ["video", "folder", "script", "storyboard"] as const;
 export type ShareLinkScope = (typeof SHARE_LINK_SCOPES)[number];
 export const shareLinkScopeSchema = z.enum(SHARE_LINK_SCOPES);
 
@@ -208,6 +208,7 @@ export const createShareLinkSchema = z.object({
   projectId: z.string().trim().min(1).optional(),
   folderName: z.string().trim().min(1).max(120).optional(),
   scriptId: z.string().trim().min(1).optional(),
+  storyboardId: z.string().trim().min(1).optional(),
   passcode: z.string().trim().min(4).max(64).optional(),
   expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   canComment: z.boolean().default(true),
