@@ -54,6 +54,20 @@ Read on 21 December 2026 from the publishers' own pages and the npm registry (§
 
 **First commit of P5-B is a spike with a stop rule:** 2,000 items, 400 of them with posters, on a mid-range laptop. It confirms `onlyRenderVisibleElements` (off by default, and it adds its own overhead), pan and zoom at a steady frame rate, and one video at a time. If it fails, stop and report before building screens. Pin the exact version, one major, in the pnpm catalogue.
 
+### Spike verdict (26 December 2026): GO with `@xyflow/react`
+
+The full record is `.planning/investigations/CANVAS-SPIKE-RESULT.md`. What it asks of this plan:
+
+| Decision | |
+|---|---|
+| Library | `@xyflow/react` 13.1.0, pinned exactly. The library is not changed |
+| Zoom floor | `minZoom` about `0.33` to `0.35` on large boards (more than 300 items) |
+| Large boards | open framed on the active cluster, or in the List view; "Show everything" does not go below the floor |
+| Play | the button is at least `44px` at the minimum zoom |
+| Cap | the server refuses more than the plan's item cap per canvas: 2,000 (§4 Limits), judged under the canvas lock |
+
+`P5-B` builds the floor and the framing, with tests, before its first screen.
+
 ### Alignment with drawings on video frames (B8)
 
 | | Drawing on a frame | Canvas |
