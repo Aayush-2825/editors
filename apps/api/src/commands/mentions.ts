@@ -63,6 +63,9 @@ export function mentionDoc(text: string, people: readonly Mentioned[]) {
   return { type: "doc", content: [{ type: "paragraph", content }] };
 }
 
+/** Names read beside their comment (`commentMentionList`), as they may be shown. */
+export const shownMentions = (rows: readonly Mentioned[] | null) => rows?.map(({ userId, name }) => ({ userId, name: shownName(name) }));
+
 /** Who each of these comments names, in one query. */
 export async function mentionsOf(repo: ScopedRepository, commentIds: readonly string[]): Promise<ReadonlyMap<string, Mentioned[]>> {
   const found = new Map<string, Mentioned[]>();

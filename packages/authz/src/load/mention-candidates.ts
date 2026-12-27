@@ -15,13 +15,15 @@ import {
   isNotNull,
   isNull,
   projectMemberAssignments,
+  publishedScriptVersion,
   scriptMembers,
+  scriptVersions,
   users,
   versions,
   workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
-import type { CommentAudience } from "@repo/shared";
+import { PROCESSING_STATUSES, type CommentAudience } from "@repo/shared";
 import { isManager, MEMBER_ROLES, type Actor, type ClientActor, type MemberActor } from "../actor.js";
 import { authorize } from "../authorize.js";
 import type { CommentFacts, PolicyContext } from "../policy-context.js";
@@ -47,7 +49,7 @@ const audienceFor = (author: MentionAuthor, subject: MentionSubject, asked: Comm
   subject.kind === "task" || subject.kind === "script" ? "internal" : author.kind === "client" ? "client" : asked;
 
 /** A name is shown as it is, unless it holds an address: nothing here may give one away. */
-export const shownName = (name: string): string => name.replace(/([^\s@<>()]+)@[^\s@<>()]+\.[^\s@<>()]+/g, "$1");
+export const shownName = (name: string): string => name.replace(/([^\s@<>()]+)@[^\s<>()]+/g, "$1");
 
 const REFS = { version: "versionIds", script_version: "scriptVersionIds", task: "taskIds", script: "scriptIds" } as const;
 /** The comment that does not exist yet. */
@@ -78,7 +80,10 @@ function placeOf(ctx: PolicyContext, subject: MentionSubject) {
   }
 }
 
-/** The team who already wrote to the client about this video, or about this script. */
+/**
+ * The team who already wrote to the client about this video, or about this script, on a
+ * version the client still sees: a name from a hidden one would tell them of it.
+ */
 async function wroteToClient(repo: ScopedRepository, place: { versionId: string | null; scriptId: string | null }): Promise<Set<string>> {
   const about =
     place.versionId !== null
@@ -87,9 +92,22 @@ async function wroteToClient(repo: ScopedRepository, place: { versionId: string 
           repo
             .select({ id: versions.id })
             .from(versions)
-            .where(inArray(versions.deliverableId, repo.select({ id: versions.deliverableId }).from(versions).where(eq(versions.id, place.versionId)))),
+            .where(
+              and(
+                inArray(versions.deliverableId, repo.select({ id: versions.deliverableId }).from(versions).where(eq(versions.id, place.versionId))),
+                eq(versions.isClientVisible, true),
+                isNull(versions.deletedAt),
+                inArray(versions.processingStatus, PROCESSING_STATUSES.filter((status) => status !== "trashed")),
+              ),
+            ),
         )
-      : eq(comments.scriptId, place.scriptId!);
+      : inArray(
+          comments.scriptVersionId,
+          repo
+            .select({ id: scriptVersions.id })
+            .from(scriptVersions)
+            .where(and(eq(scriptVersions.scriptId, place.scriptId!), eq(scriptVersions.isClientVisible, true), publishedScriptVersion())),
+        );
   const rows = await repo
     .select({ userId: comments.authorUserId })
     .from(comments)

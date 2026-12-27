@@ -18,6 +18,7 @@ import {
   and,
   asc,
   comments,
+  commentMentionList,
   count,
   deliverables,
   desc,
@@ -72,7 +73,7 @@ import {
   rewriteVttSprite,
 } from "../services/hls-rewriter.js";
 import type { VideoQueueHandle } from "../services/video-queue.js";
-import { mentionCandidates, mentionsBy, mentionsOf, withMentions } from "../commands/mentions.js";
+import { mentionCandidates, mentionsBy, shownMentions, withMentions } from "../commands/mentions.js";
 import { mentionCandidatesQuerySchema } from "@repo/shared";
 import type { MentionAuthor } from "@repo/authz";
 
@@ -558,7 +559,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           ...request.query,
         });
         const rows = await repo
-          .select({ comment: comments, authorName: users.name, cursorKey: keys.key })
+          .select({ comment: comments, authorName: users.name, mentioned: commentMentionList(), cursorKey: keys.key })
           .from(comments)
           .leftJoin(users, eq(comments.authorUserId, users.id))
           .where(
@@ -582,12 +583,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const row = await versionRow(repo, ref.id);
         const policy = await authz.load({ commentIds });
         const may = (id: string) => authorize(policy, { kind: "comment", id }, "view").allow;
-        const named = await mentionsOf(repo, commentIds);
         return {
           comments: items
             .filter(({ comment }) => may(comment.id))
-            .map(({ comment, authorName }) => ({
-              ...withMentions(toCommentWire(comment, row.version), named.get(comment.id)),
+            .map(({ comment, authorName, mentioned }) => ({
+              ...withMentions(toCommentWire(comment, row.version), shownMentions(mentioned)),
               authorName,
               authorDisplayName: authorName ?? comment.guestName ?? "Reviewer",
               _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })),

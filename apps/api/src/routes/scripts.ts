@@ -5,6 +5,7 @@ import {
   asc,
   auditLogs,
   comments,
+  commentMentionList,
   desc,
   eq,
   generateId,
@@ -65,7 +66,7 @@ import { diffScripts } from "../lib/script-diff.js";
 import { containing } from "../lib/search.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
-import { mentionCandidates, mentionsBy, mentionsOf, withMentions } from "../commands/mentions.js";
+import { mentionCandidates, mentionsBy, shownMentions, withMentions } from "../commands/mentions.js";
 import { mentionCandidatesQuerySchema } from "@repo/shared";
 import type { MentionAuthor } from "@repo/authz";
 
@@ -250,6 +251,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             body: comments.plainText,
             resolvedAt: comments.resolvedAt,
             createdAt: comments.createdAt,
+            mentioned: commentMentionList(),
           })
           .from(comments)
           .innerJoin(users, eq(comments.authorUserId, users.id))
@@ -259,8 +261,8 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         repo.select().from(scriptApprovals).where(eq(scriptApprovals.scriptId, scriptId)).orderBy(desc(scriptApprovals.createdAt)),
       ]);
       if (!script) throw scriptGone();
-      const named = await mentionsOf(repo, said.map((row) => row.id));
-      return { script: { ...script, _perm: permOf(authz, policy, scriptId) }, versions, comments: said.map((row) => withMentions(row, named.get(row.id))), approvals, _perm };
+      const onDraft = said.map(({ mentioned, ...row }) => withMentions(row, shownMentions(mentioned)));
+      return { script: { ...script, _perm: permOf(authz, policy, scriptId) }, versions, comments: onDraft, approvals, _perm };
     });
 
     app.patch("/api/v1/workspace/scripts/:scriptId", { schema: { params: scriptParams, body: updateScriptSchema } }, async (request) => {
@@ -427,7 +429,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       const forClient = authz.actor.kind === "client";
       const keys = keyset({ list: "script-comments", filters: { versionId }, sortBy: comments.createdAt, id: comments.id, direction: "asc", ...request.query });
       const rows = await repo
-        .select({ comment: comments, authorName: users.name, cursorKey: keys.key })
+        .select({ comment: comments, authorName: users.name, mentioned: commentMentionList(), cursorKey: keys.key })
         .from(comments)
         .leftJoin(users, eq(users.id, comments.authorUserId))
         // As on a video: a client reads the notes to them, a deleted one emptied; staff see no deleted ones.
@@ -438,11 +440,10 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       const commentIds = items.map((row) => row.comment.id);
       if (forClient) return { comments: await outsideScriptComments(authz, commentIds, await outsideDocument(authz, versionId)), nextCursor };
       const policy = await authz.load({ commentIds });
-      const named = await mentionsOf(repo, commentIds);
       return {
         comments: items
           .filter(({ comment }) => authorize(policy, { kind: "comment", id: comment.id }, "view").allow)
-          .map(({ comment, authorName }) => ({ ...withMentions(toVersionCommentWire(comment, authorName), named.get(comment.id)), _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })) })),
+          .map(({ comment, authorName, mentioned }) => ({ ...withMentions(toVersionCommentWire(comment, authorName), shownMentions(mentioned)), _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })) })),
         nextCursor,
       };
     });

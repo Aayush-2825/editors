@@ -36,6 +36,7 @@ import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { guestIdentityFor } from "./guests.js";
 import { mentionable, mentionDoc, mentionsForAudience } from "./mentions.js";
+import { versionGone as videoGone } from "./deliverables.js";
 import { scriptArchived, versionGone } from "./scripts.js";
 import type { AuditSource } from "./support.js";
 
@@ -123,6 +124,16 @@ async function holdScriptVersion(tx: ScopedRepository, { subject, author }: Scri
   if (script.archivedAt !== null) throw scriptArchived();
 }
 
+/** As `holdScriptVersion`, for a video: what a client writes on must be theirs to see by now. */
+async function assertStillShown(tx: ScopedRepository, versionId: string): Promise<void> {
+  const [shown] = await tx
+    .select({ id: versions.id })
+    .from(versions)
+    .innerJoin(deliverables, eq(deliverables.id, versions.deliverableId))
+    .where(and(eq(versions.id, versionId), eq(versions.isClientVisible, true), isNull(versions.deletedAt), eq(deliverables.isArchived, false)));
+  if (!shown) throw videoGone();
+}
+
 /** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
 export function refuseAnnotation(body: { annotation?: unknown }): void {
   if (body.annotation !== undefined) {
@@ -147,7 +158,10 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
     let inherited: CommentAudience | undefined;
     const named = input.mentions?.ids.length ? input.mentions : undefined;
     // Who sees a version is asked below: hidden meanwhile, its client may not be named (§4).
-    if (named && subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("share");
+    if (named && subject.kind === "version") {
+      await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("share");
+      if (author.kind !== "staff") await assertStillShown(tx, subject.id);
+    }
     if (subject.kind === "task") {
       const [task] = await tx.select({ id: tasks.id }).from(tasks).where(eq(tasks.id, subject.id)).for("key share");
       if (!task) throw new ApiHttpError(404, "TASK_NOT_FOUND", "Task not found.");
@@ -158,7 +172,8 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
     }
     if (subject.kind === "script_version") await holdScriptVersion(tx, input as ScriptVersionComment);
     if (input.parentId) {
-      if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
+      // Named people already hold the version.
+      if (subject.kind === "version" && !named) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
         .select({ audience: comments.audience, parentId: comments.parentId })
         .from(comments)

@@ -3,14 +3,14 @@
  * comment. The oracle does not ask the code that decides it: it writes a comment, asks
  * each person's own list whether they read it, and cuts that by the client's row.
  */
-import { clientProjectAccess, clients, commentMentions, comments, eq, generateId, inArray, scriptMembers, users, workspaceMembers } from "@repo/db/testing";
+import { clientProjectAccess, clients, commentMentions, comments, eq, generateId, inArray, scriptMembers, users, versions, waitForLockWaits, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, inviteUser, PASSWORD } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { queriesOf } from "../test/queries.js";
 import { as, cookies, HEADERS, ids, json, startReviewsHarness, stopHarness, versionRow, world, type Who } from "../test/reviews-harness.js";
-import { scriptWorld } from "../test/script-reviews.js";
+import { addVersion, scriptVersionRow, scriptWorld } from "../test/script-reviews.js";
 
 /** Beside the harness's people: a contact of another client who was given the same project. */
 type Person = Who | "stranger";
@@ -232,6 +232,19 @@ describe("what a mention may not tell", () => {
     }
   });
 
+  it("gives no handle without a dot either", async () => {
+    const subject = await onVersion({ isClientVisible: true });
+    await handle.db.update(users).set({ name: "pm2@internal" }).where(eq(users.id, ids.pm2));
+    try {
+      const response = await as("client", "GET", subject.candidates);
+      expect(response.statusCode).toBe(200);
+      expect(response.body).not.toContain("@");
+      expect(json(response).candidates.map((one: { name: string }) => one.name)).toContain("pm2");
+    } finally {
+      await handle.db.update(users).set({ name: "pm2" }).where(eq(users.id, ids.pm2));
+    }
+  });
+
   it("finds by the start of a name, and no more than twenty", async () => {
     const subject = await onVersion({ isClientVisible: true });
     expect((await candidatesFor(subject, "internal", "pm", "PM")).map((one) => one.name)).toEqual(["pm", "pm2"]);
@@ -275,6 +288,72 @@ describe("what a mention may not tell", () => {
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "mention", attrs: { userId: ids.editor } }, { type: "text", text: " and @editor2 look" }] }],
     });
+  });
+});
+
+/** A guest who entered a link to this version's deliverable. */
+async function guestOn(versionId: string) {
+  const guest = new Browser();
+  const link = await makeLink({ deliverableId: (await versionRow(versionId)).deliverableId, canComment: true });
+  expect((await guest.enter(link.token, { name: "Greta", email: "greta@outside.test" })).statusCode).toBeLessThan(300);
+  return () => guest.view(link.token);
+}
+
+describe("a mentioned person whose account is deleted", () => {
+  it.each([
+    ["a video version", () => onVersion({ isClientVisible: true })],
+    ["a script version", () => onScriptVersion({})],
+  ] as const)("leaves no id in what a client or a guest reads of %s", async (_name, make) => {
+    const subject = await make();
+    const userId = generateId();
+    await handle.db.insert(users).values({ id: userId, name: "brief", email: `brief-${userId}@starship.test` });
+    await handle.db.insert(workspaceMembers).values({ id: `m-${userId}`, workspaceId: "a", userId, role: "agency_owner" });
+    const posted = await post(subject, "client", "pm", [userId], "Ask @brief about this");
+    expect(posted.statusCode, posted.body).toBe(201);
+    // The cascade takes the mention row; the node in the stored text stays.
+    await handle.db.delete(users).where(eq(users.id, userId));
+    expect(await mentionedOn(json(posted).comment.id)).toEqual([]);
+
+    const client = await as("client", "GET", subject.list);
+    expect(client.body).toContain("Ask @brief about this");
+    expect(client.body).not.toContain(userId);
+    expect(client.body).not.toContain("userId");
+    const { versionId } = subject.row as { versionId?: string };
+    if (versionId) {
+      const seen = await (await guestOn(versionId))();
+      expect(seen.body).toContain("Ask @brief about this");
+      expect(seen.body).not.toContain(userId);
+      expect(seen.body).not.toContain("userId");
+    }
+  });
+});
+
+describe("a client's list, and the versions they do not see", () => {
+  const listedFor = async (subject: Subject) => (await candidatesFor(subject, "client", "client")).map((one) => nameOf(one.userId));
+
+  it.each([
+    ["hidden", { isClientVisible: false }],
+    ["deleted", { deletedAt: new Date(), purgeAfter: new Date(Date.now() + 86_400_000) }],
+    ["trashed", { processingStatus: "trashed" as const }],
+  ])("does not name who wrote to them only on a %s video version", async (_name, set) => {
+    const subject = await onVersion({ isClientVisible: true });
+    const { versionId } = subject.row as { versionId: string };
+    const sibling = generateId();
+    const first = await versionRow(versionId);
+    await handle.db.insert(versions).values({ id: sibling, workspaceId: "a", deliverableId: first.deliverableId, versionNumber: 2, originalKey: "a/two.mp4", uploadedBy: ids.editor, processingStatus: "ready", isClientVisible: true, ...set });
+    await seed({ ...subject, row: { versionId: sibling } }, "client", "editor");
+
+    expect(await listedFor(subject)).not.toContain("editor");
+    const refused = await post(subject, "client", "client", [ids.editor]);
+    expect([refused.statusCode, json(refused).code]).toEqual([422, "MENTION_NOT_VISIBLE"]);
+  });
+
+  it("does not name who wrote to them only on a hidden script version", async () => {
+    const subject = await onScriptVersion({});
+    const { scriptId } = subject.row as { scriptId: string };
+    const sibling = await addVersion(scriptId, 2, { isClientVisible: false });
+    await seed({ ...subject, row: { scriptId, scriptVersionId: sibling } }, "client", "editor");
+    expect(await listedFor(subject)).not.toContain("editor");
   });
 });
 
@@ -326,6 +405,60 @@ describe("a mention of a client, while the version is hidden from them", () => {
     const [said, hidden] = await inOrder({ table: "versions", id: versionId }, say, hide);
     expect([said.statusCode, hidden.statusCode]).toEqual([201, 200]);
     expect(await written(subject)).toBe(1);
+  });
+});
+
+describe("a client's mention, while what it is on is hidden from them", () => {
+  it.each(["pm", "client"] as const)("finds no video when the hiding goes first, naming %s", async (who) => {
+    const subject = await onVersion({ isClientVisible: true });
+    const { versionId } = subject.row as { versionId: string };
+    const { rowVersion } = await versionRow(versionId);
+    const [hidden, said] = await inOrder(
+      { table: "versions", id: versionId },
+      () => as("pm", "PATCH", `/videos/versions/${versionId}/visibility`, { isClientVisible: false, expectedRowVersion: rowVersion }),
+      () => post(subject, "client", "client", [ids[who]]),
+    );
+    expect(hidden.statusCode, hidden.body).toBe(200);
+    expect([said.statusCode, json(said).code]).toEqual([404, "VIDEO_NOT_FOUND"]);
+    expect(await written(subject)).toBe(0);
+  });
+
+  it.each([
+    ["the version is deleted", "UPDATE versions SET deleted_at = now(), purge_after = now() + interval '1 day' WHERE id = $1"],
+    ["its deliverable is archived", "UPDATE deliverables SET is_archived = true WHERE current_version_id = $1"],
+  ])("finds no video when %s while they wait", async (_name, change) => {
+    const subject = await onVersion({ isClientVisible: true });
+    const { versionId } = subject.row as { versionId: string };
+    const holder = await handle.pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM versions WHERE id = $1 FOR UPDATE", [versionId]);
+      // Past the route's own check, and waiting for the row.
+      const saying = Promise.resolve(post(subject, "client", "client", [ids.pm]));
+      await waitForLockWaits(handle.pool, 1);
+      // By the holder itself, so that it commits as the row is let go.
+      await holder.query(change, [versionId]);
+      await holder.query("COMMIT");
+      const said = await saying;
+      expect([said.statusCode, json(said).code]).toEqual([404, "VIDEO_NOT_FOUND"]);
+      expect(await written(subject)).toBe(0);
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+  });
+
+  it.each(["hide", "say"] as const)("holds for a script version when %s goes first", async (first) => {
+    const subject = await onScriptVersion({});
+    const { scriptId, scriptVersionId } = subject.row as { scriptId: string; scriptVersionId: string };
+    const { rowVersion } = await scriptVersionRow(scriptVersionId);
+    const hide = () => as("pm", "PATCH", `/script-versions/${scriptVersionId}/visibility`, { isClientVisible: false, expectedRowVersion: rowVersion });
+    const say = () => post(subject, "client", "client", [ids.pm]);
+    const [one, two] = await inOrder({ table: "scripts", id: scriptId }, first === "hide" ? hide : say, first === "hide" ? say : hide);
+    const [hidden, said] = first === "hide" ? [one, two] : [two, one];
+    expect(hidden.statusCode, hidden.body).toBe(200);
+    expect(said.statusCode, said.body).toBe(first === "hide" ? 404 : 201);
+    expect(await written(subject)).toBe(first === "hide" ? 0 : 1);
   });
 });
 

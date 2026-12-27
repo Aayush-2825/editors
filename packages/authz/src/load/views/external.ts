@@ -56,11 +56,22 @@ function openRequestOf(data: ViewData, id: string): ClientScriptVersionView["ope
   return open ? requestBody(data, open, id) : null;
 }
 
-/** Outside the team a mention is a name and no id: the ids leave the list, and the text is the words as written. */
+/** A mention node anywhere in a stored text. */
+function namesSomeone(node: unknown): boolean {
+  if (typeof node !== "object" || node === null) return false;
+  const { type, content } = node as { type?: unknown; content?: unknown };
+  return type === "mention" || (Array.isArray(content) && content.some(namesSomeone));
+}
+
+/**
+ * Outside the team a mention is a name and no id: the ids leave the list, and the text is
+ * the words as written. The text is asked too: a deleted account takes its row, not its node.
+ */
 function outsideContent(said: ReturnType<typeof commentContent>) {
-  if (!said.mentions) return { ...said, mentions: undefined };
+  const mentions = said.mentions?.map(({ name }) => ({ name }));
+  if (!mentions && !namesSomeone(said.body)) return { ...said, mentions };
   const body = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: said.plainText }] }] };
-  return { ...said, body, mentions: said.mentions.map(({ name }) => ({ name })) };
+  return { ...said, body, mentions };
 }
 
 const repliesShown = (data: ViewData, id: string) =>
