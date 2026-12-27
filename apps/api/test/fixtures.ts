@@ -35,6 +35,10 @@ import {
   storyboardImages,
   storyboardExports,
   storyboards,
+  canvases,
+  canvasItems,
+  canvasEdges,
+  canvasPublications,
   storyboardVersions,
   projectContainers,
   projectFolders,
@@ -94,6 +98,12 @@ export const FRAME_B = "00000000-0000-4000-8000-0000000000e4";
 export const BOARD_VERSION_A = "00000000-0000-4000-8000-0000000000e7";
 export const BOARD_VERSION_B = "00000000-0000-4000-8000-0000000000e8";
 export const EXPORT_A = "00000000-0000-4000-8000-0000000000e9";
+export const CARD_A = "00000000-0000-4000-8000-0000000000c1";
+export const CARD_B = "00000000-0000-4000-8000-0000000000c2";
+export const EDGE_A = "00000000-0000-4000-8000-0000000000c3";
+export const EDGE_B = "00000000-0000-4000-8000-0000000000c4";
+export const PUBLICATION_A = "00000000-0000-4000-8000-0000000000c5";
+export const PUBLICATION_B = "00000000-0000-4000-8000-0000000000c6";
 export const EXPORT_B = "00000000-0000-4000-8000-0000000000ea";
 export const IMAGE_A = "00000000-0000-4000-8000-0000000000e5";
 export const IMAGE_B = "00000000-0000-4000-8000-0000000000e6";
@@ -217,6 +227,14 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
   await db.insert(storyboardExports).values({
     id: ws === "a" ? EXPORT_A : EXPORT_B, workspaceId: ws, storyboardId: board, storyboardVersionId: ws === "a" ? BOARD_VERSION_A : BOARD_VERSION_B, audience: "internal", layout: 4, expiresAt: new Date(Date.now() + 86_400_000),
   });
+  const canvas = `00000000-0000-4000-8000-0000000000c${ws === "a" ? 7 : 8}`;
+  const [card, other] = [ws === "a" ? CARD_A : CARD_B, `00000000-0000-4000-8000-0000000000c${ws === "a" ? 9 : 0}`];
+  await db.insert(canvases).values({ id: canvas, workspaceId: ws, projectId: `project-${ws}` });
+  await db.insert(canvasItems).values(
+    [card, other].map((id, at) => ({ id, workspaceId: ws, projectId: `project-${ws}`, canvasId: canvas, kind: "note" as const, x: at * 400, y: 0, width: 320, height: 180, stackKey: `a${at}`, noteText: `${mark} note` })),
+  );
+  await db.insert(canvasEdges).values({ id: ws === "a" ? EDGE_A : EDGE_B, workspaceId: ws, canvasId: canvas, fromItemId: card, toItemId: other, label: `${mark} arrow` });
+  await db.insert(canvasPublications).values({ id: ws === "a" ? PUBLICATION_A : PUBLICATION_B, workspaceId: ws, projectId: `project-${ws}`, canvasId: canvas, number: 1, publishedById: userId });
   await db
     .insert(channels)
     .values({ id: `channel-${ws}`, workspaceId: ws, kind: "workspace", name: `${mark} general` });
@@ -348,6 +366,10 @@ export async function snapshot(ws: "a" | "b") {
       scripts,
       scriptComments,
       scriptVersions,
+      canvases,
+      canvasItems,
+      canvasEdges,
+      canvasPublications,
       storyboards,
       storyboardFrames,
       storyboardImages,

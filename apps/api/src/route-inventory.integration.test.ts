@@ -22,7 +22,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, BOARD_A, BOARD_VERSION_A, EXPORT_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, BOARD_A, BOARD_VERSION_A, CARD_A, EDGE_A, EXPORT_A, PUBLICATION_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -502,6 +502,21 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`PATCH ${WORKSPACE}/storyboard-versions/:versionId/visibility`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/visibility`, payload: { isClientVisible: true, expectedRowVersion: 0 } },
   [`PATCH ${WORKSPACE}/storyboard-versions/:versionId/download-access`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/download-access`, payload: { clientDownloadEnabled: true, expectedRowVersion: 0 } },
   [`POST ${WORKSPACE}/storyboard-versions/:versionId/review-requests`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/review-requests`, payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/projects/:projectId/canvas`]: { url: `/projects/project-a/canvas` },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { items: [{ kind: "note", noteText: "New", x: 0, y: 0, width: 100, height: 100 }] } },
+  [`PATCH ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { items: [{ id: CARD_A, expectedRowVersion: 0, x: 9 }] } },
+  [`DELETE ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { ids: [CARD_A] } },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/edges`]: { url: `/projects/project-a/canvas/edges`, payload: { fromItemId: CARD_A, toItemId: "00000000-0000-4000-8000-0000000000c9" } },
+  [`PATCH ${WORKSPACE}/projects/:projectId/canvas/edges/:edgeId`]: { url: `/projects/project-a/canvas/edges/${EDGE_A}`, payload: { expectedRowVersion: 0, label: "x" } },
+  [`DELETE ${WORKSPACE}/projects/:projectId/canvas/edges/:edgeId`]: { url: `/projects/project-a/canvas/edges/${EDGE_A}?expectedRowVersion=0` },
+  [`GET ${WORKSPACE}/projects/:projectId/canvas/publications/preview`]: { url: `/projects/project-a/canvas/publications/preview` },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/publications`]: { url: `/projects/project-a/canvas/publications`, payload: {} },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/publications/:publicationId/withdraw`]: { url: `/projects/project-a/canvas/publications/${PUBLICATION_A}/withdraw` },
+  [`GET ${WORKSPACE}/projects/:projectId/canvas/comments`]: { url: `/projects/project-a/canvas/comments` },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/comments`]: { url: `/projects/project-a/canvas/comments`, payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/canvas-publications/:publicationId/comments`]: { url: `/canvas-publications/${PUBLICATION_A}/comments` },
+  [`POST ${WORKSPACE}/canvas-publications/:publicationId/comments`]: { url: `/canvas-publications/${PUBLICATION_A}/comments`, payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/portal/projects/:projectId/canvas`]: { url: `/portal/projects/project-a/canvas` },
   [`GET ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}` },
   [`PATCH ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}`, payload: { title: "Taken", expectedRowVersion: 0 } },
   [`DELETE ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}?expectedRowVersion=0` },
