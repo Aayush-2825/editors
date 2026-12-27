@@ -46,6 +46,12 @@ vi.mock("@hocuspocus/provider", () => ({
   },
 }));
 
+const resolveReferences = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return { ...actual, api: { ...actual.api, resolveReferences } };
+});
+
 import { ScriptBlockNoteEditor } from "@/components/scripts/script-blocknote-editor";
 
 /** What the live server writes for a script with this text and no document (`fillEmptyScript`). */
@@ -297,6 +303,32 @@ describe("ScriptBlockNoteEditor", () => {
     await settle();
     act(() => live()[0]!.configuration.onAuthenticationFailed?.({ reason: "FORBIDDEN" }));
     expect(screen.getByRole("status").textContent).toBe("This script could not be opened. Reload the page to try again.");
+  });
+});
+
+describe("a card that the script already holds when it opens", () => {
+  it("is asked for and shown, with nothing typed", async () => {
+    resolveReferences.mockResolvedValue({ items: [{ kind: "deliverable", id: "d1", available: false }] });
+    const held = new Y.Doc();
+    Y.applyUpdate(held, bytes(FILLED));
+    const group = held.getXmlFragment("document-store").get(0) as Y.XmlElement;
+    const container = new Y.XmlElement("blockContainer");
+    container.setAttribute("id", "card-1");
+    const card = new Y.XmlElement("videoEmbed");
+    card.setAttribute("deliverableId", "d1");
+    container.insert(0, [card]);
+    group.insert(group.length, [container]);
+
+    open();
+    await settle();
+    const provider = live()[0]!;
+    act(() => {
+      Y.applyUpdate(provider.configuration.document, Y.encodeStateAsUpdate(held));
+      provider.configuration.onSynced?.();
+    });
+    await settle();
+    expect(await screen.findByText("Not available")).toBeTruthy();
+    expect(resolveReferences).toHaveBeenCalledWith([{ kind: "deliverable", id: "d1" }], expect.anything());
   });
 });
 

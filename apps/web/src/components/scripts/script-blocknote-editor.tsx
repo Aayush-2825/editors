@@ -452,7 +452,12 @@ function ReferencesBoundary({
   children: React.ReactNode;
 }) {
   const [blocks, setBlocks] = React.useState(() => editor.document as ScriptBlock[]);
-  React.useEffect(() => editor.onChange(() => setBlocks(editor.document as ScriptBlock[])), [editor]);
+  React.useEffect(() => {
+    const read = () => setBlocks(editor.document as ScriptBlock[]);
+    // What the live document held is put in as the view mounts: after the first render, before anyone listens.
+    read();
+    return editor.onChange(read);
+  }, [editor]);
   const actions = React.useMemo(() => ({ linkFootage: (blockId: string) => onPick?.("footage", blockId) }), [onPick]);
   return (
     <BlockActionsContext value={actions}>
