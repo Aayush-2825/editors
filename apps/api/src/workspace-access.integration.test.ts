@@ -464,7 +464,7 @@ describe("chat and scripts stay inside the caller's projects", () => {
       type Body = { script: object; version: object; scripts: object[]; versions: object[] };
       const [made, copied, renamed, reviewed, list, one] = answers.map((answer) => answer.json() as Body);
       for (const body of [made!, renamed!, reviewed!]) expect([keys(body), keys(body.script)]).toEqual([["script"], SCRIPT]);
-      expect([keys(copied), keys(copied!.version)]).toEqual([["version"], VERSION]);
+      expect([keys(copied), keys(copied!.version)]).toEqual([["strippedBlockCount", "version"], VERSION]);
       expect(keys(list)).toEqual(["_perm", "scripts"]);
       expect(list!.scripts.length).toBeGreaterThan(0);
       for (const row of list!.scripts) expect(keys(row)).toEqual(SCRIPT);
