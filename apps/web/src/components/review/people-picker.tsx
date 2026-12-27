@@ -28,7 +28,7 @@ export interface PickedPerson {
 export function useCandidates(versionId: string, stage: ReviewStageValue, of?: ReviewedPath) {
   return useQuery({
     queryKey: ["reviewer-candidates", versionId, stage],
-    queryFn: async () => (await api.listReviewerCandidates(versionId, stage, of)).candidates,
+    queryFn: async () => (await (of ? api.listReviewerCandidates(versionId, stage, of) : api.listReviewerCandidates(versionId, stage))).candidates,
     // People come and go in the project's settings.
     staleTime: 0,
   });

@@ -150,7 +150,7 @@ function RequestReviewDialog({
               ...(dueAt ? { dueAt } : {}),
               expectedRowVersion: version._perm.rowVersion!,
             },
-            (body, key) => api.requestReview(version.id, body, key, of),
+            (body, key) => (of ? api.requestReview(version.id, body, key, of) : api.requestReview(version.id, body, key)),
           );
           push({ message: "The review is requested.", tone: "success" });
         } finally {
