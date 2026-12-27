@@ -377,7 +377,7 @@ export const canvasCommands = {
     }),
 
   /** Keeps only what a client can see now, with the arrows that still have both ends. */
-  publish: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, complete: (tx: ScopedRepository, row: PublicationRow) => Promise<void>): Promise<PublicationRow> =>
+  publish: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, tellClient: boolean, complete: (tx: ScopedRepository, row: PublicationRow) => Promise<void>): Promise<PublicationRow> =>
     repo.transaction(async (tx) => {
       if ((await lockProjectsOf(tx, { projectId })).length === 0) throw canvasGone();
       const [found] = await tx.select({ id: canvases.id }).from(canvases).where(canvasOfProject(projectId));
@@ -409,7 +409,7 @@ export const canvasCommands = {
       if (edges.length > 0) await tx.insert(canvasPublicationEdges).values(edges.map((edge) => ({ ...edge, workspaceId: tx.workspaceId, publicationId: id })));
       await tx.update(canvases).set({ currentPublicationId: id, rowVersion: oneMore(canvases.rowVersion), updatedAt: new Date() }).where(eq(canvases.id, canvas.id));
       await writeAuditLog(tx, { ...caller.audit, workspaceId: tx.workspaceId, action: "canvas.published", targetType: "project", targetId: projectId, metadata: { publicationId: id, number: publication!.number, items: items.length } });
-      await appendEvent(tx, { type: "canvas.published", aggregate: { id: projectId, seq: publication!.number }, actor: eventActorOf(caller.audit), payload: { projectId, canvasId: canvas.id, publicationId: id, number: publication!.number } });
+      await appendEvent(tx, { type: "canvas.published", aggregate: { id: projectId, seq: publication!.number }, actor: eventActorOf(caller.audit), payload: { projectId, canvasId: canvas.id, publicationId: id, number: publication!.number, ...(tellClient ? { tellClient } : {}) } });
       await complete(tx, publication!);
       return publication!;
     }),

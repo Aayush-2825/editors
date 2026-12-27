@@ -154,7 +154,8 @@ export const EVENT_CATALOGUE = {
   },
   "canvas.published": {
     aggregateType: "project",
-    payload: z.strictObject({ projectId: id, canvasId: id, publicationId: id, number: z.number().int().positive() }),
+    /** `tellClient` when the manager ticked it: only then is anyone written to. */
+    payload: z.strictObject({ projectId: id, canvasId: id, publicationId: id, number: z.number().int().positive(), tellClient: z.boolean().optional() }),
   },
   "version.ready": {
     aggregateType: "version",

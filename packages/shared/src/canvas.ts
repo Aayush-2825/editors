@@ -79,6 +79,10 @@ const onItsCard = (at: number) => at >= 0 && at <= 1;
 const pin = z
   .strictObject({ x: coordinate, y: coordinate, space: z.enum(CANVAS_PIN_SPACES) })
   .refine(({ x, y, space }) => space !== "item" || (onItsCard(x) && onItsCard(y)), "A pin on a card lies within it.");
+export const publishCanvasSchema = z.strictObject({
+  /** "Tell the client": their contacts hear of it in the Inbox and by mail. */
+  tellClient: z.boolean().optional(),
+});
 /** On the live board: the team's own. */
 export const createCanvasCommentSchema = z.strictObject({
   body: createVideoCommentSchema.shape.body,

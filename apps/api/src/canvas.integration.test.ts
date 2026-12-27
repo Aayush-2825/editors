@@ -11,6 +11,8 @@ import {
   comments,
   deliverables,
   eq,
+  notifications,
+  outboxEvents,
   scripts,
   scriptVersions,
   storyboardFrames,
@@ -25,7 +27,9 @@ import {
 } from "@repo/db/testing";
 import { CANVAS_ITEM_LIMIT } from "@repo/shared";
 import type { StorageClient } from "@repo/storage";
+import { consumeEmail, consumeInbox, type OutgoingEmail } from "@repo/events/consumers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { consumerEventOf } from "../test/consume.js";
 import { app, handle } from "../test/fixtures.js";
 import { Browser } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
@@ -655,6 +659,40 @@ describe("publishing", () => {
     expect((await pinned(1.5, "item")).statusCode).toBe(400);
     expect((await pinned(-0.1, "item")).statusCode).toBe(400);
     expect((await pinned(1.5, "board")).statusCode).toBe(201);
+  });
+
+  it("tells the client of a publication only when asked to, and names nothing on it", async () => {
+    await clear();
+    const { shown, hidden } = await videos();
+    await added([videoCard(shown), videoCard(hidden, 400), note("never in a mail", 800)]);
+    const told = async (publicationId: string) => {
+      const [event] = (await handle.db.select().from(outboxEvents).where(eq(outboxEvents.type, "canvas.published"))).filter((row) => (row.payload as { publicationId: string }).publicationId === publicationId);
+      const mails: OutgoingEmail[] = [];
+      await consumeInbox({ db: handle.db }, consumerEventOf(event!));
+      await consumeEmail({ db: handle.db, deliver: async (mail) => (mails.push(mail), {}) }, consumerEventOf(event!));
+      return { mails };
+    };
+    const rows = async () => handle.db.select().from(notifications).where(eq(notifications.action, "canvas.published"));
+
+    const quiet = await published();
+    expect((await told(quiet.id)).mails).toEqual([]);
+    expect(await rows()).toEqual([]);
+
+    const loud = ok(await as("pm", "POST", `${at}/canvas/publications`, { tellClient: true }), 201).publication as { id: string };
+    const { mails } = await told(loud.id);
+    const written = await rows();
+    expect(written.map((row) => [row.userId, row.linkUrl, row.targetType, row.targetId])).toEqual([[ids.client, `/portal/projects/${PROJECT}/canvas`, "project", PROJECT]]);
+    expect(mails.map((mail) => mail.userId)).toEqual([ids.client]);
+    const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, PROJECT));
+    const words = JSON.stringify([written.map((row) => [row.title, row.body]), mails.map((mail) => [mail.subject, mail.body])]);
+    for (const secret of ["Hero", "never in a mail", hidden.deliverableId, hidden.versionId, canvas!.id]) expect(words).not.toContain(secret);
+    expect(ok(await as("client", "GET", "/inbox?tab=updates")).items[0]).toMatchObject({ available: true, linkUrl: `/portal/projects/${PROJECT}/canvas` });
+
+    // Withdrawn before the job ran: there is nothing to go and see.
+    const late = ok(await as("pm", "POST", `${at}/canvas/publications`, { tellClient: true }), 201).publication as { id: string };
+    ok(await as("pm", "POST", `${at}/canvas/publications/${late.id}/withdraw`, {}));
+    expect((await told(late.id)).mails).toEqual([]);
+    expect(await rows()).toHaveLength(1);
   });
 
   it("keeps the team's notes on the board from the client, and theirs from nobody", async () => {

@@ -26,6 +26,7 @@ import {
   createCanvasCommentSchema,
   createCanvasPublicationCommentSchema,
   pageQuerySchema,
+  publishCanvasSchema,
   removeCanvasItemsSchema,
   updateCanvasEdgeSchema,
   updateCanvasItemsSchema,
@@ -206,12 +207,12 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       };
     });
 
-    app.post("/api/v1/workspace/projects/:projectId/canvas/publications", { schema: { params: projectParams, body: z.strictObject({}) } }, async (request, reply) => {
+    app.post("/api/v1/workspace/projects/:projectId/canvas/publications", { schema: { params: projectParams, body: publishCanvasSchema } }, async (request, reply) => {
       const { projectId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "publish_version");
       const wire = ({ id, number, createdAt }: typeof canvasPublications.$inferSelect) => ({ publication: { id, number, publishedAt: createdAt } });
       return idempotently(repo, request, reply, caller.audit.actorUserId, (complete) =>
-        canvasCommands.publish(repo, caller, projectId, (tx, row) => complete(tx, wire(row))).then(wire),
+        canvasCommands.publish(repo, caller, projectId, request.body.tellClient === true, (tx, row) => complete(tx, wire(row))).then(wire),
       );
     });
 

@@ -13,6 +13,8 @@ import { anonymousGuest, authorize, loadActor, loadPolicyContext, type ResourceR
 import {
   and,
   channelMembers,
+  canvases,
+  canvasPublications,
   channels,
   clientProjectAccess,
   commentMentions,
@@ -87,6 +89,7 @@ const excerpt = (text: string) => text.slice(0, 140);
  */
 export function conversationOf(event: { readonly type: string; readonly payload: Record<string, unknown> }): string | null {
   if (event.type === ("comment.created" satisfies EventType)) return `comments:${String(event.payload.versionId)}`;
+  if (event.type === ("canvas.published" satisfies EventType)) return `canvas:${String(event.payload.projectId)}`;
   if (event.type === ("chat.message_created" satisfies EventType)) return `chat:${String(event.payload.channelId)}`;
   return null;
 }
@@ -100,10 +103,13 @@ interface Place {
   readonly storyboard?: { readonly id: string; readonly versionId: string };
   /** A script's live draft, which only the team reads. */
   readonly draftOf?: string;
+  /** What is published of the project's canvas, which only a client is sent to. */
+  readonly canvas?: boolean;
 }
 
 /** A version's page; without a version, the project's (only staff hear of those). */
-const linkFor = (audience: Audience, { projectId, versionId, script, storyboard, draftOf }: Place) => {
+const linkFor = (audience: Audience, { projectId, versionId, script, storyboard, draftOf, canvas }: Place) => {
+  if (canvas) return `/portal/projects/${encodeURIComponent(projectId!)}/canvas`;
   if (draftOf) return `/scripts/${encodeURIComponent(draftOf)}`;
   if (storyboard) {
     const version = encodeURIComponent(storyboard.versionId);
@@ -297,6 +303,35 @@ async function taskAssigned(repo: ScopedRepository, { payload, actor }: Consumer
   };
 }
 
+/**
+ * "Tell the client" (CANVAS-MODE-PLAN §11): the contacts of the project, while that publication
+ * is still the one shown. The words name the project and nothing on the canvas, so a card
+ * hidden since is not given away. `delivered` is the type: something was handed to them.
+ */
+async function canvasPublished(repo: ScopedRepository, { payload }: ConsumerEvent<"canvas.published">): Promise<Plan | null> {
+  const { projectId, publicationId, tellClient } = payload;
+  if (!tellClient) return null;
+  const [shown] = await repo
+    .select({ name: projects.name })
+    .from(canvases)
+    .innerJoin(canvasPublications, eq(canvasPublications.id, canvases.currentPublicationId))
+    .innerJoin(projects, eq(projects.id, canvases.projectId))
+    .where(and(eq(canvases.projectId, projectId), eq(canvasPublications.id, publicationId), isNull(canvasPublications.withdrawnAt)))
+    .limit(1);
+  if (!shown) return null;
+  const contacts = await repo
+    .select({ userId: workspaceMembers.userId })
+    .from(clientProjectAccess)
+    .innerJoin(workspaceMembers, eq(workspaceMembers.id, clientProjectAccess.memberId))
+    .where(eq(clientProjectAccess.projectId, projectId));
+  const text = { title: `New on the canvas of ${shown.name}`, body: "The team has published it for you to look at." };
+  return {
+    resource: { kind: "canvas_publication", id: publicationId },
+    refs: { projectId, versionId: null, targetType: "project", targetId: projectId, groupKey: `canvas:${projectId}`, canvas: true },
+    list: contacts.map(({ userId }) => ({ userId, type: "delivered", email: true, text: () => text })),
+  };
+}
+
 /** The version's uploader and whoever made the video hear what is said about it. */
 async function commentCreated(repo: ScopedRepository, event: ConsumerEvent<"comment.created">): Promise<Plan | null> {
   const { commentId, versionId, projectId } = event.payload;
@@ -405,6 +440,7 @@ async function rawAssigned(repo: ScopedRepository, { payload, actor }: ConsumerE
 
 /** The deliveries an event intends, before the access check and the actor exclusion. */
 async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Plan | null> {
+  if (isEvent(event, "canvas.published")) return canvasPublished(repo, event);
   if (isEvent(event, "task.assigned")) return taskAssigned(repo, event);
   if (isEvent(event, "comment.created")) return commentCreated(repo, event);
   if (isEvent(event, "comment.mentioned")) return commentMentioned(repo, event);
@@ -834,6 +870,7 @@ function refsFor({ kind, id }: ResourceRef) {
   if (kind === "project") return { projectIds: [id] };
   if (kind === "task") return { taskIds: [id] };
   if (kind === "comment") return { commentIds: [id] };
+  if (kind === "canvas_publication") return { canvasPublicationIds: [id] };
   return kind === "version" ? { versionIds: [id] } : { requestIds: [id] };
 }
 

@@ -108,6 +108,8 @@ export const ROUTES: Partial<Record<EventType, readonly Destination[]>> = {
   "billing.invoice_voided": [inbox],
   "billing.grace_extended": [inbox],
   "workspace.grace_ended": [inbox],
+  /** Writes to anyone only when the manager ticked "Tell the client". */
+  "canvas.published": [inbox, email],
   "workspace.status_changed": [toQueue(REALTIME_ACCESS_QUEUE, "access")],
   "member.access_changed": [toQueue(REALTIME_ACCESS_QUEUE, "access")],
 };
