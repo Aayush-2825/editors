@@ -6,7 +6,8 @@ import { parseAsString, useQueryState } from "nuqs";
 import { FileTextIcon } from "lucide-react";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
 import { useWorkspaceSession } from "@/components/providers";
-import { LazyScriptEditor, LIVE_STATUS_LABEL, useAutoSnapshot } from "@/components/scripts/live-script";
+import { LIVE_STATUS_LABEL, useAutoSnapshot } from "@/components/scripts/live-script";
+import { ScriptBody } from "@/components/scripts/script-body";
 import type { LiveStatus } from "@/components/scripts/script-blocknote-editor";
 import {
   Button,
@@ -23,9 +24,9 @@ import {
 import { api } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
-import { getRealtimeWsOrigin } from "@/lib/realtime-url";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { useNear } from "@/lib/use-near";
+import { SCRIPT_SECTION_ID, useScriptBridge } from "./script-bridge";
 
 const APPROVAL: Record<"draft" | "in_review" | "approved", { label: string; status: StatusName }> = {
   draft: { label: "Draft", status: "neutral" },
@@ -35,8 +36,8 @@ const APPROVAL: Record<"draft" | "in_review" | "approved", { label: string; stat
 
 /**
  * Section 3 of a project: its script, with the editor and the live sync of its own page.
- * Neither is loaded, nor is anything asked for, before one scrolls near. Comments,
- * versions and approval stay on the page of the script.
+ * The editor is not loaded before one scrolls near. Comments, versions and review stay on
+ * the page of the script.
  */
 export function ScriptSection({ projectId }: { projectId: string }) {
   const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
@@ -58,6 +59,7 @@ export function ScriptSection({ projectId }: { projectId: string }) {
   const readOnly = locked(perm, "write_script") ? readOnlyReason(isOwner) : undefined;
 
   return (
+    <div id={SCRIPT_SECTION_ID}>
     <Section
       title="Script"
       divided
@@ -117,6 +119,7 @@ export function ScriptSection({ projectId }: { projectId: string }) {
         />
       ) : null}
     </Section>
+    </div>
   );
 }
 
@@ -126,7 +129,16 @@ function InlineScript({ scriptId, picker }: { scriptId: string; picker: React.Re
   const session = useWorkspaceSession();
   const [live, setLive] = React.useState<LiveStatus>("opening");
   const detail = useQuery({ queryKey: ["scripts", scriptId], queryFn: () => api.getScript(scriptId) });
-  const editable = detail.data?._perm.actions.includes("write_script") ?? false;
+  const editable = detail.data?.script._perm?.actions.includes("update") ?? false;
+  const { register } = useScriptBridge();
+  const stop = React.useRef<(() => void) | null>(null);
+  const ready = React.useCallback(
+    (editor: { add: Parameters<typeof register>[0] } | null) => {
+      stop.current?.();
+      stop.current = editor ? register(editor.add) : null;
+    },
+    [register],
+  );
   useAutoSnapshot(scriptId, editable && live === "live");
 
   if (detail.error) {
@@ -137,7 +149,7 @@ function InlineScript({ scriptId, picker }: { scriptId: string; picker: React.Re
 
   const rename = async (title: string) => {
     try {
-      await api.updateScript(scriptId, { title });
+      await api.updateScript(scriptId, { title, expectedRowVersion: script.rowVersion });
       await client.invalidateQueries({ queryKey: ["scripts"] });
     } catch (error) {
       push({ message: errorCopy(error, "Could not rename the script."), tone: "urgent" });
@@ -159,13 +171,15 @@ function InlineScript({ scriptId, picker }: { scriptId: string; picker: React.Re
           {LIVE_STATUS_LABEL[live]}
         </p>
       </div>
-      <LazyScriptEditor
-        flat
+      <ScriptBody
         scriptId={scriptId}
+        title={script.title}
+        projectId={script.projectId}
         editable={editable}
+        targetSeconds={script.targetDurationSeconds}
         userName={session?.currentWorkspace?.actor.name ?? "Studio Member"}
-        realtimeWsOrigin={getRealtimeWsOrigin()}
         onStatusChange={setLive}
+        onReady={ready}
       />
     </>
   );
