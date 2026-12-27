@@ -17,6 +17,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  not,
   or,
   projectContainers,
   projectFileMedia,
@@ -25,6 +26,9 @@ import {
   rawFolders,
   reviewRequests,
   shareLinks,
+  storyboardFrames,
+  storyboardImages,
+  storyboards,
   versions,
   writeAuditLog,
   type ScopedRepository,
@@ -106,7 +110,15 @@ async function purgeProject(tx: ScopedRepository, id: string, now: Date, deleteM
   if (await hasHistory(tx, deliverableIds, id)) throw new Error("has review or payment history");
   const cut = await tx.select().from(versions).where(inArray(versions.deliverableId, deliverableIds));
   const files = await tx.select().from(projectFiles).where(eq(projectFiles.projectId, id));
-  await deleteMedia(await mediaOf(tx, cut, files));
+  const pictures = await tx
+    .select({ original: storyboardImages.originalObjectKey, display: storyboardImages.displayObjectKey, thumb: storyboardImages.thumbObjectKey })
+    .from(storyboardImages)
+    .innerJoin(storyboards, eq(storyboards.id, storyboardImages.storyboardId))
+    .where(eq(storyboards.projectId, id));
+  const media = await mediaOf(tx, cut, files);
+  // Exact keys, each checked against the workspace's own root like an original.
+  const pictureKeys = pictures.flatMap((row) => [row.original, row.display, row.thumb]).filter((key) => key !== null);
+  await deleteMedia({ ...media, originals: [...media.originals, ...pictureKeys] });
   await tx.delete(projects).where(eq(projects.id, id));
   await purged(tx, "project", id, id);
   return true;
@@ -175,6 +187,20 @@ async function purgeContainer(tx: ScopedRepository, id: string, now: Date): Prom
   return true;
 }
 
+/** How long an upload that never finished keeps its row, and its place in the quota. */
+const ABANDONED_UPLOAD_MS = 24 * 60 * 60_000;
+
+/** A frame image nobody finished and no frame shows. Only these: a `ready` one is stored work. */
+async function purgeImage(tx: ScopedRepository, id: string, deleteMedia: DeleteMedia): Promise<boolean> {
+  const [image] = await tx.select().from(storyboardImages).where(and(eq(storyboardImages.id, id), not(eq(storyboardImages.status, "ready")))).for("update");
+  if (!image) return false;
+  const [shown] = await tx.select({ id: storyboardFrames.id }).from(storyboardFrames).where(eq(storyboardFrames.imageId, id)).limit(1);
+  if (shown) return false;
+  await deleteMedia({ originals: [image.originalObjectKey], derived: [], ids: [] });
+  await tx.delete(storyboardImages).where(eq(storyboardImages.id, id));
+  return true;
+}
+
 /** Everything of this workspace that is due. One failure is counted and the rest goes on. */
 export async function purgeWorkspace(repo: ScopedRepository, deleteMedia: DeleteMedia, now = new Date()): Promise<PurgeResult> {
   const result: PurgeResult = { purged: 0, failed: 0 };
@@ -212,6 +238,12 @@ export async function purgeWorkspace(repo: ScopedRepository, deleteMedia: Delete
   for (const { projectId, deletionId } of raw.values()) {
     await run(`raw deletion ${deletionId}`, (tx) => purgeRaw(tx, projectId, deletionId, now, deleteMedia));
   }
+
+  const abandoned = await repo
+    .select({ id: storyboardImages.id })
+    .from(storyboardImages)
+    .where(and(not(eq(storyboardImages.status, "ready")), lte(storyboardImages.createdAt, new Date(now.getTime() - ABANDONED_UPLOAD_MS))));
+  for (const { id } of abandoned) await run(`frame image ${id}`, (tx) => purgeImage(tx, id, deleteMedia));
 
   const oldContainers = await repo
     .select({ id: projectContainers.id })
