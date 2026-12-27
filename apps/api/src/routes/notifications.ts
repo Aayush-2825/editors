@@ -59,6 +59,8 @@ export function createNotificationRoutes(
       repo,
       workspaceId: repo.workspaceId,
       userId: actorUserId(authz.actor)!,
+      /** A client's daily digest is off until they ask for it (CONVERSATIONS-PLAN Q4). */
+      defaults: authz.actor.kind === "client" ? { emailDailyDigest: false } : {},
       _perm: toPerm(authz.allowedActions(policy, ref)),
     };
   };
@@ -154,7 +156,7 @@ export function createNotificationRoutes(
     });
 
     app.get("/api/v1/workspace/notification-preferences", async (request) => {
-      const { repo, workspaceId, userId, _perm } = await own(request);
+      const { repo, workspaceId, userId, defaults, _perm } = await own(request);
 
       let [prefs] = await repo
         .select()
@@ -175,6 +177,7 @@ export function createNotificationRoutes(
             workspaceId: workspaceId,
             userId: userId,
             unsubscribeToken: generateId(),
+            ...defaults,
           })
           .returning();
         prefs = created;
@@ -191,7 +194,7 @@ export function createNotificationRoutes(
         },
       },
       async (request) => {
-        const { repo, workspaceId, userId, _perm } = await own(request);
+        const { repo, workspaceId, userId, defaults, _perm } = await own(request);
 
         const [existing] = await repo
           .select()
@@ -212,6 +215,7 @@ export function createNotificationRoutes(
               workspaceId: workspaceId,
               userId: userId,
               unsubscribeToken: generateId(),
+              ...defaults,
               ...request.body,
             })
             .returning();

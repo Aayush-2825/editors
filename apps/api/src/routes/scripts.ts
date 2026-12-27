@@ -5,6 +5,7 @@ import {
   asc,
   auditLogs,
   comments,
+  commentMentionList,
   desc,
   eq,
   generateId,
@@ -59,12 +60,15 @@ import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { externalMedia } from "../lib/external-media.js";
 import type { LiveScripts } from "../lib/live-scripts.js";
-import { toProjectWire } from "../lib/media-wire.js";
+import { toProjectWire, toVersionCommentWire } from "../lib/media-wire.js";
 import { assertBlock, outsideDocument, outsideScriptComments, outsideScriptVersion, outsideScriptVersions, videosOf, wholeDocument } from "../lib/outside-scripts.js";
 import { diffScripts } from "../lib/script-diff.js";
 import { containing } from "../lib/search.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
+import { mentionCandidates, mentionsBy, shownMentions, withMentions } from "../commands/mentions.js";
+import { mentionCandidatesQuerySchema } from "@repo/shared";
+import type { MentionAuthor } from "@repo/authz";
 
 /**
  * What a script and a version answer with, by name: never the document, which only the live
@@ -135,20 +139,6 @@ const versionListColumns = {
 const scriptParams = z.object({ scriptId: z.string().min(1) });
 const versionParams = z.object({ versionId: z.string().min(1) });
 /** A note on a published version, as the team reads it. */
-const toVersionCommentWire = (row: typeof comments.$inferSelect, authorName: string | null) => ({
-  id: row.id,
-  scriptVersionId: row.scriptVersionId,
-  parentId: row.parentId,
-  blockId: row.scriptBlockId,
-  authorUserId: row.authorUserId,
-  authorName,
-  authorDisplayName: authorName ?? row.guestName ?? "Reviewer",
-  body: row.plainText,
-  visibility: row.audience,
-  resolvedAt: row.resolvedAt,
-  createdAt: row.createdAt,
-  updatedAt: row.updatedAt,
-});
 const commentGone = () => new ApiHttpError(404, "COMMENT_NOT_FOUND", "Comment not found.");
 
 export interface ScriptRoutesDeps {
@@ -247,6 +237,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
             body: comments.plainText,
             resolvedAt: comments.resolvedAt,
             createdAt: comments.createdAt,
+            mentioned: commentMentionList(),
           })
           .from(comments)
           .innerJoin(users, eq(comments.authorUserId, users.id))
@@ -256,7 +247,8 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         repo.select().from(scriptApprovals).where(eq(scriptApprovals.scriptId, scriptId)).orderBy(desc(scriptApprovals.createdAt)),
       ]);
       if (!script) throw scriptGone();
-      return { script: { ...script, _perm: permOf(authz, policy, scriptId) }, versions, comments: said, approvals, _perm };
+      const onDraft = said.map(({ mentioned, ...row }) => withMentions(row, shownMentions(mentioned)));
+      return { script: { ...script, _perm: permOf(authz, policy, scriptId) }, versions, comments: onDraft, approvals, _perm };
     });
 
     app.patch("/api/v1/workspace/scripts/:scriptId", { schema: { params: scriptParams, body: updateScriptSchema } }, async (request) => {
@@ -423,7 +415,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       const forClient = authz.actor.kind === "client";
       const keys = keyset({ list: "script-comments", filters: { versionId }, sortBy: comments.createdAt, id: comments.id, direction: "asc", ...request.query });
       const rows = await repo
-        .select({ comment: comments, authorName: users.name, cursorKey: keys.key })
+        .select({ comment: comments, authorName: users.name, mentioned: commentMentionList(), cursorKey: keys.key })
         .from(comments)
         .leftJoin(users, eq(users.id, comments.authorUserId))
         // As on a video: a client reads the notes to them, a deleted one emptied; staff see no deleted ones.
@@ -437,10 +429,29 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
       return {
         comments: items
           .filter(({ comment }) => authorize(policy, { kind: "comment", id: comment.id }, "view").allow)
-          .map(({ comment, authorName }) => ({ ...toVersionCommentWire(comment, authorName), _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })) })),
+          .map(({ comment, authorName, mentioned }) => ({ ...withMentions(toVersionCommentWire(comment, authorName), shownMentions(mentioned)), _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })) })),
         nextCursor,
       };
     });
+
+    app.get(
+      "/api/v1/workspace/script-versions/:versionId/mention-candidates",
+      { schema: { params: versionParams, querystring: mentionCandidatesQuerySchema } },
+      async (request) => {
+        const { authz, repo, ref } = await forNotes(request, request.params.versionId, "comment");
+        return mentionCandidates(repo, authz.actor as MentionAuthor, ref, request.query);
+      },
+    );
+
+    app.get(
+      "/api/v1/workspace/scripts/:scriptId/mention-candidates",
+      { schema: { params: scriptParams, querystring: mentionCandidatesQuerySchema } },
+      async (request) => {
+        const { scriptId } = request.params;
+        const { authz, repo } = await forScript(request, scriptId, "comment_internal");
+        return mentionCandidates(repo, authz.actor as MentionAuthor, { kind: "script", id: scriptId }, request.query);
+      },
+    );
 
     app.post(
       "/api/v1/workspace/script-versions/:versionId/comments",
@@ -453,15 +464,16 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         const forClient = authz.actor.kind === "client";
         const content = forClient ? await outsideDocument(authz, versionId) : await wholeDocument(repo, versionId);
         assertBlock(content, blockId);
-        const { comment } = await createComment(repo, {
+        const { comment, mentions } = await createComment(repo, {
           subject: { ...ref, scriptId, blockId },
           author: forClient ? { kind: "client", userId } : { kind: "staff", userId, mayChooseAudience: authorize(policy, ref, "comment_client").allow },
           body,
           parentId,
           requestedAudience: visibility,
+          mentions: mentionsBy(authz, request.body.mentions),
         });
         if (forClient) return reply.status(201).send({ comment: (await outsideScriptComments(authz, [comment.id], content))[0] });
-        return reply.status(201).send({ comment: toVersionCommentWire(comment, authz.signedIn!.user.name) });
+        return reply.status(201).send({ comment: withMentions(toVersionCommentWire(comment, authz.signedIn!.user.name), mentions) });
       },
     );
 
@@ -499,15 +511,16 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         const { authz, repo, caller } = await forScript(request, scriptId, "comment_internal");
 
         const { name } = authz.signedIn!.user;
-        const { comment } = await createComment(repo, {
+        const { comment, mentions } = await createComment(repo, {
           subject: { kind: "script", id: scriptId, blockId: request.body.blockId },
           author: { kind: "staff", userId: caller.audit.actorUserId, mayChooseAudience: false },
           body: request.body.body,
+          mentions: mentionsBy(authz, request.body.mentions),
         });
         const { id, workspaceId, scriptBlockId, authorUserId, plainText, resolvedAt, createdAt } = comment;
         // As the web already knows it. Who resolved one is in the history (`comment.resolved`).
         const wire = { id, workspaceId, scriptId, blockId: scriptBlockId, authorUserId, body: plainText, resolvedAt, resolvedByUserId: null, createdAt };
-        return reply.status(201).send({ comment: { ...wire, authorName: name } });
+        return reply.status(201).send({ comment: withMentions({ ...wire, authorName: name }, mentions) });
       },
     );
 

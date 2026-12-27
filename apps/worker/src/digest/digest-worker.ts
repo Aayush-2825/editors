@@ -1,11 +1,8 @@
 import type { Database } from "@repo/db";
 import { Queue, Worker, type ConnectionOptions } from "bullmq";
 import type { MailTransport } from "../email/transport.js";
-import {
-  collectDailyDigests,
-  DIGEST_QUEUE_NAME,
-  renderDigestEmail,
-} from "./digest-service.js";
+import { runDailyDigests } from "@repo/events/consumers";
+import { DIGEST_QUEUE_NAME, renderDigestEmail } from "./digest-service.js";
 
 export interface DigestWorkerOptions {
   connection: ConnectionOptions;
@@ -16,36 +13,23 @@ export interface DigestWorkerOptions {
 }
 
 export interface DigestResult {
-  recipients: number;
   emails: number;
 }
 
 /**
- * Sends the daily deadline digest.
- *
- * The job is idempotent per run: digests are rebuilt from the database on
- * every run, so a retried job never sends the same list twice in one day
- * unless the digest window changed.
+ * Sends the daily digest to whoever is due at this run. A day is claimed per person before
+ * the mail, so a retried job or a second worker sends nothing twice.
  */
 export function createDigestWorker(options: DigestWorkerOptions) {
   return new Worker<DigestResult>(
     DIGEST_QUEUE_NAME,
-    async () => {
-      const digests = await collectDailyDigests(options.db);
-      let emails = 0;
-      for (const digest of digests) {
-        const rendered = renderDigestEmail(digest);
-        await options.transport.sendMail({
-          from: options.fromAddress,
-          to: digest.email,
-          subject: rendered.subject,
-          html: rendered.html,
-          text: rendered.text,
-        });
-        emails += 1;
-      }
-      return { recipients: digests.length, emails };
-    },
+    async () => ({
+      emails: await runDailyDigests({
+        db: options.db,
+        send: (digest) =>
+          options.transport.sendMail({ from: options.fromAddress, to: digest.email, ...renderDigestEmail(digest) }),
+      }),
+    }),
     {
       connection: options.connection,
       concurrency: options.concurrency ?? 1,
@@ -54,7 +38,8 @@ export function createDigestWorker(options: DigestWorkerOptions) {
 }
 
 /**
- * Registers the daily digest schedule (08:00 UTC) on the shared connection.
+ * Looks every quarter hour: 08:00 comes at a different instant in each person's zone, and
+ * zones differ by quarter hours.
  */
 export async function scheduleDailyDigest(
   connection: ConnectionOptions,
@@ -62,7 +47,7 @@ export async function scheduleDailyDigest(
   const queue = new Queue(DIGEST_QUEUE_NAME, { connection });
   await queue.upsertJobScheduler(
     "daily-digest",
-    { pattern: "0 8 * * *", tz: "UTC" },
+    { pattern: "*/15 * * * *", tz: "UTC" },
     {
       name: "daily-digest",
       opts: {

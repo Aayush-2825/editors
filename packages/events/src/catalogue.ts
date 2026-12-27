@@ -8,7 +8,7 @@
  * A payload is checked when the command appends it and again when the relay
  * claims it; a stored payload that no longer parses is a poison event.
  */
-import { COMMENT_AUDIENCES, GRACE_REMINDERS, STORAGE_QUOTA_LEVELS, workspaceStatusSchema } from "@repo/shared";
+import { COMMENT_MENTIONS_LIMIT, COMMENT_AUDIENCES, GRACE_REMINDERS, STORAGE_QUOTA_LEVELS, workspaceStatusSchema } from "@repo/shared";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -227,7 +227,14 @@ export const EVENT_CATALOGUE = {
       projectId: id,
       audience: z.enum(COMMENT_AUDIENCES),
       parentId: nullableId,
+      /** Told by `comment.mentioned` instead. Absent when the comment names nobody. */
+      mentionedUserIds: z.array(id).max(COMMENT_MENTIONS_LIMIT).optional(),
     }),
+  },
+  /** A comment on anything named these people (CONVERSATIONS-PLAN §6). */
+  "comment.mentioned": {
+    aggregateType: "comment",
+    payload: z.strictObject({ commentId: id, mentionedUserIds: z.array(id).min(1).max(COMMENT_MENTIONS_LIMIT) }),
   },
   /** A person published a version of a script; the requests on older versions that it closed. */
   "script.version_published": {

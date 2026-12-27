@@ -53,6 +53,9 @@ import { orderKeyAtEnd } from "../lib/order-keys.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
+import { mentionCandidates, mentionsBy } from "../commands/mentions.js";
+import { mentionCandidatesQuerySchema } from "@repo/shared";
+import type { MentionAuthor } from "@repo/authz";
 
 export interface TaskRoutesDeps {
   db: Database;
@@ -480,6 +483,17 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
       },
     );
 
+    app.get(
+      "/api/v1/workspace/tasks/:taskId/mention-candidates",
+      { schema: { params: taskParams, querystring: mentionCandidatesQuerySchema } },
+      async (request) => {
+        const authz = await requireRequestAuthz(deps, request);
+        const ref = { kind: "task", id: request.params.taskId } as const;
+        await authz.authorize(ref, "comment_internal");
+        return mentionCandidates(authz.repo, authz.actor as MentionAuthor, ref, request.query);
+      },
+    );
+
     app.post(
       "/api/v1/workspace/tasks/:taskId/comments",
       { schema: { params: taskParams, body: createTaskCommentSchema } },
@@ -487,10 +501,12 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
         const authz = await requireRequestAuthz(deps, request);
         const { taskId } = request.params;
         await authz.authorize({ kind: "task", id: taskId }, "comment_internal");
+        const { mentions, ...text } = request.body;
         const { comment } = await createComment(authz.repo, {
           subject: { kind: "task", id: taskId },
           author: { kind: "staff", userId: actorUserId(authz.actor)!, mayChooseAudience: false },
-          ...request.body,
+          ...text,
+          mentions: mentionsBy(authz, mentions),
         });
         const [view] = await commentViews(authz, [comment.id]);
         return reply.status(201).send({ comment: view });

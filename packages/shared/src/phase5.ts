@@ -276,12 +276,23 @@ export const notificationServerEventSchema = z.object({
 });
 export type NotificationServerEvent = z.infer<typeof notificationServerEventSchema>;
 
+function isTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const updateNotificationPreferencesSchema = z.object({
   emailApprovals: z.boolean().optional(),
   emailMentions: z.boolean().optional(),
   emailDailyDigest: z.boolean().optional(),
   quietHoursStart: z.number().int().min(0).max(23).nullable().optional(),
   quietHoursEnd: z.number().int().min(0).max(23).nullable().optional(),
+  /** IANA name the daily digest is timed by; null follows the workspace. */
+  timeZone: z.string().max(64).refine(isTimeZone, "Unknown time zone.").nullable().optional(),
 });
 export type UpdateNotificationPreferencesInput = z.infer<
   typeof updateNotificationPreferencesSchema

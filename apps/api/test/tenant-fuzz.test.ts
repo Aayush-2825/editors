@@ -68,7 +68,7 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
     versionId: { a: "script-version-a", b: "script-version-b" },
   },
   ...Object.fromEntries(
-    ["", "/diff", "/reviewer-candidates", "/visibility", "/review-requests", "/comments"].map((path) => [
+    ["", "/diff", "/reviewer-candidates", "/visibility", "/review-requests", "/comments", "/mention-candidates"].map((path) => [
       `${WORKSPACE}/script-versions/:versionId${path}`,
       { versionId: { a: "script-version-a", b: "script-version-b" } },
     ]),
@@ -195,6 +195,10 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
     expectedRowVersion: 0,
   },
   [`GET ${WORKSPACE}/tasks/:taskId/comments`]: undefined,
+  [`GET ${WORKSPACE}/tasks/:taskId/mention-candidates`]: undefined,
+  [`GET ${WORKSPACE}/scripts/:scriptId/mention-candidates`]: undefined,
+  [`GET ${WORKSPACE}/script-versions/:versionId/mention-candidates`]: undefined,
+  [`GET ${WORKSPACE}/videos/versions/:versionId/mention-candidates`]: undefined,
   [`POST ${WORKSPACE}/tasks/:taskId/comments`]: { body: "Planted" },
   [`PATCH ${WORKSPACE}/tasks/:taskId`]: { title: "Taken" },
   [`POST ${WORKSPACE}/tasks/:taskId/move`]: { statusId: "status-a", expectedRowVersion: 0 },
@@ -227,6 +231,7 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   },
   [`POST ${WORKSPACE}/comments/:commentId/resolve`]: {},
   [`POST ${WORKSPACE}/comments/:commentId/reopen`]: {},
+  [`POST ${WORKSPACE}/comments/:commentId/discuss`]: { body: "Taken" },
   [`PATCH ${WORKSPACE}/comments/:commentId/audience`]: { audience: "internal" },
   [`DELETE ${WORKSPACE}/videos/assets/:assetId`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/deleted`]: undefined,
