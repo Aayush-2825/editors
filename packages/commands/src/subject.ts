@@ -26,7 +26,7 @@ export interface SubjectChain {
 /** The columns by which a request names its subject (`rr_subject_check`). */
 export type SubjectColumns = Pick<
   typeof reviewRequests.$inferInsert,
-  "projectId" | "subjectKind" | "deliverableId" | "versionId" | "scriptId" | "scriptVersionId"
+  "projectId" | "subjectKind" | "deliverableId" | "versionId" | "scriptId" | "scriptVersionId" | "storyboardId" | "storyboardVersionId"
 >;
 
 /** The ids every review event carries. */

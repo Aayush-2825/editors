@@ -52,6 +52,11 @@ const SUBJECTS: Record<SubjectKind, { path: string; refs: (id: string) => Policy
     refs: (id) => ({ scriptVersionIds: [id] }),
     isArchived: (policy, id) => policy.scripts.get(policy.scriptVersions.get(id)!.scriptId)!.isArchived,
   },
+  storyboard_version: {
+    path: "storyboard-versions",
+    refs: (id) => ({ storyboardVersionIds: [id] }),
+    isArchived: (policy, id) => policy.storyboards.get(policy.storyboardVersions.get(id)!.storyboardId)!.isArchived,
+  },
 };
 
 /**
@@ -79,7 +84,12 @@ export function assertDecidable(
   decision: ReviewDecisionValue,
 ) {
   const fact = policy.reviewRequests.get(requestId)!;
-  const subject = fact.versionId !== null ? ({ kind: "version", id: fact.versionId } as const) : ({ kind: "script_version", id: fact.scriptVersionId! } as const);
+  const subject =
+    fact.versionId !== null
+      ? ({ kind: "version", id: fact.versionId } as const)
+      : fact.scriptVersionId
+        ? ({ kind: "script_version", id: fact.scriptVersionId } as const)
+        : ({ kind: "storyboard_version", id: fact.storyboardVersionId! } as const);
   // A stale tab names an older request of the same version: it is closed, whatever is open now.
   if (fact.status !== "open" || policy.openRequestByVersion.get(subject.id)?.id !== requestId) {
     throw new AuthzDeniedError(deny("state", "REQUEST_CLOSED"));
@@ -98,7 +108,7 @@ export function externalStatus(requestStatus: string, versionStatus: string): Cl
 
 export function createReviewRoutes(deps: ReviewRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
-    for (const kind of ["version", "script_version"] as const) {
+    for (const kind of ["version", "script_version", "storyboard_version"] as const) {
       const { path, refs, isArchived } = SUBJECTS[kind];
       // Who the picker may offer (B3a). Allowed to whoever could open a request of
       // this stage, or amend the open one of the same stage.

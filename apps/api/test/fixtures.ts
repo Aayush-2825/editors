@@ -34,6 +34,7 @@ import {
   storyboardFrames,
   storyboardImages,
   storyboards,
+  storyboardVersions,
   projectContainers,
   projectFolders,
   projects,
@@ -89,6 +90,8 @@ export const BOARD_A = "00000000-0000-4000-8000-0000000000e1";
 export const BOARD_B = "00000000-0000-4000-8000-0000000000e2";
 export const FRAME_A = "00000000-0000-4000-8000-0000000000e3";
 export const FRAME_B = "00000000-0000-4000-8000-0000000000e4";
+export const BOARD_VERSION_A = "00000000-0000-4000-8000-0000000000e7";
+export const BOARD_VERSION_B = "00000000-0000-4000-8000-0000000000e8";
 export const IMAGE_A = "00000000-0000-4000-8000-0000000000e5";
 export const IMAGE_B = "00000000-0000-4000-8000-0000000000e6";
 export const CONTAINER_A = "00000000-0000-4000-8000-0000000000d1";
@@ -205,6 +208,9 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
   const board = ws === "a" ? BOARD_A : BOARD_B;
   await db.insert(storyboards).values({ id: board, workspaceId: ws, projectId: `project-${ws}`, title: `${mark} board` });
   await db.insert(storyboardFrames).values({ id: ws === "a" ? FRAME_A : FRAME_B, workspaceId: ws, storyboardId: board, position: "a0", caption: `${mark} frame` });
+  await db.insert(storyboardVersions).values({
+    id: ws === "a" ? BOARD_VERSION_A : BOARD_VERSION_B, workspaceId: ws, storyboardId: board, versionNumber: 1, title: `${mark} board`, aspectRatio: "16:9", label: `${mark} draft`, publishedById: userId,
+  });
   await db
     .insert(channels)
     .values({ id: `channel-${ws}`, workspaceId: ws, kind: "workspace", name: `${mark} general` });

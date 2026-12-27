@@ -10,7 +10,10 @@ import {
   STORYBOARD_NOTES_LENGTH,
   STORYBOARD_SHOT_NUMBER_LENGTH,
   STORYBOARD_TITLE_LENGTH,
+  STORYBOARD_VERSION_LABEL_LENGTH,
 } from "./storyboard-limits.js";
+import { SCRIPT_BLOCK_ID_LENGTH } from "./script-limits.js";
+import { commentVisibilitySchema, createVideoCommentSchema } from "./videos.js";
 
 const id = z.string().min(1).max(100);
 const rowVersion = z.number().int().min(0);
@@ -53,3 +56,22 @@ export const createStoryboardImageSchema = z
   .object({ contentType: z.enum(STORYBOARD_IMAGE_TYPES), size: z.number().int().min(1).max(STORYBOARD_IMAGE_MAX_BYTES) })
   .strict();
 export type CreateStoryboardImageInput = z.infer<typeof createStoryboardImageSchema>;
+/** Replaces all three: `null` takes a link away. A script's shot is its block, by id; nothing of it is copied. */
+export const frameLinksSchema = z
+  .object({
+    script: z.object({ id, blockId: id.max(SCRIPT_BLOCK_ID_LENGTH) }).strict().nullable(),
+    taskId: id.nullable(),
+    deliverableId: id.nullable(),
+    expectedRowVersion: rowVersion,
+  })
+  .strict();
+export const frameTaskSchema = z.object({ expectedRowVersion: rowVersion }).strict();
+export const publishStoryboardSchema = z.object({ label: z.string().trim().min(1).max(STORYBOARD_VERSION_LABEL_LENGTH) }).strict();
+export const createStoryboardCommentSchema = z.strictObject({
+  body: createVideoCommentSchema.shape.body,
+  parentId: createVideoCommentSchema.shape.parentId,
+  frameId: id.nullable().optional(),
+  visibility: commentVisibilitySchema.optional(),
+});
+export type FrameLinksInput = z.infer<typeof frameLinksSchema>;
+export type PublishStoryboardInput = z.infer<typeof publishStoryboardSchema>;

@@ -36,6 +36,7 @@ import {
   reviewRequestReviewers,
   reviewRequests,
   scriptVersions,
+  storyboardVersions,
   shareLinks,
   tasks,
   users,
@@ -93,10 +94,15 @@ interface Place {
   readonly versionId: string | null;
   /** A script's version; `versionId` is a video's. */
   readonly script?: { readonly id: string; readonly versionId: string };
+  readonly storyboard?: { readonly id: string; readonly versionId: string };
 }
 
 /** A version's page; without a version, the project's (only staff hear of those). */
-const linkFor = (audience: Audience, { projectId, versionId, script }: Place) => {
+const linkFor = (audience: Audience, { projectId, versionId, script, storyboard }: Place) => {
+  if (storyboard) {
+    const version = encodeURIComponent(storyboard.versionId);
+    return audience === "client" ? `/portal/storyboards/${version}` : `/storyboards/${encodeURIComponent(storyboard.id)}?version=${version}`;
+  }
   if (script) {
     const version = encodeURIComponent(script.versionId);
     return audience === "client" ? `/portal/scripts/${version}` : `/scripts/${encodeURIComponent(script.id)}?version=${version}`;
@@ -117,11 +123,17 @@ interface ReviewFacts {
   readonly stage: "internal" | "client";
 }
 
-type ReviewRef = { requestId?: string; versionId: string; taskId: string | null } | { requestId: string; scriptVersionId: string; taskId: null };
+type ReviewRef = { requestId?: string; versionId: string; taskId: string | null } | { requestId: string; scriptVersionId: string; taskId: null } | { requestId: string; storyboardVersionId: string; taskId: null };
 
 async function loadFacts(repo: ScopedRepository, ref: ReviewRef): Promise<ReviewFacts | null> {
   const [row] =
-    "scriptVersionId" in ref
+    "storyboardVersionId" in ref
+      ? await repo
+          .select({ name: storyboardVersions.title, versionNumber: storyboardVersions.versionNumber, uploadedBy: storyboardVersions.publishedById })
+          .from(storyboardVersions)
+          .where(eq(storyboardVersions.id, ref.storyboardVersionId))
+          .limit(1)
+      : "scriptVersionId" in ref
       ? await repo
           // What it was published as: a client reads this.
           .select({ name: scriptVersions.title, versionNumber: scriptVersions.versionNumber, uploadedBy: scriptVersions.createdByUserId })
@@ -389,20 +401,24 @@ async function intents(repo: ScopedRepository, event: ConsumerEvent): Promise<Pl
   const { requestId, subject } = p;
   const facts = await loadFacts(
     repo,
-    subject ? { requestId, scriptVersionId: subject.versionId, taskId: null } : { requestId, versionId: p.versionId!, taskId: p.taskId },
+    !subject
+      ? { requestId, versionId: p.versionId!, taskId: p.taskId }
+      : subject.kind === "script_version"
+        ? { requestId, scriptVersionId: subject.versionId, taskId: null }
+        : { requestId, storyboardVersionId: subject.versionId, taskId: null },
   );
   if (!facts) return null;
   const refs = {
     projectId: p.projectId,
     versionId: p.versionId,
-    ...(subject ? { script: { id: subject.containerId, versionId: subject.versionId } } : {}),
+    ...(subject ? { [subject.kind === "script_version" ? "script" : "storyboard"]: { id: subject.containerId, versionId: subject.versionId } } : {}),
     targetType: "review_request" as const,
     targetId: p.requestId,
     groupKey: `review:${p.requestId}`,
   };
   const resource: ResourceRef = { kind: "review_request", id: p.requestId };
   // A video goes by its name; anything else says what it is.
-  const label = `${subject ? "the script " : ""}${facts.name} v${facts.versionNumber}`;
+  const label = `${subject ? (subject.kind === "script_version" ? "the script " : "the storyboard ") : ""}${facts.name} v${facts.versionNumber}`;
   const Label = subject ? `T${label.slice(1)}` : label;
   const list: Intent[] = [];
 

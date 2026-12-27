@@ -4,10 +4,20 @@
  */
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, storyboardViewCondition, toPerm, type PolicyContext } from "@repo/authz";
-import { and, asc, eq, inArray, isNotNull, isNull, keyset, storyboardFrames, storyboardImages, storyboards, textId, type Database, type ScopedRepository } from "@repo/db";
+import {
+  and, asc, comments, eq, inArray, isNotNull, isNull, keyset, storyboardFrames, storyboardImages, storyboards, storyboardVersionFrames,
+  storyboardVersions, textId, users, type Database, type ScopedRepository,
+} from "@repo/db";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
 import {
   createFrameSchema,
+  createStoryboardCommentSchema,
+  frameLinksSchema,
+  frameTaskSchema,
+  pageQuerySchema,
+  publishStoryboardSchema,
+  updateDownloadAccessSchema,
+  updateVideoVisibilitySchema,
   createStoryboardImageSchema,
   createStoryboardSchema,
   reorderFrameSchema,
@@ -20,9 +30,13 @@ import {
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { assertStoryboardAllowed, storyboardCommands, storyboardGone, type FrameRow, type ImageRow, type StoryboardCaller, type StoryboardRow } from "../commands/storyboards.js";
+import { assertStoryboardAllowed, storyboardCommands, storyboardGone, storyboardVersionGone, type FrameRow, type ImageRow, type VersionRow, type StoryboardCaller, type StoryboardRow } from "../commands/storyboards.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
+import { orderKeyAtEnd } from "../lib/order-keys.js";
+import { createComment } from "../commands/comments.js";
+import { reviews } from "../commands/reviews.js";
+import { ensureWorkspaceWorkflowStatuses } from "../services/workflow-service.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { AuthzDeniedError, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 
@@ -35,6 +49,7 @@ export interface StoryboardRoutesDeps {
 
 const boardParams = z.object({ storyboardId: z.string().min(1) });
 const frameParams = boardParams.extend({ frameId: z.string().min(1) });
+const versionParams = z.object({ versionId: z.string().min(1) });
 const imageParams = boardParams.extend({ imageId: z.string().min(1) });
 const projectParams = z.object({ projectId: z.string().min(1) });
 
@@ -57,6 +72,23 @@ async function framesWire(repo: ScopedRepository, frames: readonly FrameRow[], s
   const images = new Map(await Promise.all(rows.map(async (row) => [row.id, await imageWire(row, storage)] as const)));
   return frames.map((frame) => ({ ...toFrameWire(frame), image: (frame.imageId && images.get(frame.imageId)) || null }));
 }
+
+const toVersionWire = ({ id, storyboardId, versionNumber, title, aspectRatio, label, reviewStatus, isClientVisible, clientDownloadEnabled, publishedById, rowVersion, createdAt }: VersionRow) =>
+  ({ id, storyboardId, versionNumber, title, aspectRatio, label, reviewStatus, isClientVisible, clientDownloadEnabled, publishedById, rowVersion, createdAt });
+const toCommentWire = (row: typeof comments.$inferSelect, authorName: string | null) => ({
+  id: row.id,
+  storyboardVersionId: row.storyboardVersionId,
+  frameId: row.storyboardFrameId,
+  parentId: row.parentId,
+  authorUserId: row.authorUserId,
+  authorName,
+  authorDisplayName: authorName ?? row.guestName ?? "Reviewer",
+  body: row.plainText,
+  visibility: row.audience,
+  resolvedAt: row.resolvedAt,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+});
 
 export function createStoryboardRoutes(deps: StoryboardRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
@@ -222,6 +254,169 @@ export function createStoryboardRoutes(deps: StoryboardRoutesDeps): FastifyPlugi
       const { repo, caller } = await forBoard(request, storyboardId, "update");
       const [frame] = await framesWire(repo, [await storyboardCommands.moveFrame(repo, caller, storyboardId, frameId, request.body)], deps.storage);
       return { frame };
+    });
+    app.put("/api/v1/workspace/storyboards/:storyboardId/frames/:frameId/links", { schema: { params: frameParams, body: frameLinksSchema } }, async (request) => {
+      const { storyboardId, frameId } = request.params;
+      const { repo, caller } = await forBoard(request, storyboardId, "update");
+      const [frame] = await framesWire(repo, [await storyboardCommands.setLinks(repo, caller, storyboardId, frameId, request.body)], deps.storage);
+      return { frame };
+    });
+
+    app.post("/api/v1/workspace/storyboards/:storyboardId/frames/:frameId/task", { schema: { params: frameParams, body: frameTaskSchema } }, async (request, reply) => {
+      const { storyboardId, frameId } = request.params;
+      const { repo, caller } = await forBoard(request, storyboardId, "update");
+      const statuses = await ensureWorkspaceWorkflowStatuses(repo);
+      const status = statuses.find((each) => each.isDefault) ?? statuses[0];
+      if (!status) throw new ApiHttpError(404, "STATUS_NOT_FOUND", "Workflow status not found in this workspace.");
+      const place = { statusId: status.id, position: await orderKeyAtEnd(repo, status.id) };
+      const made = await storyboardCommands.createTask(repo, caller, storyboardId, frameId, request.body.expectedRowVersion, place);
+      const [frame] = await framesWire(repo, [made.frame], deps.storage);
+      return reply.status(made.created ? 201 : 200).send({ frame, taskId: made.taskId });
+    });
+
+    /** A version as the team reads it; a client is shown published ones on the portal's routes. */
+    async function forVersion(request: FastifyRequest, versionId: string) {
+      const team = await forTeam(request, { storyboardVersionIds: [versionId] });
+      const ref = { kind: "storyboard_version", id: versionId } as const;
+      const view = authorize(team.policy, ref, "view");
+      if (!view.allow) throw view.status === 404 ? storyboardVersionGone() : new AuthzDeniedError(view);
+      return { ...team, ref };
+    }
+
+    const versionPerm = (authz: RequestAuthz, policy: PolicyContext, id: string, rowVersion: number) =>
+      toPerm(authz.allowedActions(policy, { kind: "storyboard_version", id }), rowVersion);
+
+    app.post("/api/v1/workspace/storyboards/:storyboardId/versions", { schema: { params: boardParams, body: publishStoryboardSchema } }, async (request, reply) => {
+      const { storyboardId } = request.params;
+      const { repo, caller } = await forBoard(request, storyboardId, "publish_version");
+      return reply.status(201).send({ version: toVersionWire(await storyboardCommands.publish(repo, caller, storyboardId, request.body)) });
+    });
+
+    app.get("/api/v1/workspace/storyboards/:storyboardId/versions", { schema: { params: boardParams, querystring: pageQuerySchema } }, async (request) => {
+      const { storyboardId } = request.params;
+      const { authz, repo } = await forBoard(request, storyboardId, "view");
+      const keys = keyset({ list: "storyboard-versions", filters: { storyboardId }, sortBy: storyboardVersions.createdAt, id: storyboardVersions.id, direction: "desc", ...request.query });
+      const rows = await repo
+        .select({ version: storyboardVersions, cursorKey: keys.key })
+        .from(storyboardVersions)
+        .where(and(eq(storyboardVersions.storyboardId, storyboardId), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.version.id);
+      const policy = await authz.load({ storyboardVersionIds: items.map((row) => row.version.id) });
+      return { versions: items.map(({ version }) => ({ ...toVersionWire(version), _perm: versionPerm(authz, policy, version.id, version.rowVersion) })), nextCursor };
+    });
+
+    app.get("/api/v1/workspace/storyboard-versions/:versionId", { schema: { params: versionParams } }, async (request) => {
+      const { versionId } = request.params;
+      const { authz, repo, policy } = await forVersion(request, versionId);
+      const [version] = await repo.select().from(storyboardVersions).where(eq(storyboardVersions.id, versionId));
+      if (!version) throw storyboardVersionGone();
+      const frames = await repo
+        .select()
+        .from(storyboardVersionFrames)
+        .where(eq(storyboardVersionFrames.storyboardVersionId, versionId))
+        .orderBy(asc(storyboardVersionFrames.ordinal));
+      const ids = frames.map((frame) => frame.imageId).filter((id) => id !== null);
+      const rows = ids.length === 0 ? [] : await repo.select().from(storyboardImages).where(inArray(storyboardImages.id, ids));
+      const images = new Map(await Promise.all(rows.map(async (row) => [row.id, await imageWire(row, deps.storage)] as const)));
+      const [open, decisions] = await Promise.all([
+        reviews.loadOpenRequestView(repo, versionId, "storyboard_version"),
+        reviews.loadDecisions(repo, versionId, "storyboard_version"),
+      ]);
+      let openRequest = null;
+      if (open) {
+        const requests = await authz.load({ requestIds: [open.id] });
+        openRequest = { ...open, _perm: toPerm(authz.allowedActions(requests, { kind: "review_request", id: open.id }), open.rowVersion) };
+      }
+      return {
+        version: { ...toVersionWire(version), openRequest, decisions, _perm: versionPerm(authz, policy, versionId, version.rowVersion) },
+        frames: frames.map(({ frameId, shotNumber, caption, durationMs, imageId, scriptId, scriptBlockId, taskId, deliverableId }) => ({
+          id: frameId, shotNumber, caption, durationMs, scriptId, scriptBlockId, taskId, deliverableId, image: (imageId && images.get(imageId)) || null,
+        })),
+      };
+    });
+
+    for (const [path, action, body] of [
+      ["visibility", "set_client_visible", updateVideoVisibilitySchema],
+      ["download-access", "set_download_access", updateDownloadAccessSchema],
+    ] as const) {
+      app.patch(`/api/v1/workspace/storyboard-versions/:versionId/${path}`, { schema: { params: versionParams, body } }, async (request) => {
+        const { versionId } = request.params;
+        const { authz, repo, policy, caller, ref } = await forVersion(request, versionId);
+        authz.assert(policy, ref, action);
+        const sent = request.body as { isClientVisible?: boolean; clientDownloadEnabled?: boolean; expectedRowVersion: number };
+        const value = (action === "set_client_visible" ? sent.isClientVisible : sent.clientDownloadEnabled)!;
+        const version = await storyboardCommands.setVersionSwitch(repo, caller, versionId, { action, value, expectedRowVersion: sent.expectedRowVersion });
+        return { version: toVersionWire(version) };
+      });
+    }
+
+    /** One page of a board's draft notes, or of one version's. A deleted one is not shown to the team. */
+    async function notesPage(authz: RequestAuthz, repo: ScopedRepository, on: { storyboardId: string } | { versionId: string }, page: { cursor?: string; limit?: number }) {
+      const keys = keyset({ list: "storyboard-comments", filters: on, sortBy: comments.createdAt, id: comments.id, direction: "asc", ...page } as Parameters<typeof keyset>[0]);
+      const rows = await repo
+        .select({ comment: comments, authorName: users.name, cursorKey: keys.key })
+        .from(comments)
+        .leftJoin(users, eq(users.id, comments.authorUserId))
+        .where(
+          and(
+            "versionId" in on ? eq(comments.storyboardVersionId, on.versionId) : and(eq(comments.storyboardId, on.storyboardId), isNull(comments.storyboardVersionId)),
+            isNull(comments.deletedAt),
+            keys.after,
+          ),
+        )
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.comment.id);
+      const policy = await authz.load({ commentIds: items.map((row) => row.comment.id) });
+      return {
+        comments: items
+          .filter(({ comment }) => authorize(policy, { kind: "comment", id: comment.id }, "view").allow)
+          .map(({ comment, authorName }) => ({ ...toCommentWire(comment, authorName), _perm: toPerm(authz.allowedActions(policy, { kind: "comment", id: comment.id })) })),
+        nextCursor,
+      };
+    }
+
+    app.get("/api/v1/workspace/storyboards/:storyboardId/comments", { schema: { params: boardParams, querystring: pageQuerySchema } }, async (request) => {
+      const { storyboardId } = request.params;
+      const { authz, repo } = await forBoard(request, storyboardId, "view");
+      return notesPage(authz, repo, { storyboardId }, request.query);
+    });
+
+    app.post("/api/v1/workspace/storyboards/:storyboardId/comments", { schema: { params: boardParams, body: createStoryboardCommentSchema } }, async (request, reply) => {
+      const { storyboardId } = request.params;
+      const { authz, repo, caller } = await forBoard(request, storyboardId, "comment_internal");
+      const { body, parentId, visibility, frameId = null } = request.body;
+      if (visibility === "client") throw new ApiHttpError(422, "CLIENT_COMMENT_NEEDS_VERSION", "Publish a version the client can see first.");
+      const { comment } = await createComment(repo, {
+        subject: { kind: "storyboard", id: storyboardId, frameId },
+        author: { kind: "staff", userId: caller.audit.actorUserId, mayChooseAudience: false },
+        body,
+        parentId,
+      });
+      return reply.status(201).send({ comment: toCommentWire(comment, authz.signedIn!.user.name) });
+    });
+
+    app.get("/api/v1/workspace/storyboard-versions/:versionId/comments", { schema: { params: versionParams, querystring: pageQuerySchema } }, async (request) => {
+      const { versionId } = request.params;
+      const { authz, repo } = await forVersion(request, versionId);
+      return notesPage(authz, repo, { versionId }, request.query);
+    });
+
+    app.post("/api/v1/workspace/storyboard-versions/:versionId/comments", { schema: { params: versionParams, body: createStoryboardCommentSchema } }, async (request, reply) => {
+      const { versionId } = request.params;
+      const { authz, repo, policy, ref, caller } = await forVersion(request, versionId);
+      authz.assert(policy, ref, "comment");
+      const { body, parentId, visibility, frameId = null } = request.body;
+      const { comment } = await createComment(repo, {
+        subject: { kind: "storyboard_version", id: versionId, storyboardId: policy.storyboardVersions.get(versionId)!.storyboardId, frameId },
+        author: { kind: "staff", userId: caller.audit.actorUserId, mayChooseAudience: authorize(policy, ref, "comment_client").allow },
+        body,
+        parentId,
+        requestedAudience: visibility,
+      });
+      return reply.status(201).send({ comment: toCommentWire(comment, authz.signedIn!.user.name) });
     });
   };
 }

@@ -14,6 +14,8 @@ export { lockSubject, subjectOf, type ChainOf, type ReviewChain, type SubjectKin
 export type { ReviewRef, SubjectAdapter, SubjectChain, SubjectPlace } from "./subject.js";
 export type { ScriptReviewChain } from "./script-subject.js";
 export { replaceScriptVersions } from "./script-versions.js";
+export type { StoryboardReviewChain } from "./storyboard-subject.js";
+export { replaceStoryboardVersions } from "./storyboard-versions.js";
 export { syncDeliverableStatus } from "./video-subject.js";
 export { appendEvent, appendStatusChanged, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
 export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";

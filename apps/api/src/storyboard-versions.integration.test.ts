@@ -1,0 +1,255 @@
+/** Frame links, published versions of a board, the notes on both, and their review (STORYBOARDS-PLAN §2–§5). */
+import { randomUUID } from "node:crypto";
+import {
+  asc,
+  eq,
+  reviewRequests,
+  scripts,
+  storyboardFrames,
+  storyboards,
+  storyboardVersionFrames,
+  storyboardVersions,
+  tasks,
+} from "@repo/db/testing";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { inboxOf, runInbox } from "../test/consume.js";
+import { handle } from "../test/fixtures.js";
+import { inOrder } from "../test/in-order.js";
+import { as, decide, decisionsOf, ids, json, requestRow, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
+
+beforeAll(startReviewsHarness, 60_000);
+afterAll(stopHarness);
+
+const ORDERS = [true, false] as const;
+type Answer = { statusCode: number; json: () => unknown; body: string };
+const ok = (answer: Answer, status = 200) => {
+  expect(answer.statusCode, answer.body).toBe(status);
+  return json(answer as never);
+};
+const outcome = (answer: Answer) => [answer.statusCode, (answer.json() as { code?: string }).code];
+
+async function board(captions: string[] = ["a"]) {
+  const boardId = ok(await as("pm", "POST", "/projects/project-a/storyboards", { title: "Cold open" }), 201).storyboard.id as string;
+  const frames: string[] = [];
+  for (const caption of captions) frames.push(ok(await as("pm", "POST", `/storyboards/${boardId}/frames`, { caption, notes: "team only" }), 201).frame.id);
+  return { boardId, frames };
+}
+const publish = (boardId: string, label: string, who: Who = "editor") => as(who, "POST", `/storyboards/${boardId}/versions`, { label });
+const published = async (boardId: string, label = "One") => ok(await publish(boardId, label), 201).version.id as string;
+const boardRow = async (id: string) => (await handle.db.select().from(storyboards).where(eq(storyboards.id, id)))[0]!;
+const versionRow = async (id: string) => (await handle.db.select().from(storyboardVersions).where(eq(storyboardVersions.id, id)))[0]!;
+const frameRow = async (id: string) => (await handle.db.select().from(storyboardFrames).where(eq(storyboardFrames.id, id)))[0]!;
+const statusesOf = async (boardId: string) =>
+  (
+    await handle.db.select().from(storyboardVersions).where(eq(storyboardVersions.storyboardId, boardId)).orderBy(asc(storyboardVersions.versionNumber))
+  ).map((row) => [row.versionNumber, row.reviewStatus]);
+type Ask = { stage?: "internal" | "client"; reviewers: object[]; makeClientVisible?: boolean; isFinal?: boolean };
+const ask = async (versionId: string, body: Ask, who: Who = "pm") =>
+  as(who, "POST", `/storyboard-versions/${versionId}/review-requests`, { stage: "internal", expectedRowVersion: (await versionRow(versionId)).rowVersion, ...body });
+const openOn = async (versionId: string, body: Ask) => ok(await ask(versionId, body), 201).reviewRequest.id as string;
+
+describe("frame links", () => {
+  const links = (b: { boardId: string; frames: string[] }, set: object, expectedRowVersion = 0, who: Who = "pm") =>
+    as(who, "PUT", `/storyboards/${b.boardId}/frames/${b.frames[0]}/links`, { script: null, taskId: null, deliverableId: null, expectedRowVersion, ...set });
+
+  it("holds a script's shot, a task and a video of the project by id, and lets them go", async () => {
+    const b = await board();
+    const video = await world();
+    const scriptId = randomUUID();
+    await handle.db.insert(scripts).values({ id: scriptId, workspaceId: "a", projectId: "project-a", title: "S", createdByUserId: ids.writer });
+    const [task] = await handle.db.select().from(tasks).limit(1);
+    const set = { script: { id: scriptId, blockId: "block-1" }, taskId: task!.id, deliverableId: video.deliverableId };
+    const { frame } = ok(await links(b, set));
+    expect(frame).toMatchObject({ scriptId, scriptBlockId: "block-1", taskId: task!.id, deliverableId: video.deliverableId, rowVersion: 1 });
+    expect(outcome(await links(b, set))).toEqual([409, "STALE_RESOURCE"]);
+    expect(ok(await links(b, {}, 1)).frame).toMatchObject({ scriptId: null, scriptBlockId: null, taskId: null, deliverableId: null });
+  });
+
+  it("answers 404 for a target that is not there, or is of another project", async () => {
+    const b = await board();
+    const video = await world();
+    const elsewhere = ok(await as("pm", "POST", "/projects/project-a/storyboards", { title: "x" }), 201).storyboard.id as string;
+    expect(elsewhere).toBeTruthy();
+    for (const [set, code] of [
+      [{ script: { id: randomUUID(), blockId: "b" } }, "SCRIPT_NOT_FOUND"],
+      [{ taskId: randomUUID() }, "TASK_NOT_FOUND"],
+      [{ deliverableId: randomUUID() }, "DELIVERABLE_NOT_FOUND"],
+    ] as const) {
+      expect(outcome(await links(b, set)), code).toEqual([404, code]);
+    }
+    expect((await links(b, { deliverableId: video.deliverableId }, 0, "writer")).statusCode).toBe(404);
+    expect((await frameRow(b.frames[0]!)).rowVersion).toBe(0);
+  });
+
+  it("makes one task from a frame, however often it is asked", async () => {
+    const b = await board(["Door opens"]);
+    const make = () => as("pm", "POST", `/storyboards/${b.boardId}/frames/${b.frames[0]}/task`, { expectedRowVersion: 0 });
+    const first = ok(await make(), 201);
+    const again = ok(await make(), 200);
+    expect([again.taskId, first.frame.taskId]).toEqual([first.taskId, first.taskId]);
+    const [task] = await handle.db.select().from(tasks).where(eq(tasks.id, first.taskId));
+    expect(task).toMatchObject({ title: "Door opens", projectId: "project-a" });
+    // Whoever is not on the project finds no board to make one from.
+    const other = await board();
+    expect((await as("writer", "POST", `/storyboards/${other.boardId}/frames/${other.frames[0]}/task`, { expectedRowVersion: 0 })).statusCode).toBe(404);
+  });
+});
+
+describe("publishing", () => {
+  it("keeps the frames as they were, without the notes, hidden, and in place of the older one", async () => {
+    const empty = await board([]);
+    expect(outcome(await publish(empty.boardId, "One"))).toEqual([422, "STORYBOARD_EMPTY"]);
+    expect(await statusesOf(empty.boardId)).toEqual([]);
+
+    const b = await board(["a", "b"]);
+    const one = await published(b.boardId);
+    ok(await as("pm", "PATCH", `/storyboards/${b.boardId}/frames/${b.frames[0]}`, { caption: "changed", expectedRowVersion: 0 }));
+    const read = ok(await as("pm", "GET", `/storyboard-versions/${one}`));
+    expect(read.version).toMatchObject({ versionNumber: 1, label: "One", isClientVisible: false, reviewStatus: "draft", openRequest: null });
+    expect(read.frames.map((frame: { caption: string }) => frame.caption)).toEqual(["a", "b"]);
+    expect(JSON.stringify(read)).not.toContain("team only");
+    expect((await handle.db.select().from(storyboardVersionFrames).where(eq(storyboardVersionFrames.storyboardVersionId, one))).length).toBe(2);
+    expect((await boardRow(b.boardId)).currentVersionId).toBe(one);
+
+    ok(await publish(b.boardId, "Two"), 201);
+    expect(await statusesOf(b.boardId)).toEqual([[1, "superseded"], [2, "draft"]]);
+    const listed = ok(await as("pm", "GET", `/storyboards/${b.boardId}/versions`)).versions;
+    expect(listed.map((version: { versionNumber: number }) => version.versionNumber)).toEqual([2, 1]);
+    expect((await as("client", "GET", `/storyboard-versions/${one}`)).statusCode).toBe(403);
+    expect((await as("writer", "GET", `/storyboard-versions/${one}`)).statusCode).toBe(404);
+  });
+
+  it("is shown to the client, and its download allowed, by a manager on the copy they saw", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const flip = (who: Who, path: string, body: object) => as(who, "PATCH", `/storyboard-versions/${versionId}/${path}`, body);
+    expect((await flip("editor", "visibility", { isClientVisible: true, expectedRowVersion: 0 })).statusCode).toBe(403);
+    expect(ok(await flip("pm", "visibility", { isClientVisible: true, expectedRowVersion: 0 })).version).toMatchObject({ isClientVisible: true, rowVersion: 1 });
+    expect(outcome(await flip("pm", "visibility", { isClientVisible: false, expectedRowVersion: 0 }))).toEqual([409, "STALE_RESOURCE"]);
+    expect(ok(await flip("pm", "download-access", { clientDownloadEnabled: true, expectedRowVersion: 1 })).version.clientDownloadEnabled).toBe(true);
+    // A new version starts hidden.
+    expect((await versionRow(await published(b.boardId, "Two"))).isClientVisible).toBe(false);
+  });
+});
+
+describe("notes on a board", () => {
+  it("are the team's on the live draft, and stay apart from a version's", async () => {
+    const b = await board();
+    const draft = (body: object) => as("editor", "POST", `/storyboards/${b.boardId}/comments`, body);
+    const first = ok(await draft({ body: "on the draft", frameId: b.frames[0] }), 201).comment;
+    expect(first).toMatchObject({ visibility: "internal", frameId: b.frames[0] });
+    expect(outcome(await draft({ body: "to the client", visibility: "client" }))).toEqual([422, "CLIENT_COMMENT_NEEDS_VERSION"]);
+    expect(outcome(await draft({ body: "x", frameId: randomUUID() }))).toEqual([404, "FRAME_NOT_FOUND"]);
+
+    const versionId = await published(b.boardId);
+    const onVersion = (who: Who, body: object) => as(who, "POST", `/storyboard-versions/${versionId}/comments`, body);
+    expect(ok(await onVersion("pm", { body: "for the client", visibility: "client", frameId: b.frames[0] }), 201).comment.visibility).toBe("client");
+    // An editor does not choose the audience.
+    expect(ok(await onVersion("editor", { body: "team", visibility: "client" }), 201).comment.visibility).toBe("internal");
+    expect(outcome(await onVersion("pm", { body: "reply", parentId: first.id }))).toEqual([404, "COMMENT_NOT_FOUND"]);
+    const bodies = async (url: string) => ok(await as("pm", "GET", url)).comments.map((comment: { body: string }) => comment.body);
+    expect(await bodies(`/storyboards/${b.boardId}/comments`)).toEqual(["on the draft"]);
+    expect(await bodies(`/storyboard-versions/${versionId}/comments`)).toEqual(["for the client", "team"]);
+    // A frame added after the version is none of its frames.
+    const later = ok(await as("pm", "POST", `/storyboards/${b.boardId}/frames`, {}), 201).frame.id as string;
+    expect(outcome(await onVersion("pm", { body: "x", frameId: later }))).toEqual([404, "FRAME_NOT_FOUND"]);
+  });
+});
+
+describe("review of a version", () => {
+  it("is asked of a manager, decided, and mirrored on the board", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const candidates = ok(await as("pm", "GET", `/storyboard-versions/${versionId}/reviewer-candidates?stage=internal`)).candidates;
+    expect(JSON.stringify(candidates)).toContain(ids.pm2);
+    const requestId = await openOn(versionId, { isFinal: true, reviewers: [{ userId: ids.pm2 }] });
+    expect((await boardRow(b.boardId)).status).toBe("in_review");
+    const inbox = ok(await as("pm2", "GET", "/inbox?tab=needs_review")).items;
+    expect(inbox.map((item: { id: string }) => item.id)).toContain(requestId);
+    const view = ok(await as("pm", "GET", `/storyboard-versions/${versionId}`)).version.openRequest;
+    expect(view.subject).toEqual({ kind: "storyboard_version", id: versionId, containerId: b.boardId, title: "Cold open" });
+    await runInbox(handle, [requestId]);
+    const told = (await inboxOf(handle, ids.pm2)).find((row) => row.targetId === requestId);
+    expect(told).toMatchObject({ body: "pm asked you to review the storyboard Cold open v1.", linkUrl: `/storyboards/${b.boardId}?version=${versionId}` });
+    ok(await decide("pm2", requestId), 201);
+    expect((await requestRow(requestId)).status).toBe("approved");
+    expect([(await versionRow(versionId)).reviewStatus, (await boardRow(b.boardId)).status]).toEqual(["approved", "approved"]);
+  });
+
+  it("is never its publisher's to decide", async () => {
+    const b = await board();
+    const versionId = ok(await publish(b.boardId, "Mine", "pm"), 201).version.id as string;
+    expect((await ask(versionId, { reviewers: [{ userId: ids.pm }] }, "pm2")).statusCode).toBe(422);
+  });
+
+  it("asks the client only about a version they may see, which then cannot be hidden", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const body: Ask = { stage: "client", reviewers: [{ userId: ids.client }] };
+    expect(outcome(await ask(versionId, body))).toEqual([422, "CLIENT_VISIBILITY_REQUIRED"]);
+    await openOn(versionId, { ...body, makeClientVisible: true });
+    const { isClientVisible, rowVersion } = await versionRow(versionId);
+    expect(isClientVisible).toBe(true);
+    const hidden = await as("pm", "PATCH", `/storyboard-versions/${versionId}/visibility`, { isClientVisible: false, expectedRowVersion: rowVersion });
+    expect(hidden.statusCode).toBe(409);
+  });
+
+  it("closes the last grant's seat with a board open", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const requestId = await openOn(versionId, { stage: "client", makeClientVisible: true, reviewers: [{ userId: ids.client }] });
+    expect((await as("pm", "PUT", "/projects/project-a/client-access", { memberId: "m-client", granted: false })).statusCode).toBeLessThan(500);
+    expect((await requestRow(requestId)).status).toBe("open");
+  });
+});
+
+/** Each pair is started with the board's row held, so the order is chosen and not hoped for. */
+describe("races on one board", () => {
+  const BOARD = (id: string) => ({ table: "storyboards", id }) as const;
+
+  it("two publishes: two numbers, and only the last is not replaced", async () => {
+    const b = await board();
+    const [a, c] = await inOrder(BOARD(b.boardId), () => publish(b.boardId, "One"), () => publish(b.boardId, "Two"));
+    expect([a, c].map((answer) => [answer.statusCode, json(answer).version.versionNumber])).toEqual([[201, 1], [201, 2]]);
+    expect(await statusesOf(b.boardId)).toEqual([[1, "superseded"], [2, "draft"]]);
+  });
+
+  it.each(ORDERS)("publish × decide, decide first: %s", async (decideFirst) => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const requestId = await openOn(versionId, { isFinal: true, reviewers: [{ userId: ids.pm2 }] });
+    const deciding = () => decide("pm2", requestId);
+    const publishing = () => publish(b.boardId, "Two");
+    if (decideFirst) {
+      const [decided, second] = await inOrder(BOARD(b.boardId), deciding, publishing);
+      expect([decided.statusCode, second.statusCode]).toEqual([201, 201]);
+      expect((await requestRow(requestId)).status).toBe("approved");
+      expect(await statusesOf(b.boardId)).toEqual([[1, "approved"], [2, "draft"]]);
+    } else {
+      const [second, decided] = await inOrder(BOARD(b.boardId), publishing, deciding);
+      expect([second.statusCode, outcome(decided)]).toEqual([201, [409, "REQUEST_CLOSED"]]);
+      expect((await requestRow(requestId)).status).toBe("superseded");
+      expect(await decisionsOf(requestId)).toEqual([]);
+    }
+    expect((await boardRow(b.boardId)).status).toBe("draft");
+  });
+
+  it.each(ORDERS)("publish × a frame's edit, publish first: %s", async (publishFirst) => {
+    const b = await board(["before"]);
+    const publishing = () => publish(b.boardId, "One");
+    const editing = () => as("pm", "PATCH", `/storyboards/${b.boardId}/frames/${b.frames[0]}`, { caption: "after", expectedRowVersion: 0 });
+    const [x, y] = publishFirst ? await inOrder(BOARD(b.boardId), publishing, editing) : (await inOrder(BOARD(b.boardId), editing, publishing)).reverse();
+    expect([x!.statusCode, y!.statusCode]).toEqual([201, 200]);
+    const [kept] = await handle.db.select().from(storyboardVersionFrames).where(eq(storyboardVersionFrames.storyboardVersionId, json(x!).version.id));
+    expect(kept!.caption).toBe(publishFirst ? "before" : "after");
+  });
+
+  it("two requests on one version: one opens", async () => {
+    const b = await board();
+    const versionId = await published(b.boardId);
+    const asking = () => ask(versionId, { reviewers: [{ userId: ids.pm2 }] });
+    const [a, c] = await inOrder(BOARD(b.boardId), asking, asking);
+    expect([a.statusCode, c.statusCode]).toEqual([201, 409]);
+    expect(await handle.db.select().from(reviewRequests).where(eq(reviewRequests.storyboardId, b.boardId))).toHaveLength(1);
+  });
+});

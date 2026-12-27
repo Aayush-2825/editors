@@ -27,6 +27,8 @@ import {
   ACCESS_B,
   BOARD_A,
   BOARD_B,
+  BOARD_VERSION_A,
+  BOARD_VERSION_B,
   CONTAINER_A,
   FRAME_A,
   FRAME_B,
@@ -81,6 +83,12 @@ const ROUTE_IDS: Record<string, Record<string, { a: string; b: string }>> = {
     ["", "/diff", "/reviewer-candidates", "/visibility", "/review-requests", "/comments"].map((path) => [
       `${WORKSPACE}/script-versions/:versionId${path}`,
       { versionId: { a: "script-version-a", b: "script-version-b" } },
+    ]),
+  ),
+  ...Object.fromEntries(
+    ["", "/reviewer-candidates", "/visibility", "/download-access", "/review-requests", "/comments"].map((path) => [
+      `${WORKSPACE}/storyboard-versions/:versionId${path}`,
+      { versionId: { a: BOARD_VERSION_A, b: BOARD_VERSION_B } },
     ]),
   ),
   // Filled in with user ids once the workspaces are seeded.
@@ -176,6 +184,19 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`POST ${WORKSPACE}/storyboards/:storyboardId/images`]: { contentType: "image/png", size: 1 },
   [`POST ${WORKSPACE}/storyboards/:storyboardId/images/:imageId/complete`]: undefined,
   [`GET ${WORKSPACE}/projects/:projectId/storyboards`]: undefined,
+  [`PUT ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/links`]: { script: null, taskId: null, deliverableId: null, expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/task`]: { expectedRowVersion: 0 },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/versions`]: undefined,
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/versions`]: { label: "Taken" },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/comments`]: undefined,
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/comments`]: { body: "Taken" },
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId`]: undefined,
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId/comments`]: undefined,
+  [`POST ${WORKSPACE}/storyboard-versions/:versionId/comments`]: { body: "Taken" },
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId/reviewer-candidates`]: undefined,
+  [`PATCH ${WORKSPACE}/storyboard-versions/:versionId/visibility`]: { isClientVisible: true, expectedRowVersion: 0 },
+  [`PATCH ${WORKSPACE}/storyboard-versions/:versionId/download-access`]: { clientDownloadEnabled: true, expectedRowVersion: 0 },
+  [`POST ${WORKSPACE}/storyboard-versions/:versionId/review-requests`]: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
   [`POST ${WORKSPACE}/projects/:projectId/storyboards`]: { title: "Planted" },
   [`GET ${WORKSPACE}/scripts/:scriptId`]: undefined,
   [`PATCH ${WORKSPACE}/scripts/:scriptId`]: { title: "Taken" },
@@ -278,6 +299,7 @@ const QUERIES: Record<string, string> = {
   [`DELETE ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: "?expectedRowVersion=0",
   [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: "?against=script-version-a",
   [`GET ${WORKSPACE}/script-versions/:versionId/reviewer-candidates`]: "?stage=internal",
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId/reviewer-candidates`]: "?stage=internal",
   [`GET ${WORKSPACE}/videos/versions/:versionId/reviewer-candidates`]: "?stage=internal",
 };
 

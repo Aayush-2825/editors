@@ -41,7 +41,7 @@ const reviewRef = {
   deliverableId: nullableId,
   versionId: nullableId,
   taskId: nullableId,
-  subject: z.strictObject({ kind: z.enum(["script_version"]), containerId: id, versionId: id }).optional(),
+  subject: z.strictObject({ kind: z.enum(["script_version", "storyboard_version"]), containerId: id, versionId: id }).optional(),
 };
 
 /** What a review event is about is named once: a video by its two ids, anything else by `subject`. */
@@ -241,6 +241,16 @@ export const EVENT_CATALOGUE = {
       scriptId: id,
       versionId: id,
       projectId: nullableId,
+      versionNumber: z.number().int().positive(),
+      supersededRequestIds: z.array(id),
+    }),
+  },
+  "storyboard.version_published": {
+    aggregateType: "storyboard_version",
+    payload: z.strictObject({
+      storyboardId: id,
+      versionId: id,
+      projectId: id,
       versionNumber: z.number().int().positive(),
       supersededRequestIds: z.array(id),
     }),

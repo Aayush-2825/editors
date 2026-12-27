@@ -22,7 +22,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, BOARD_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, BOARD_A, BOARD_VERSION_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -481,6 +481,19 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
   },
   [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: { url: "/script-versions/script-version-a/diff?against=script-version-a" },
+  [`PUT ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/links`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}/links`, payload: { script: null, taskId: null, deliverableId: null, expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/task`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}/task`, payload: { expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/versions`]: { url: `/storyboards/${BOARD_A}/versions` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/versions`]: { url: `/storyboards/${BOARD_A}/versions`, payload: { label: "New" } },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/comments`]: { url: `/storyboards/${BOARD_A}/comments` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/comments`]: { url: `/storyboards/${BOARD_A}/comments`, payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId`]: { url: `/storyboard-versions/${BOARD_VERSION_A}` },
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId/comments`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/comments` },
+  [`POST ${WORKSPACE}/storyboard-versions/:versionId/comments`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/comments`, payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId/reviewer-candidates`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/reviewer-candidates?stage=internal` },
+  [`PATCH ${WORKSPACE}/storyboard-versions/:versionId/visibility`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/visibility`, payload: { isClientVisible: true, expectedRowVersion: 0 } },
+  [`PATCH ${WORKSPACE}/storyboard-versions/:versionId/download-access`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/download-access`, payload: { clientDownloadEnabled: true, expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/storyboard-versions/:versionId/review-requests`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/review-requests`, payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 } },
   [`GET ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}` },
   [`PATCH ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}`, payload: { title: "Taken", expectedRowVersion: 0 } },
   [`DELETE ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}?expectedRowVersion=0` },

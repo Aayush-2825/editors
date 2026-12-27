@@ -20,6 +20,10 @@ import {
   publishedScriptVersion,
   scripts,
   scriptVersions,
+  storyboardFrames,
+  storyboards,
+  storyboardVersionFrames,
+  storyboardVersions,
   tasks,
   versionOpenedNow,
   versionOpenedSinceComment,
@@ -34,6 +38,7 @@ import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { guestIdentityFor } from "./guests.js";
 import { scriptArchived, versionGone } from "./scripts.js";
+import { frameGone, storyboardGone, storyboardVersionGone } from "./storyboards.js";
 import type { AuditSource } from "./support.js";
 
 export type CommentAuthor =
@@ -84,16 +89,30 @@ export interface ScriptVersionComment extends CommentText {
   readonly requestedAudience?: CommentAudience;
 }
 
-export type CreateCommentInput = VersionComment | TaskComment | ScriptComment | ScriptVersionComment;
-const SUBJECT_COLUMN = { version: comments.versionId, task: comments.taskId, script: comments.scriptId, script_version: comments.scriptVersionId };
+/** On the live draft of a board: the team's own. `frameId` is the frame it stands beside. */
+export interface StoryboardComment extends CommentText {
+  readonly subject: { readonly kind: "storyboard"; readonly id: string; readonly frameId: string | null };
+  readonly author: Extract<CommentAuthor, { kind: "staff" }>;
+}
+
+/** On a published version of a board, beside one of the frames it holds or none. */
+export interface StoryboardVersionComment extends CommentText {
+  readonly subject: { readonly kind: "storyboard_version"; readonly id: string; readonly storyboardId: string; readonly frameId: string | null };
+  readonly author: CommentAuthor;
+  readonly requestedAudience?: CommentAudience;
+}
+
+export type CreateCommentInput = VersionComment | TaskComment | ScriptComment | ScriptVersionComment | StoryboardComment | StoryboardVersionComment;
+const SUBJECT_COLUMN = { version: comments.versionId, task: comments.taskId, script: comments.scriptId, script_version: comments.scriptVersionId, storyboard: comments.storyboardId, storyboard_version: comments.storyboardVersionId };
 
 /** Who reads a new thread on a version (D9). */
-const audienceOf = ({ author, requestedAudience }: VersionComment | ScriptVersionComment): CommentAudience =>
+const audienceOf = ({ author, requestedAudience }: VersionComment | ScriptVersionComment | StoryboardVersionComment): CommentAudience =>
   author.kind !== "staff" ? "client" : ((author.mayChooseAudience ? requestedAudience : undefined) ?? "internal");
 
 /** What only a comment on a version has: a frame of a video, and an audience to choose. */
 function placeOf(input: CreateCommentInput): { frame: number | null; audience: CommentAudience } {
   if (input.subject.kind === "script_version") return { frame: null, audience: audienceOf(input as ScriptVersionComment) };
+  if (input.subject.kind === "storyboard_version") return { frame: null, audience: audienceOf(input as StoryboardVersionComment) };
   if (input.subject.kind !== "version") return { frame: null, audience: "internal" };
   const { subject, frame } = input as VersionComment;
   const last = subject.durationFrames;
@@ -116,6 +135,30 @@ async function holdScriptVersion(tx: ScopedRepository, { subject, author }: Scri
   if (!script || !version) throw versionGone();
   if (author.kind !== "staff" && (script.archivedAt !== null || !version.isClientVisible)) throw versionGone();
   if (script.archivedAt !== null) throw scriptArchived();
+}
+
+/**
+ * Holds the board, so that a version is neither hidden nor a frame removed before the note
+ * commits, and looks again at what it is by now.
+ */
+async function holdStoryboard(tx: ScopedRepository, { subject, author }: StoryboardComment | StoryboardVersionComment): Promise<void> {
+  const storyboardId = subject.kind === "storyboard" ? subject.id : subject.storyboardId;
+  const [board] = await tx.select({ archivedAt: storyboards.archivedAt }).from(storyboards).where(and(eq(storyboards.id, storyboardId), isNull(storyboards.deletedAt))).for("share");
+  if (!board) throw storyboardGone();
+  if (subject.kind === "storyboard_version") {
+    const [version] = await tx
+      .select({ isClientVisible: storyboardVersions.isClientVisible })
+      .from(storyboardVersions)
+      .where(and(eq(storyboardVersions.id, subject.id), eq(storyboardVersions.storyboardId, storyboardId)));
+    if (!version) throw storyboardVersionGone();
+    if (author.kind !== "staff" && (board.archivedAt !== null || !version.isClientVisible)) throw storyboardVersionGone();
+  }
+  if (!subject.frameId) return;
+  const [frame] =
+    subject.kind === "storyboard"
+      ? await tx.select({ id: storyboardFrames.id }).from(storyboardFrames).where(and(eq(storyboardFrames.id, subject.frameId), eq(storyboardFrames.storyboardId, storyboardId), isNull(storyboardFrames.deletedAt)))
+      : await tx.select({ id: storyboardVersionFrames.frameId }).from(storyboardVersionFrames).where(and(eq(storyboardVersionFrames.frameId, subject.frameId), eq(storyboardVersionFrames.storyboardVersionId, subject.id)));
+  if (!frame) throw frameGone();
 }
 
 /** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
@@ -149,6 +192,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       if (!script) throw new ApiHttpError(404, "SCRIPT_NOT_FOUND", "Script not found.");
     }
     if (subject.kind === "script_version") await holdScriptVersion(tx, input as ScriptVersionComment);
+    if (subject.kind === "storyboard" || subject.kind === "storyboard_version") await holdStoryboard(tx, input as StoryboardComment | StoryboardVersionComment);
     if (input.parentId) {
       if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
@@ -158,6 +202,8 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
           and(
             eq(comments.id, input.parentId),
             eq(SUBJECT_COLUMN[subject.kind], subject.id),
+            // A note on a version names its board too: a draft's thread is the draft's alone.
+            subject.kind === "storyboard" ? isNull(comments.storyboardVersionId) : undefined,
             isNull(comments.deletedAt),
           ),
         )
@@ -183,6 +229,9 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         scriptId: subject.kind === "script" ? subject.id : subject.kind === "script_version" ? subject.scriptId : null,
         scriptVersionId: subject.kind === "script_version" ? subject.id : null,
         scriptBlockId: subject.kind === "script" || subject.kind === "script_version" ? subject.blockId : null,
+        storyboardId: subject.kind === "storyboard" ? subject.id : subject.kind === "storyboard_version" ? subject.storyboardId : null,
+        storyboardVersionId: subject.kind === "storyboard_version" ? subject.id : null,
+        storyboardFrameId: subject.kind === "storyboard" || subject.kind === "storyboard_version" ? subject.frameId : null,
         parentId: input.parentId ?? null,
         authorUserId,
         guestIdentityId: guest?.id ?? null,
@@ -260,11 +309,12 @@ export async function changeCommentAudience(
 ): Promise<void> {
   const { commentId, audience, audit } = input;
   await repo.transaction(async (tx) => {
-    const [found] = await tx.select({ versionId: comments.versionId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
-    if (!found || (found.versionId === null && found.scriptVersionId === null)) throw commentNotFound();
-    const { versionId, scriptVersionId } = found;
+    const [found] = await tx.select({ versionId: comments.versionId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId, storyboardId: comments.storyboardId, storyboardVersionId: comments.storyboardVersionId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
+    if (!found || (found.versionId === null && found.scriptVersionId === null && found.storyboardVersionId === null)) throw commentNotFound();
+    const { versionId, scriptVersionId, storyboardVersionId } = found;
     if (versionId !== null) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, versionId)).for("share");
-    else await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.id, found.scriptId!)).for("share");
+    else if (scriptVersionId !== null) await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.id, found.scriptId!)).for("share");
+    else await tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.id, found.storyboardId!)).for("share");
     const lock = (where: ReturnType<typeof eq>) => tx.select().from(comments).where(where).orderBy(comments.id).for("update");
     const [first] = await lock(eq(comments.id, found.parentId ?? commentId));
     const replies = await lock(found.parentId === null ? eq(comments.parentId, commentId) : eq(comments.id, commentId));
@@ -299,7 +349,7 @@ export async function changeCommentAudience(
       action: "comment.audience_changed",
       targetType: "comment",
       targetId: commentId,
-      metadata: { ...(versionId !== null ? { versionId } : { scriptVersionId }), to: audience, commentIds: ids },
+      metadata: { ...(versionId !== null ? { versionId } : scriptVersionId !== null ? { scriptVersionId } : { storyboardVersionId }), to: audience, commentIds: ids },
     });
   });
 }
@@ -348,7 +398,7 @@ export async function setCommentResolved(
           isNull(comments.deletedAt),
         ),
       )
-      .returning({ versionId: comments.versionId, taskId: comments.taskId, scriptId: comments.scriptId });
+      .returning({ versionId: comments.versionId, taskId: comments.taskId, scriptId: comments.scriptId, storyboardId: comments.storyboardId });
     if (!changed) return;
     await tx.insert(auditLogs).values({
       id: generateId(),
@@ -359,7 +409,7 @@ export async function setCommentResolved(
       action: resolved ? "comment.resolved" : "comment.reopened",
       targetType: "comment",
       targetId: commentId,
-      metadata: changed.versionId !== null ? { versionId: changed.versionId } : changed.taskId !== null ? { taskId: changed.taskId } : { scriptId: changed.scriptId },
+      metadata: changed.versionId !== null ? { versionId: changed.versionId } : changed.taskId !== null ? { taskId: changed.taskId } : changed.scriptId !== null ? { scriptId: changed.scriptId } : { storyboardId: changed.storyboardId },
     });
   });
 }
