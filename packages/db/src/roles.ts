@@ -24,6 +24,9 @@ export const APPEND_ONLY_TABLES = [
   "editor_ledger_entries",
 ] as const;
 
+/** Tables `app_runtime` may add to and remove from, and never rewrite. A new one needs a REVOKE in its migration. */
+export const NEVER_UPDATED_TABLES = ["storyboard_version_frames"] as const;
+
 /**
  * Gives `app_runtime` its rights on the `public` schema, including for tables
  * `app_migrator` creates later. Safe to repeat.
@@ -38,13 +41,17 @@ async function applyRuntimeGrants(client: Client): Promise<void> {
     ALTER DEFAULT PRIVILEGES FOR ROLE ${MIGRATOR_ROLE} IN SCHEMA public
       GRANT USAGE, SELECT ON SEQUENCES TO ${RUNTIME_ROLE};
   `);
-  for (const table of APPEND_ONLY_TABLES) {
+  const revoked = [
+    ...APPEND_ONLY_TABLES.map((table) => ({ table, rights: "UPDATE, DELETE" })),
+    ...NEVER_UPDATED_TABLES.map((table) => ({ table, rights: "UPDATE" })),
+  ];
+  for (const { table, rights } of revoked) {
     const { rows } = await client.query<{ found: boolean }>(
       "SELECT to_regclass($1) IS NOT NULL AS found",
       [`public.${table}`],
     );
     if (rows[0]?.found) {
-      await client.query(`REVOKE UPDATE, DELETE ON public.${table} FROM ${RUNTIME_ROLE}`);
+      await client.query(`REVOKE ${rights} ON public.${table} FROM ${RUNTIME_ROLE}`);
     }
   }
 }

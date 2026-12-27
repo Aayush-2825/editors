@@ -8,7 +8,7 @@ import path from "node:path";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MIGRATIONS_FOLDER } from "../src/maintenance.js";
-import { APPEND_ONLY_TABLES, provisionRoles, RUNTIME_ROLE } from "../src/roles.js";
+import { APPEND_ONLY_TABLES, NEVER_UPDATED_TABLES, provisionRoles, RUNTIME_ROLE } from "../src/roles.js";
 import { createTestDatabase, type TestDatabase } from "../src/test-databases.js";
 
 const DENIED = /permission denied/;
@@ -51,7 +51,11 @@ function expectedPrivileges(tables: string[]): Record<string, string[]> {
   return Object.fromEntries(
     tables.map((table) => [
       table,
-      appendOnly.includes(table) ? ["SELECT", "INSERT"] : [...PRIVILEGES],
+      appendOnly.includes(table)
+        ? ["SELECT", "INSERT"]
+        : (NEVER_UPDATED_TABLES as readonly string[]).includes(table)
+          ? PRIVILEGES.filter((privilege) => privilege !== "UPDATE")
+          : [...PRIVILEGES],
     ]),
   );
 }

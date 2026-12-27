@@ -19,6 +19,8 @@ const SUBJECTS: { readonly [Kind in SubjectKind]: SubjectAdapter<ChainOf<Kind>> 
 export const subjectOf = <Chain extends ReviewChain>(chain: { readonly kind: SubjectKind }): SubjectAdapter<Chain> =>
   SUBJECTS[chain.kind] as unknown as SubjectAdapter<Chain>;
 
+const hasAdapter = (kind: string): kind is SubjectKind => Object.hasOwn(SUBJECTS, kind);
+
 /** Locks what the request is about, or this version of this kind, in the order every command uses. */
 export async function lockSubject(tx: ScopedRepository, key: { readonly requestId: string }): Promise<ReviewChain>;
 export async function lockSubject<Kind extends SubjectKind>(
@@ -32,6 +34,7 @@ export async function lockSubject(
   if ("kind" in key) return subjectOf(key).lockChain(tx, { versionId: key.versionId });
   // A request never changes its subject, so its kind may be read before anything is locked.
   const [found] = await tx.select({ kind: reviewRequests.subjectKind }).from(reviewRequests).where(eq(reviewRequests.id, key.requestId)).limit(1);
-  if (!found) throw new ReviewNotFoundError("review_request");
-  return subjectOf(found).lockChain(tx, key);
+  // No command opens a board's review yet, so a kind without an adapter has no request to find.
+  if (!found || !hasAdapter(found.kind)) throw new ReviewNotFoundError("review_request");
+  return subjectOf({ kind: found.kind }).lockChain(tx, key);
 }

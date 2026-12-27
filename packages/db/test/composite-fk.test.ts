@@ -24,6 +24,7 @@ const GLOBAL_USER = "points at the global users table, which has no workspace_id
 const TREE_ORIGIN = "where a deleted row hung; that parent may be purged first, so no key";
 const DELETION = "groups the rows of one delete; not a row";
 const OUTBOX_EVENT = "an outbox event id; consumer records outlive pruned events, so no key";
+const PUBLISHED_COPY = "a published version keeps the link as it was; no reader trusts it without authorizing again";
 const BLOCK = "a block inside a script's document, which is not a row";
 
 /** `*_id` columns that deliberately have no composite key. */
@@ -91,6 +92,15 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "sessions.user_id": GLOBAL_USER,
   "sessions.active_organization_id": "session preference; membership is re-checked per request",
   "share_links.created_by_id": GLOBAL_USER,
+  "storyboard_exports.requested_by_id": GLOBAL_USER,
+  "storyboard_frames.script_block_id": BLOCK,
+  "storyboard_images.uploaded_by_id": GLOBAL_USER,
+  "storyboard_version_frames.deliverable_id": PUBLISHED_COPY,
+  "storyboard_version_frames.script_block_id": BLOCK,
+  "storyboard_version_frames.script_id": PUBLISHED_COPY,
+  "storyboard_version_frames.task_id": PUBLISHED_COPY,
+  "storyboard_versions.published_by_id": GLOBAL_USER,
+  "storyboards.created_by_id": GLOBAL_USER,
   "share_links.token_key_id": "name of a signing key in the environment, never the key",
   "studio_guides.author_user_id": GLOBAL_USER,
   "tasks.assignee_id": GLOBAL_USER,
@@ -141,6 +151,11 @@ const D18_TABLES = [
   "review_request_reviewers",
   "review_requests",
   "script_templates",
+  "storyboard_exports",
+  "storyboard_frames",
+  "storyboard_images",
+  "storyboard_versions",
+  "storyboards",
   "upload_sessions",
 ];
 

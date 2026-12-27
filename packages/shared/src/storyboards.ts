@@ -1,0 +1,49 @@
+/** Requests about storyboards (STORYBOARDS-PLAN §5). Every limit has a `CHECK` in the database. */
+import { z } from "zod";
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./pagination.js";
+import {
+  STORYBOARD_ASPECT_RATIOS,
+  STORYBOARD_CAPTION_LENGTH,
+  STORYBOARD_MAX_DURATION_MS,
+  STORYBOARD_NOTES_LENGTH,
+  STORYBOARD_SHOT_NUMBER_LENGTH,
+  STORYBOARD_TITLE_LENGTH,
+} from "./storyboard-limits.js";
+
+const id = z.string().min(1).max(100);
+const rowVersion = z.number().int().min(0);
+const title = z.string().trim().min(1).max(STORYBOARD_TITLE_LENGTH);
+
+export const storyboardsQuerySchema = z.object({
+  archived: z.enum(["true", "false"]).default("false"),
+  cursor: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
+});
+export const createStoryboardSchema = z
+  .object({ title, aspectRatio: z.enum(STORYBOARD_ASPECT_RATIOS).optional(), deliverableId: id.optional() })
+  .strict();
+export const updateStoryboardSchema = z
+  .object({ title: title.optional(), aspectRatio: z.enum(STORYBOARD_ASPECT_RATIOS).optional(), deliverableId: id.nullable().optional(), expectedRowVersion: rowVersion })
+  .strict();
+export const storyboardRowVersionSchema = z.object({ expectedRowVersion: rowVersion }).strict();
+export const storyboardDeleteQuerySchema = z.object({ expectedRowVersion: z.coerce.number().int().min(0) });
+
+const frameFields = {
+  shotNumber: z.string().max(STORYBOARD_SHOT_NUMBER_LENGTH),
+  caption: z.string().max(STORYBOARD_CAPTION_LENGTH),
+  notes: z.string().max(STORYBOARD_NOTES_LENGTH),
+  durationMs: z.number().int().min(0).max(STORYBOARD_MAX_DURATION_MS).nullable(),
+};
+export const createFrameSchema = z
+  .object({ shotNumber: frameFields.shotNumber, caption: frameFields.caption, notes: frameFields.notes, durationMs: frameFields.durationMs })
+  .partial()
+  .strict();
+export const updateFrameSchema = createFrameSchema.extend({ expectedRowVersion: rowVersion }).strict();
+/** The frames it lands between; `null` is that end of the board. */
+export const reorderFrameSchema = z.object({ afterId: id.nullable(), beforeId: id.nullable(), expectedRowVersion: rowVersion }).strict();
+
+export type CreateStoryboardInput = z.infer<typeof createStoryboardSchema>;
+export type UpdateStoryboardInput = z.infer<typeof updateStoryboardSchema>;
+export type CreateFrameInput = z.infer<typeof createFrameSchema>;
+export type UpdateFrameInput = z.infer<typeof updateFrameSchema>;
+export type ReorderFrameInput = z.infer<typeof reorderFrameSchema>;
