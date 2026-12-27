@@ -22,7 +22,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, RAW_FOLDER_A, handle, routes, ownerPool, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, BOARD_A, CONTAINER_A, FILE_A, FRAME_A, RAW_FOLDER_A, handle, routes, ownerPool, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -481,6 +481,18 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
   },
   [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: { url: "/script-versions/script-version-a/diff?against=script-version-a" },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}` },
+  [`PATCH ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}`, payload: { title: "Taken", expectedRowVersion: 0 } },
+  [`DELETE ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}?expectedRowVersion=0` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/archive`]: { url: `/storyboards/${BOARD_A}/archive`, payload: { expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/unarchive`]: { url: `/storyboards/${BOARD_A}/unarchive`, payload: { expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/frames`]: { url: `/storyboards/${BOARD_A}/frames` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/frames`]: { url: `/storyboards/${BOARD_A}/frames`, payload: { caption: "Planted" } },
+  [`PATCH ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}`, payload: { caption: "Taken", expectedRowVersion: 0 } },
+  [`DELETE ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}?expectedRowVersion=0` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/reorder`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}/reorder`, payload: { afterId: null, beforeId: null, expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/projects/:projectId/storyboards`]: { url: "/projects/project-a/storyboards" },
+  [`POST ${WORKSPACE}/projects/:projectId/storyboards`]: { url: "/projects/project-a/storyboards", payload: { title: "New" } },
   [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
   [`POST ${WORKSPACE}/guides`]: { url: "/guides", payload: { title: "New" } },
   [`PATCH ${WORKSPACE}/guides/:guideId`]: { url: "/guides/guide-a", payload: { title: "Taken" } },

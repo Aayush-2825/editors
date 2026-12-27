@@ -22,12 +22,13 @@ export async function inOrder<A, B>(
       | "project_files"
       | "scripts"
       | "share_links"
+      | "storyboards"
       | "tasks"
       | "versions"
       | "workspaces";
     id: string;
     /** Defaults to `FOR UPDATE`. A workspace or a client is held `FOR NO KEY UPDATE`, as the commands hold it (§6.6). */
-    lock?: "FOR UPDATE" | "FOR NO KEY UPDATE";
+    lock?: "FOR UPDATE" | "FOR NO KEY UPDATE" | "FOR SHARE";
   },
   first: () => PromiseLike<A>,
   second: () => PromiseLike<B>,

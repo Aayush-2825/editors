@@ -31,6 +31,8 @@ import {
   scriptComments,
   scripts,
   shareLinks,
+  storyboardFrames,
+  storyboards,
   projectContainers,
   projectFolders,
   projects,
@@ -82,6 +84,10 @@ export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
 export const ACCESS_A = "00000000-0000-4000-8000-0000000000c1";
 export const ACCESS_B = "00000000-0000-4000-8000-0000000000c2";
 /** An empty container under "No client", in each workspace. */
+export const BOARD_A = "00000000-0000-4000-8000-0000000000e1";
+export const BOARD_B = "00000000-0000-4000-8000-0000000000e2";
+export const FRAME_A = "00000000-0000-4000-8000-0000000000e3";
+export const FRAME_B = "00000000-0000-4000-8000-0000000000e4";
 export const CONTAINER_A = "00000000-0000-4000-8000-0000000000d1";
 export const CONTAINER_B = "00000000-0000-4000-8000-0000000000d2";
 /** An empty folder at the raw root of `project-a` and of `project-b`. */
@@ -193,6 +199,9 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     })),
   );
   await db.insert(scripts).values({ id: `script-${ws}`, workspaceId: ws, title: `${mark} script` });
+  const board = ws === "a" ? BOARD_A : BOARD_B;
+  await db.insert(storyboards).values({ id: board, workspaceId: ws, projectId: `project-${ws}`, title: `${mark} board` });
+  await db.insert(storyboardFrames).values({ id: ws === "a" ? FRAME_A : FRAME_B, workspaceId: ws, storyboardId: board, position: "a0", caption: `${mark} frame` });
   await db
     .insert(channels)
     .values({ id: `channel-${ws}`, workspaceId: ws, kind: "workspace", name: `${mark} general` });
@@ -324,6 +333,8 @@ export async function snapshot(ws: "a" | "b") {
       scripts,
       scriptComments,
       scriptVersions,
+      storyboards,
+      storyboardFrames,
       uploadReservations,
       uploadSessions,
       channels,
