@@ -128,10 +128,11 @@ function ScriptWorkspace({ detail, userName }: { detail: ScriptDetail; userName:
     try {
       await work();
       push({ message: said, tone: "success" });
-      await refresh();
     } catch (error) {
       push({ message: errorCopy(error, failure), tone: "urgent" });
     }
+    // After a refusal too: an old row version would be refused again.
+    await refresh();
   };
 
   const published = versions.data?.filter((version) => version.isPublished) ?? [];

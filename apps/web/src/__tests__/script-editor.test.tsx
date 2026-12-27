@@ -333,7 +333,7 @@ describe("a card that the script already holds when it opens", () => {
 });
 
 describe("a link somebody else wrote into a script", () => {
-  it.each(["javascript:alert(1)", "data:text/html,<script>alert(1)</script>"])("is neither followed nor opened: %s", async (href) => {
+  it.each(["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "ftp://files.test/a", "tel:123", "/settings"])("is neither followed nor opened: %s", async (href) => {
     const opened = vi.spyOn(window, "open").mockImplementation(() => null);
     const { container } = open({ editable: false });
     await sync(live()[0]!, FILLED);

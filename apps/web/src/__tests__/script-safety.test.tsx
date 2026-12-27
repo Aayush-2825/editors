@@ -75,6 +75,20 @@ describe("a card", () => {
     expect(mocks.resolveReferences).toHaveBeenCalledWith([reference], expect.anything());
   });
 
+  it("says when it could not be looked up, and asks again on request", async () => {
+    mocks.resolveReferences.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ items: [{ kind: "project_file", id: "f1", available: false }] });
+    const reference = { kind: "project_file" as const, id: "f1" };
+    renderWithTooltips(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <ReferencesProvider blocks={[block("b", "assetCard", { kind: "project_file", assetId: "f1" })]}>
+          <MediaCard reference={reference} />
+        </ReferencesProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Not available")).toBeTruthy();
+  });
+
   it("is made of ids only, whatever was dragged", () => {
     expect(blockFor({ type: "file", projectId: "p", fileId: "f", isPicture: true, isNote: false })).toEqual({
       type: "assetCard",

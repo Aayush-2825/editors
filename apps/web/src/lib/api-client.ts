@@ -48,7 +48,7 @@ import type {
   ShareLinkMode,
   ShareLinkScope,
   StaffReviewDecisionView,
-  StaffReviewRequestView,
+  AnyReviewRequestView,
   TaskPriority,
   TenantRole,
   UpdateProjectInput,
@@ -642,7 +642,7 @@ export interface VideoAnnotationRow {
 }
 
 /** The open review request of a version, as staff see it (§5.10). */
-export type OpenReviewRequest = StaffReviewRequestView & { _perm?: Perm };
+export type OpenReviewRequest = AnyReviewRequestView & { _perm?: Perm };
 
 /** The same for a client or a guest: no seats, no rule and nothing of the internal stage. */
 export interface ClientOpenRequest {

@@ -29,7 +29,7 @@ export function ScriptBridgeProvider({ projectId, enabled, children }: { project
   const waiting = React.useRef<ScriptMedia[]>([]);
   const list = useQuery({
     queryKey: ["scripts", { projectId }],
-    queryFn: ({ signal }) => api.listScripts(undefined, { projectId }, signal),
+    queryFn: ({ signal }) => api.listScripts(undefined, { projectId, archived: "false" }, signal),
     enabled,
   });
   const perm = list.data?._perm;

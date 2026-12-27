@@ -12,6 +12,12 @@ import { withCollaboration } from "@blocknote/core/yjs";
 import {
   SuggestionMenuController,
   useCreateBlockNote,
+  DeleteLinkButton,
+  EditLinkButton,
+  LinkToolbar,
+  LinkToolbarController,
+  OpenLinkButton,
+  type LinkToolbarProps,
 } from "@blocknote/react";
 import { BlockNoteView, darkDefaultTheme, type Theme } from "@blocknote/mantine";
 import "@blocknote/mantine/style.css";
@@ -297,6 +303,8 @@ function ScriptSurface({
     withCollaboration({
       schema: studioSchema,
       domAttributes: { editor: { "aria-label": "Script" } },
+      // The editor's own list also lets through ftp, tel, file addresses of this site and more.
+      links: { isValidLink: (href: string) => safeHref(href) !== null, onClick: openSafeLink },
       collaboration: {
         provider: { awareness: provider.awareness ?? undefined },
         fragment: ydoc.getXmlFragment("document-store"),
@@ -397,6 +405,7 @@ function ScriptSurface({
           editable={editable}
           theme={studioBlockNoteTheme}
           slashMenu={false}
+          linkToolbar={false}
           onChange={tell}
           onSelectionChange={() => {
             try {
@@ -410,6 +419,7 @@ function ScriptSurface({
             }
           }}
         >
+          <LinkToolbarController linkToolbar={ScriptLinkToolbar} />
           <SuggestionMenuController
             triggerCharacter="/"
             getItems={async (query) => {
@@ -433,6 +443,22 @@ function ScriptSurface({
         </BlockNoteView>
       </ReferencesBoundary>
     </div>
+  );
+}
+
+function openSafeLink(event: MouseEvent) {
+  const href = safeHref((event.target as Element).closest?.("a[href]")?.getAttribute("href") ?? "");
+  if (href) window.open(href, "_blank", "noopener,noreferrer");
+}
+
+/** The editor's link buttons, without "Open" for an address a script may not lead to. */
+function ScriptLinkToolbar(props: LinkToolbarProps) {
+  return (
+    <LinkToolbar {...props}>
+      <EditLinkButton {...props} />
+      {safeHref(props.url) ? <OpenLinkButton url={props.url} /> : null}
+      <DeleteLinkButton {...props} />
+    </LinkToolbar>
   );
 }
 

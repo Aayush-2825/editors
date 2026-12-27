@@ -186,6 +186,8 @@ export function VersionNotes({
 
   const mayChoose = perm.actions.includes("comment_client");
   const mayWrite = mayChoose || perm.actions.includes("comment_internal") || perm.actions.includes("comment");
+  // A reply is read by whoever reads its thread: the server gives it the first note's audience.
+  const toClient = replyTo ? replyTo.audience === "client" : forClient;
   const refresh = () => client.invalidateQueries({ queryKey: key });
 
   const post = async (event: React.FormEvent) => {
@@ -196,7 +198,7 @@ export function VersionNotes({
       await api.createScriptVersionComment(versionId, {
         body: body.trim(),
         ...(replyTo ? { parentId: replyTo.id } : { blockId: blockId || null }),
-        ...(mayChoose ? { visibility: forClient ? "client" : "internal" } : {}),
+        ...(mayChoose && !replyTo ? { visibility: forClient ? "client" : "internal" } : {}),
       });
       setBody("");
       setReplyTo(null);
@@ -245,7 +247,7 @@ export function VersionNotes({
           )}
           <Textarea aria-label="Comment on this version" rows={2} maxLength={2000} value={body} onChange={(event) => setBody(event.target.value)} />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {mayChoose ? (
+            {mayChoose && !replyTo ? (
               <label className="flex min-h-11 items-center gap-2 text-body-sm text-fg-primary">
                 <Checkbox checked={forClient} onCheckedChange={(next) => (next === true ? setConfirming("draft") : setForClient(false))} />
                 Client can see
@@ -254,10 +256,10 @@ export function VersionNotes({
               <span />
             )}
             <Button flat size="sm" type="submit" loading={sending} inert={!body.trim()}>
-              {forClient ? "Post to client" : "Post"}
+              {toClient ? "Post to client" : "Post"}
             </Button>
           </div>
-          {forClient ? <p className="text-body-sm text-status-attention-fg">{CLIENT_WARNING}</p> : null}
+          {toClient ? <p className="text-body-sm text-status-attention-fg">{CLIENT_WARNING}</p> : null}
         </form>
       ) : null}
       {threaded.length === 0 ? <p className="text-body-sm text-fg-muted">No comments on this version.</p> : null}

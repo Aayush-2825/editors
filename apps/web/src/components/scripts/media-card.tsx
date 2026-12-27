@@ -11,13 +11,24 @@ import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { isPictureName } from "@/lib/script-media";
-import { useResolve } from "./references";
+import { useResolve, useRetry } from "./references";
 
 const Line = ({ children }: { children: React.ReactNode }) => <p className="py-2 text-body-sm text-fg-muted">{children}</p>;
 
 
 export function MediaCard({ reference }: { reference: Reference }) {
   const item = useResolve()(reference);
+  const retry = useRetry()(reference);
+  if (!item && retry) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 py-1">
+        <p className="text-body-sm text-fg-muted">Could not be loaded.</p>
+        <Button flat size="sm" variant="ghost" onClick={retry}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
   if (!item) return <Line>Loading…</Line>;
   if (!item.available) return <Line>Not available</Line>;
   return <Shown item={item} />;

@@ -33,6 +33,10 @@ export type Resolve = (reference: Reference) => ResolvedReference | undefined;
 const ReferencesContext = React.createContext<Resolve>(() => undefined);
 export const useResolve = () => React.useContext(ReferencesContext);
 
+/** For one that could not be looked up: how to ask again. */
+const RetryContext = React.createContext<(reference: Reference) => (() => void) | undefined>(() => undefined);
+export const useRetry = () => React.useContext(RetryContext);
+
 export function ReferencesProvider({ blocks, children }: { blocks: readonly ScriptBlock[]; children: React.ReactNode }) {
   const references = referencesIn(blocks);
   const batches: Reference[][] = [];
@@ -48,9 +52,17 @@ export function ReferencesProvider({ blocks, children }: { blocks: readonly Scri
     })),
   });
   const known = new Map<string, ResolvedReference>();
-  answers.forEach((answer, at) => answer.data?.items.forEach((item, n) => {
-    const reference = batches[at]?.[n];
-    if (reference) known.set(keyOf(reference), item);
-  }));
-  return <ReferencesContext value={(reference) => known.get(keyOf(reference))}>{children}</ReferencesContext>;
+  const failed = new Map<string, () => void>();
+  answers.forEach((answer, at) => {
+    answer.data?.items.forEach((item, n) => {
+      const reference = batches[at]?.[n];
+      if (reference) known.set(keyOf(reference), item);
+    });
+    if (answer.isError) for (const reference of batches[at] ?? []) failed.set(keyOf(reference), () => void answer.refetch());
+  });
+  return (
+    <RetryContext value={(reference) => failed.get(keyOf(reference))}>
+      <ReferencesContext value={(reference) => known.get(keyOf(reference))}>{children}</ReferencesContext>
+    </RetryContext>
+  );
 }

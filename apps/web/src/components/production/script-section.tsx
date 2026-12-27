@@ -48,7 +48,7 @@ export function ScriptSection({ projectId }: { projectId: string }) {
   const [creating, setCreating] = React.useState(false);
   const list = useQuery({
     queryKey: ["scripts", { projectId }],
-    queryFn: ({ signal }) => api.listScripts(undefined, { projectId }, signal),
+    queryFn: ({ signal }) => api.listScripts(undefined, { projectId, archived: "false" }, signal),
     enabled: near,
   });
   const scripts = list.data?.scripts ?? [];
@@ -140,6 +140,11 @@ function InlineScript({ scriptId, picker }: { scriptId: string; picker: React.Re
     [register],
   );
   useAutoSnapshot(scriptId, editable && live === "live");
+  // A script this person may only read says so, and keeps nothing to put into the next one.
+  const readOnly = detail.data !== undefined && !editable;
+  React.useEffect(() => {
+    if (readOnly) return register(() => push({ message: "You cannot add to this script.", tone: "urgent" }));
+  }, [readOnly, register, push]);
 
   if (detail.error) {
     return <ErrorState flat message={errorCopy(detail.error, "Could not load the script.")} onRetry={() => void detail.refetch()} />;

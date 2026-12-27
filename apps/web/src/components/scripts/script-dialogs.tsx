@@ -1,5 +1,6 @@
 "use client";
 
+import { SCRIPT_HOOK_LENGTH, SCRIPT_MAX_DURATION_SECONDS, SCRIPT_PLATFORM_LENGTH } from "@repo/shared";
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
@@ -84,7 +85,7 @@ export function DetailsDialog({
   const length = seconds.trim() === "" ? null : Number(seconds);
   const { errors, check } = useFieldErrors({
     title: title.trim() ? null : "Give the script a title.",
-    seconds: length === null || (Number.isInteger(length) && length > 0 && length <= 86400) ? null : "Use whole seconds, above zero.",
+    seconds: length === null || (Number.isInteger(length) && length > 0 && length <= SCRIPT_MAX_DURATION_SECONDS) ? null : "Use whole seconds, above zero.",
     visibility: visibility === "project" && !projectId ? "Choose a project, or let the team see it." : null,
   });
 
@@ -143,9 +144,9 @@ export function DetailsDialog({
           </select>
         )}
       </Field>
-      <Field label="Hook (optional)">{(id) => <Input flat id={id} maxLength={200} value={hook} onChange={(event) => setHook(event.target.value)} />}</Field>
+      <Field label="Hook (optional)">{(id) => <Input flat id={id} maxLength={SCRIPT_HOOK_LENGTH} value={hook} onChange={(event) => setHook(event.target.value)} />}</Field>
       <Field label="Platform (optional)">
-        {(id) => <Input flat id={id} maxLength={80} value={platform} onChange={(event) => setPlatform(event.target.value)} />}
+        {(id) => <Input flat id={id} maxLength={SCRIPT_PLATFORM_LENGTH} value={platform} onChange={(event) => setPlatform(event.target.value)} />}
       </Field>
       <Field label="Target length in seconds (optional)" error={errors.seconds}>
         {(id, invalid) => <Input flat id={id} {...invalid} inputMode="numeric" value={seconds} onChange={(event) => setSeconds(event.target.value)} />}

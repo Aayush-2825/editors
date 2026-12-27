@@ -246,7 +246,7 @@ function EditReviewersDialog({
   onClose: () => void;
 }) {
   const { push } = useToast();
-  const candidates = useCandidates(request.versionId, request.stage, of);
+  const candidates = useCandidates(request.versionId ?? request.subject.id, request.stage, of);
   const seats = request.reviewers;
   const seated = new Set(seats.map((seat) => seat.userId));
   // Only what was touched, so that a seat taken meanwhile by someone else stays as it is.

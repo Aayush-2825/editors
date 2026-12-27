@@ -20,6 +20,12 @@ const mocks = vi.hoisted(() => ({
   listReviewerCandidates: vi.fn(),
   requestReview: vi.fn(),
 }));
+// As the server sends an open request about a script: it names no `versionId`, only its subject.
+const OPEN_REQUEST = {
+  id: "r1", versionId: null, stage: "internal", rule: "any", isFinal: false, status: "open", message: null, dueAt: null, rowVersion: 2,
+  requestedBy: { id: "u", name: "Ada" }, reviewers: [], subject: { kind: "script_version", id: "v1", containerId: "p1", title: "Pilot" },
+  _perm: { actions: ["amend_reviewers"] },
+};
 interface EditorProps {
   realtimeWsOrigin: string;
   editable: boolean;
@@ -207,6 +213,37 @@ describe("the page of a script", () => {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Send v1 to the client" })).getByRole("button", { name: "Send to client" }));
     await waitFor(() => expect(mocks.requestReview).toHaveBeenCalled());
     expect(mocks.requestReview.mock.calls[0]![1]).toMatchObject({ stage: "client", expectedRowVersion: 7 });
+  });
+
+  it("asks who may review a script by the version the request is about", async () => {
+    inProject = "p1";
+    mocks.getScriptVersion.mockResolvedValue({
+      version: { ...version(1), plainText: "", content: [], openRequest: OPEN_REQUEST, decisions: [], _perm: { actions: ["view"] } },
+    });
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Review and history" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit reviewers" }));
+    await waitFor(() => expect(mocks.listReviewerCandidates).toHaveBeenCalled());
+    expect(mocks.listReviewerCandidates.mock.calls[0]![0]).toBe("v1");
+  });
+
+  it.each([
+    ["client", "Post to client", true],
+    ["internal", "Post", false],
+  ])("answers in the audience of the thread (%s), with no choice to make", async (visibility, send, warned) => {
+    mocks.listScriptVersionComments.mockResolvedValue({
+      comments: [{ id: "n1", parentId: null, blockId: null, authorDisplayName: "Cleo", plainText: "Why?", visibility, resolvedAt: null, createdAt: "2026-12-22T10:00:00Z", _perm: { actions: [] } }],
+      nextCursor: null,
+    });
+    await open();
+    await panel("Comments");
+    fireEvent.click(await screen.findByText("v1"));
+    fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    expect(screen.queryByRole("checkbox", { name: "Client can see" })).toBeNull();
+    expect(screen.queryByText("The client will see this and you can't undo it.") !== null).toBe(warned);
+    fireEvent.change(screen.getByLabelText("Comment on this version"), { target: { value: "Because." } });
+    fireEvent.click(screen.getByRole("button", { name: send }));
+    await waitFor(() => expect(mocks.createScriptVersionComment).toHaveBeenCalledWith("v1", { body: "Because.", parentId: "n1" }));
   });
 
   it("saves a copy every five minutes while the script is live, and sends no text", async () => {

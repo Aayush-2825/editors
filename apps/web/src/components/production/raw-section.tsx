@@ -195,7 +195,8 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   });
 
   const { drag, drop: dropOn } = useDragMove<readonly RawEntry[], string>(
-    (items, target) => !items.some(({ row }) => row.id === target),
+    // A drag may start for a link into the script alone: a folder takes only what may be moved.
+    (items, target) => items.every(({ row }) => row._perm.actions.includes("update") && row.id !== target),
     (items, target) => {
       const to = entries.find(({ row }) => row.id === target)?.row.name ?? "the folder";
       void changeNow(() => move(items, target), `Moved ${nameOf(items)} to ${to}.`);

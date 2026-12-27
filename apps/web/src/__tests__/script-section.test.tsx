@@ -62,7 +62,7 @@ describe("the script of a project", () => {
     expect(mocks.api.listScripts).not.toHaveBeenCalled();
     scrollNear();
     expect(await screen.findByText("editor")).toBeTruthy();
-    expect(mocks.api.listScripts).toHaveBeenCalledWith(undefined, { projectId: "p1" }, expect.anything());
+    expect(mocks.api.listScripts).toHaveBeenCalledWith(undefined, { projectId: "p1", archived: "false" }, expect.anything());
   });
 
   it("connects on the host of the page, where the session cookie is sent", async () => {
