@@ -192,7 +192,7 @@ describe("frames", () => {
     const archive = () => as("pm", "POST", `/storyboards/${board.id}/archive`, { expectedRowVersion: 0 });
     const held = { table: "storyboards", id: board.id } as const;
     const [added, archived] =
-      winner === "frame" ? await inOrder(held, add, archive) : (await inOrder(held, archive, add)).toReversed();
+      winner === "frame" ? await inOrder(held, add, archive) : (await inOrder(held, archive, add)).reverse();
     expect(archived!.statusCode, archived!.body).toBe(200);
     expect(statusAnd(added!)).toEqual(winner === "frame" ? [201, undefined] : [409, "STORYBOARD_ARCHIVED"]);
   });
