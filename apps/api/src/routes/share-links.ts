@@ -86,9 +86,11 @@ import { checkPasscode, hashPasscode } from "../lib/passcode.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 import { assertAllowed, requireGuestAuthz, requireRequestAuthz, type RequestAuthz } from "../middleware/authz.js";
 import {
+  readManifest,
   rewriteMasterPlaylist,
   rewriteVariantPlaylist,
 } from "../services/hls-rewriter.js";
+import type { Redis } from "ioredis";
 
 type ShareLinkRow = typeof shareLinks.$inferSelect;
 
@@ -99,6 +101,7 @@ export interface ShareLinkRoutesDeps {
   storage?: StorageClient;
   sendGuestCode?: SendGuestCode;
   shareTokens: ShareTokens;
+  redis?: Redis;
 }
 
 export function createShareLinkRoutes(
@@ -845,15 +848,17 @@ export function createShareLinkRoutes(
         }
 
         requireDerivedFolder(version.hlsMasterKey, link.workspaceId);
-        const rawMaster = await deps.storage.getObjectText(version.hlsMasterKey);
+        const rawMaster = await readManifest(deps.storage, version.hlsMasterKey, deps.redis);
         const rewritten = rewriteMasterPlaylist(
           rawMaster,
           (variantPath) =>
             `/api/v1/share/${encodeURIComponent(request.params.token)}/hls/${encodeURIComponent(version.id)}/${variantPath}`,
         );
 
+        // The answer holds signed addresses, or leads to them: no cache but the server's own keeps one.
         return reply
           .header("Content-Type", "application/vnd.apple.mpegurl")
+          .header("Cache-Control", "private, no-store")
           .send(rewritten);
       },
     );
@@ -882,16 +887,16 @@ export function createShareLinkRoutes(
         const { version } = await sharedVersion(request, link, repo, request.params.versionId, "view");
 
         const prefix = requireDerivedFolder(version.hlsMasterKey, link.workspaceId);
-        const rawVariant = await storage.getObjectText(
-          `${prefix}/${request.params.variantName}`,
-        );
+        const rawVariant = await readManifest(storage, `${prefix}/${request.params.variantName}`, deps.redis);
         const ttl = getQuantizedPresignTtl();
         const rewritten = await rewriteVariantPlaylist(rawVariant, (relPath) =>
           storage.presignGetObject(`${prefix}/${relPath}`, ttl),
         );
 
+        // The answer holds signed addresses, or leads to them: no cache but the server's own keeps one.
         return reply
           .header("Content-Type", "application/vnd.apple.mpegurl")
+          .header("Cache-Control", "private, no-store")
           .send(rewritten);
       },
     );

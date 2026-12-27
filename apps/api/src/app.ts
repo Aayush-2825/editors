@@ -482,6 +482,7 @@ export async function buildApiServer(
       storage: deps.storage,
       sendGuestCode: deps.sendGuestCode,
       shareTokens,
+      redis: deps.redis,
     }),
   );
 
