@@ -20,6 +20,7 @@ import { inboxOf, runInbox } from "../test/consume.js";
 import { app, guestCodes, handle } from "../test/fixtures.js";
 import { Browser } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
+import { queriesOf } from "../test/queries.js";
 import { as, decide, decisionsOf, HEADERS, ids, json, requestRow, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
 
 beforeAll(startReviewsHarness, 60_000);
@@ -432,5 +433,36 @@ describe("the client's word on a board", () => {
     expect(ok(await gina.note(versionId), 201).comment).toMatchObject({ plainText: "from Gina", frameId: null });
     expect(ok(await gina.decide(), 201)).toEqual({ version: { id: versionId, reviewStatus: "approved" } });
     expect((await versionRow(versionId)).reviewStatus).toBe("approved");
+  });
+});
+
+describe("what the new lists cost", () => {
+  it("is the same for one row as for many", async () => {
+    const filled = async (count: number) => {
+      const b = await board(Array.from({ length: count }, (_, at) => `f${at}`));
+      let versionId = "";
+      for (let at = 0; at < count; at++) versionId = await published(b.boardId, `v${at}`);
+      ok(await as("pm", "PATCH", `/storyboard-versions/${versionId}/visibility`, { isClientVisible: true, expectedRowVersion: (await versionRow(versionId)).rowVersion }));
+      for (let at = 0; at < count; at++) {
+        ok(await as("pm", "POST", `/storyboard-versions/${versionId}/comments`, { body: "c", visibility: "client", frameId: b.frames[at] }), 201);
+        ok(await as("pm", "POST", `/storyboards/${b.boardId}/comments`, { body: "d" }), 201);
+      }
+      return { ...b, versionId };
+    };
+    const [one, many] = [await filled(1), await filled(8)];
+    const reads: [Who, (b: typeof one) => string][] = [
+      ["editor", (b) => `/storyboards/${b.boardId}/versions`],
+      ["editor", (b) => `/storyboards/${b.boardId}/comments`],
+      ["editor", (b) => `/storyboard-versions/${b.versionId}`],
+      ["editor", (b) => `/storyboard-versions/${b.versionId}/comments`],
+      ["editor", (b) => `/storyboards/${b.boardId}/shot-list.csv`],
+      ["client", (b) => `/portal/storyboard-versions/${b.versionId}`],
+      ["client", (b) => `/storyboard-versions/${b.versionId}/comments`],
+    ];
+    for (const [who, url] of reads) {
+      const cost = (b: typeof one) => queriesOf(async () => expect((await as(who, "GET", url(b))).statusCode).toBe(200));
+      const single = await cost(one);
+      expect([url(one), await cost(many)]).toEqual([url(one), single]);
+    }
   });
 });
