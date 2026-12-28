@@ -19,7 +19,7 @@ import {
   workspaces,
   type TestDatabase,
 } from "@repo/db/testing";
-import { CHAT_EVENTS_CHANNEL, NOTIFICATIONS_CHANNEL, WORKSPACE_EVENTS_CHANNEL, type AuthEmailPayload, type WorkspaceRole } from "@repo/shared";
+import { CHAT_EVENTS_CHANNEL, NOTIFICATIONS_CHANNEL, WORKSPACE_EVENTS_CHANNEL, type AuthEmailPayload } from "@repo/shared";
 import { io as connectSocket, type Socket } from "socket.io-client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createPerson, type Person } from "../test/people.js";
@@ -55,7 +55,7 @@ const serve = async (accessSweepMs: number) => {
   return made;
 };
 
-const join = async (role: WorkspaceRole, name: string) => {
+const join = async (role: "agency_owner" | "editor" | "scriptwriter" | "client_reviewer", name: string) => {
   const person = await createPerson({ database, mailbox, auth }, name, ids.workspace, role === "agency_owner" ? "agency_owner" : "editor");
   await database.migrator.db
     .update(workspaceMembers)
@@ -111,7 +111,8 @@ afterAll(async () => {
   await database?.drop();
 });
 
-type Frame = [string, any];
+type Payload = { messageId?: string; message?: unknown; queryKeys?: unknown[][] };
+type Frame = [string, Payload];
 const until = async (ready: () => boolean, what: string) => {
   for (let tries = 0; !ready(); tries++) {
     if (tries > 500) throw new Error(`${what} did not happen`);
@@ -129,7 +130,7 @@ async function open(person: Person, on = server) {
   });
   disposables.push(() => socket.disconnect());
   const frames: Frame[] = [];
-  socket.onAny((name: string, payload: unknown) => frames.push([name, payload]));
+  socket.onAny((name: string, payload: Payload) => frames.push([name, payload]));
   const answer = await new Promise<string>((resolve) => {
     socket.on("connect", () => resolve("connected"));
     socket.on("connect_error", (error) => resolve(error.message));
@@ -175,7 +176,7 @@ describe("a channel's room", () => {
     const messageId = await delivered(ids.client, witness);
     expect(theirs.of("chat:event")).toEqual([{ type: "message.created", workspaceId: ids.workspace, channelId: ids.client, messageId, seq: 1 }]);
     expect(JSON.stringify(theirs.frames)).not.toContain("words of");
-    expect(witness.of("chat:event")[0].message).toEqual({ body: `words of ${messageId}` });
+    expect(witness.of("chat:event")[0]!.message).toEqual({ body: `words of ${messageId}` });
   });
 
   const db = () => database.migrator.db;
@@ -280,7 +281,7 @@ describe("the workspace-wide broadcast", () => {
     await changed([]);
     await until(() => boss.of("workspace:invalidate").length === 2, "both notices to the owner");
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const keys = boss.of("workspace:invalidate")[0].queryKeys as unknown[][];
+    const keys = boss.of("workspace:invalidate")[0]!.queryKeys!;
     expect(keys[0]).toEqual(["tasks"]);
     expect(keys.slice(1).map((key) => key[1]).sort()).toEqual([ids.project, ids.other].sort());
     expect(assigned.of("workspace:invalidate")).toEqual([{ queryKeys: [["tasks"], ["projects", ids.project]] }]);

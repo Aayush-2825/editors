@@ -267,7 +267,7 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
     });
 
     app.post("/api/v1/workspace/dms", { schema: { body: createDmSchema } }, async (request, reply) => {
-      const { repo, userId, role, name } = await requireWorkspaceAuthz(deps, request, "send_message");
+      const { repo, userId, role } = await requireWorkspaceAuthz(deps, request, "send_message");
       const wanted = [...new Set(request.body.userIds ?? [request.body.recipientUserId!])];
       if (wanted.includes(userId)) throw new ApiHttpError(400, "INVALID_RECIPIENT", "Cannot DM yourself.");
 

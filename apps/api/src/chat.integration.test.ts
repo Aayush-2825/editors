@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
 import { as, ids, json, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
 
+type Shown = { id: string; seq: number; author: unknown; references?: unknown };
 const room = {} as Record<"all" | "team" | "client" | "dm" | "foreign", string>;
 let video: Awaited<ReturnType<typeof world>>;
 
@@ -16,7 +17,7 @@ const made = async (who: Who, url: string, payload: object, status = 201) => {
   return json(response);
 };
 const say = (who: Who, channelId: string, body: string, over: object = {}) =>
-  made(who, `${who.startsWith("client") ? "/portal" : ""}/channels/${channelId}/messages`, { body, ...over }).then((answer) => answer.message as Record<string, any>);
+  made(who, `${who.startsWith("client") ? "/portal" : ""}/channels/${channelId}/messages`, { body, ...over }).then((answer) => answer.message as Shown);
 const status = async (who: Who, method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: object) => (await as(who, method, url, payload)).statusCode;
 const answer = async (who: Who, url: string, payload: object) => {
   const response = await as(who, "POST", url, payload);
@@ -25,7 +26,7 @@ const answer = async (who: Who, url: string, payload: object) => {
 const page = async (who: Who, channelId: string, query = "") => {
   const response = await as(who, "GET", `${who.startsWith("client") ? "/portal" : ""}/channels/${channelId}/messages${query}`);
   expect(response.statusCode, response.body).toBe(200);
-  return { body: response.body, messages: json(response).messages as Record<string, any>[] };
+  return { body: response.body, messages: json(response).messages as Shown[] };
 };
 const newRoom = async (payload: object) => (await made("pm", "/channels", payload)).channel.id as string;
 
