@@ -60,7 +60,10 @@ beforeAll(async () => {
 
   redis = createRedisClient(REDIS_URL);
   listener = redis.duplicate();
-  listener.on("message", (_channel, raw: string) => published.push(raw));
+  // The channel is every test file's on this Redis: only this workspace's messages are this one's.
+  listener.on("message", (_channel, raw: string) => {
+    if ((JSON.parse(raw) as { workspaceId?: string }).workspaceId === workspaceId) published.push(raw);
+  });
   await listener.subscribe(CANVAS_EVENTS_CHANNEL);
 
   const { buildApiServer } = (await import("@repo/api/dist/app.js" as string)) as { buildApiServer: (deps: object) => Promise<Api> };
