@@ -92,6 +92,12 @@ describe("a project moved from company A to company B", () => {
     await closed(a.channelId, a.messageId);
     expect((await ok("pm", "GET", "/channels")).channels.map((one: { id: string }) => one.id)).not.toContain(a.channelId);
 
+    // With both archived, B's is the one opened again and A's stays shut.
+    await ok("pm", "POST", `/channels/${made.channel.id}/archive`);
+    expect((await ok("pm", "POST", "/channels", { kind: "client", name: "again", projectId: a.projectId }, 200)).channel.id).toBe(made.channel.id);
+    await ok("pm", "GET", `/channels/${a.channelId}/messages`);
+    expect((await ok("pm", "GET", "/channels")).channels.map((one: { id: string }) => one.id)).not.toContain(a.channelId);
+
     // A's own is still the one opened again when the project returns.
     await move(a.projectId, "client-a");
     expect((await ok("pm", "POST", "/channels", { kind: "client", name: "again", projectId: a.projectId }, 200)).channel.id).toBe(a.channelId);
