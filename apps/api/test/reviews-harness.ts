@@ -72,8 +72,8 @@ export async function startReviewsHarness() {
   await startReviewsHarnessWith();
 }
 
-export async function startReviewsHarnessWith(storage?: StorageClient) {
-  await startHarnessWith(undefined, storage);
+export async function startReviewsHarnessWith(storage?: StorageClient, serverOptions?: Parameters<typeof startHarnessWith>[3]) {
+  await startHarnessWith(undefined, storage, undefined, serverOptions);
   const { db } = handle;
   for (const who of Object.keys(PEOPLE) as (keyof typeof PEOPLE)[]) {
     const email = `${who}@starship.test`;
