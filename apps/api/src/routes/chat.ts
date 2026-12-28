@@ -246,7 +246,19 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         })
         .onConflictDoNothing()
         .returning();
-      if (!created) throw new ApiHttpError(409, "CHANNEL_EXISTS", "This project already has a client channel.");
+      if (!created) {
+        // An archived one holds the project's only place: making it again opens it, history and all.
+        const [reopened] =
+          body.kind === "client"
+            ? await repo
+                .update(channels)
+                .set({ isArchived: false, updatedAt: new Date() })
+                .where(and(eq(channels.projectId, body.projectId!), eq(channels.kind, "client"), eq(channels.isDefault, true), eq(channels.isArchived, true)))
+                .returning()
+            : [];
+        if (reopened) return reply.status(200).send({ channel: channelWire(reopened) });
+        throw new ApiHttpError(409, "CHANNEL_EXISTS", "This project already has a client channel.");
+      }
       return reply.status(201).send({ channel: channelWire(created) });
     });
 

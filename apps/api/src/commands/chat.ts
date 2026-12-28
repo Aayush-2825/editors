@@ -526,7 +526,8 @@ export async function clientMessages(repo: ScopedRepository, channel: ChannelRow
       deleted: gone,
       author: {
         name: shownName(author?.name ?? ""),
-        kind: author?.role === "client_reviewer" ? ("client" as const) : ("team" as const),
+        // One who has left the workspace has no side any more: they may have been a colleague of the client's.
+        kind: !author?.role ? ("former" as const) : author.role === "client_reviewer" ? ("client" as const) : ("team" as const),
         isMine: row.authorUserId === viewerId,
       },
       mentions: gone ? [] : (beside.mentions.get(row.id) ?? []).map(({ name }) => ({ name })),

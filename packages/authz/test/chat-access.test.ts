@@ -47,6 +47,8 @@ const EXPECTED: Record<string, string[]> = {
   "ch-p-old": [...MANAGERS, IDS.editor],
   // A project of another company than the client's: the grant does not count.
   "ch-client-other": MANAGERS,
+  // The client's own company's project, with no grant to this contact: the company is not enough.
+  "ch-client-ungranted": MANAGERS,
   // A deleted project's channels are nobody's.
   "ch-p-gone": [],
   "ch-client-gone": [],
@@ -63,6 +65,7 @@ beforeAll(async () => {
   await db.insert(users).values({ id: "u-removed", name: "Gone", email: "gone@starship.test" });
   await seed.insert(projects).values([
     { id: "p-old", name: "Old", status: "archived" },
+    { id: "p-ungranted", name: "Ours, not shared", clientId: "c-1" },
     { id: "p-other", name: "Other company", clientId: "c-2" },
     { id: "p-gone", name: "Deleted", deletedAt: new Date(), purgeAfter: new Date(Date.now() + 86_400_000) },
   ]);
@@ -87,6 +90,7 @@ beforeAll(async () => {
     channel("ch-client-p2", "client", "p-2"),
     channel("ch-p-old", "project", "p-old"),
     channel("ch-client-other", "client", "p-other"),
+    channel("ch-client-ungranted", "client", "p-ungranted"),
     channel("ch-p-gone", "project", "p-gone"),
     channel("ch-client-gone", "client", "p-gone"),
     channel("ch-dm", "dm"),

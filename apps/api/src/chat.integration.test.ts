@@ -2,7 +2,7 @@
  * The message log and the client's channel (CONVERSATIONS-PLAN §2B to §5B): who reads what,
  * one answer for unknown and unseen, and a send against a removal in both orders.
  */
-import { channels, eq, generateId, messages, versions, waitForLockWaits } from "@repo/db/testing";
+import { channels, eq, generateId, messages, versions, waitForLockWaits, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
 import { as, ids, json, startReviewsHarness, stopHarness, world, type Who } from "../test/reviews-harness.js";
@@ -167,8 +167,16 @@ describe("the log", () => {
 
   it("numbers fifty sends at once with no gap, and stops one person at twenty", async () => {
     const channelId = await newRoom({ kind: "workspace", name: "busy" });
-    const codes = await Promise.all(
-      (["pm", "owner", "editor"] as const).flatMap((who) => Array.from({ length: who === "pm" ? 30 : 10 }, async (_, at) => status(who, "POST", `/channels/${channelId}/messages`, { body: `${who} ${at}` }))),
+    const sends = Array.from({ length: 30 }, (_, at) => (["pm", at % 3 === 0 ? "owner" : at % 3 === 1 ? "editor" : "pm"] as const).map((who, one) => ({ who, body: `${who} ${at}.${one}` })))
+      .flat()
+      .filter((send, at, all) => all.slice(0, at).filter((one) => one.who === send.who).length < (send.who === "pm" ? 30 : 10));
+    // Ten at once, the pool's size: every connection contends for the channel, and none waits its
+    // five seconds for a connection however slow the machine is.
+    const codes: number[] = [];
+    await Promise.all(
+      Array.from({ length: 10 }, async () => {
+        for (let send = sends.shift(); send; send = sends.shift()) codes.push(await status(send.who, "POST", `/channels/${channelId}/messages`, { body: send.body }));
+      }),
     );
     expect(codes.filter((code) => code === 201)).toHaveLength(40);
     expect(codes.filter((code) => code === 429)).toHaveLength(10);
@@ -194,6 +202,24 @@ describe("the log", () => {
     expect(await status("pm", "PATCH", `/messages/${id}`, { body: "Fixed" })).toBe(200);
     await handle.db.update(messages).set({ createdAt: new Date(Date.now() - 16 * 60_000) }).where(eq(messages.id, id));
     expect(await status("pm", "PATCH", `/messages/${id}`, { body: "Too late" })).toBe(409);
+  });
+
+  it("opens an archived client channel again, with its history, when one is made for the project", async () => {
+    const id = (await say("pm", room.client, "Before the archive")).id as string;
+    expect(await status("pm", "POST", `/channels/${room.client}/archive`)).toBe(200);
+    expect(json(await as("client", "GET", "/portal/channels")).channels).toEqual([]);
+    expect(await status("editor", "POST", "/channels", { kind: "client", name: "again", projectId: "project-a" })).toBe(403);
+    const reopened = await made("pm", "/channels", { kind: "client", name: "again", projectId: "project-a" }, 200);
+    expect(reopened.channel).toMatchObject({ id: room.client, isArchived: false, name: "with-client" });
+    expect((await page("client", room.client)).messages.map((one) => one.id)).toContain(id);
+  });
+
+  it("does not call a client's colleague who has left one of the team", async () => {
+    const id = (await say("client", room.client, "From a colleague")).id as string;
+    await handle.db.update(messages).set({ authorUserId: ids.writer }).where(eq(messages.id, id));
+    await handle.db.delete(workspaceMembers).where(eq(workspaceMembers.userId, ids.writer));
+    const shown = (await page("client", room.client)).messages.find((one) => one.id === id)!;
+    expect(shown.author).toEqual({ name: "writer", kind: "former", isMine: false });
   });
 
   it("has one client channel for a project", async () => {
