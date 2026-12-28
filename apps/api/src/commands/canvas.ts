@@ -70,6 +70,7 @@ export interface CanvasCaller {
 export const canvasGone = () => new ApiHttpError(404, "CANVAS_NOT_FOUND", "Canvas not found.");
 export const publicationGone = () => new ApiHttpError(404, "PUBLICATION_NOT_FOUND", "Publication not found.");
 export const cardGone = () => new ApiHttpError(404, "CANVAS_ITEM_NOT_FOUND", "Card not found.");
+export const cardChanged = () => new ApiHttpError(409, "CANVAS_CARD_CHANGED", "This card changed. Reload and try again.");
 const arrowGone = () => new ApiHttpError(404, "CANVAS_EDGE_NOT_FOUND", "Arrow not found.");
 /** One answer whatever is wrong with a target, so that naming one tells nothing about it. */
 const targetGone = () => new ApiHttpError(404, "CANVAS_TARGET_NOT_FOUND", "Something you are adding is not available.");

@@ -2,6 +2,7 @@
  * The canvas of a project (CANVAS-MODE-PLAN §10). The live board is the team's alone; a client
  * or a guest reads what was published of it, and nothing tells them there is more.
  */
+import { createHash } from "node:crypto";
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, toPerm, type PolicyContext } from "@repo/authz";
 import {
@@ -31,13 +32,14 @@ import {
   updateCanvasEdgeSchema,
   updateCanvasItemsSchema,
   type CanvasEdgeWire,
+  type CanvasExternalItem,
   type CanvasItemWire,
 } from "@repo/shared";
 import type { StorageClient } from "@repo/storage";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { assertCanvasAllowed, boardCards, canvasCommands, canvasGone, cardGone, publicationGone, publishable, type CanvasCaller, type CanvasEdgeRow, type CanvasItemRow } from "../commands/canvas.js";
+import { assertCanvasAllowed, boardCards, canvasCommands, canvasGone, cardChanged, publicationGone, publishable, type CanvasCaller, type CanvasEdgeRow, type CanvasItemRow } from "../commands/canvas.js";
 import { createComment } from "../commands/comments.js";
 import { countedAmong, currentPublication, readPublication, shownOfPublication } from "../lib/canvas-external.js";
 import type { DomainConfig } from "../lib/domain.js";
@@ -64,6 +66,23 @@ export function toItemWire(row: CanvasItemRow): CanvasItemWire {
   return { id, kind, x, y, width, height, stackKey, ref, ...(noteText === null ? {} : { noteText }), tone, rowVersion };
 }
 const toEdgeWire = ({ id, fromItemId, toItemId, label, style, rowVersion }: CanvasEdgeRow): CanvasEdgeWire => ({ id, from: fromItemId, to: toItemId, label, style, rowVersion });
+
+const pathOf = (url: string | null) => url && new URL(url).pathname;
+
+/**
+ * Names a card of a publication by what a client is shown of it, so it tells them nothing more.
+ * Their count of the cards moves when one is hidden; this does not. The name of a video and the
+ * signature of a picture's address can change while it stays the same card.
+ */
+function cardToken(publicationId: string, { kind, x, y, width, height, view }: Omit<CanvasExternalItem, "ordinal">): string {
+  const shown =
+    "deliverableId" in view
+      ? [view.deliverableId, view.versionId]
+      : "shotNumber" in view
+        ? [view.versionId, view.shotNumber, view.caption, pathOf(view.imageUrl)]
+        : [view.versionId, view.type, view.text];
+  return createHash("sha256").update(JSON.stringify([publicationId, kind, x, y, width, height, ...shown])).digest("hex");
+}
 
 /** A note on a canvas as it is read: a card is named by the board's id for the team, by its number outside. */
 function toCanvasCommentWire(row: typeof comments.$inferSelect, author: { name: string | null; role: string | null }, outside: boolean) {
@@ -268,13 +287,18 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
     app.post("/api/v1/workspace/canvas-publications/:publicationId/comments", { schema: { params: publicationParams, body: createCanvasPublicationCommentSchema } }, async (request, reply) => {
       const { publicationId } = request.params;
       const { authz, repo, policy, ref, projectId } = await forPublication(request, publicationId, "comment");
-      const { body, parentId, ordinal = null, pin = null, visibility } = request.body;
+      const { body, parentId, ordinal = null, cardToken: seen, pin = null, visibility } = request.body;
       const userId = actorUserId(authz.actor)!;
       const forClient = authz.actor.kind === "client";
       // A client names only a card they are shown, by their own count of those.
       const kept = forClient ? await shownOfPublication(repo, projectId, publicationId) : null;
-      const stored = kept && ordinal !== null ? kept[ordinal]?.card.ordinal : ordinal;
-      if (stored === undefined) throw cardGone();
+      let stored = ordinal;
+      if (kept && ordinal !== null) {
+        const at = kept[ordinal];
+        // The count moves when a card is hidden under an open page: the token has to agree with it.
+        if (!at || seen !== cardToken(publicationId, { ...at.card, kind: at.shown.kind, view: await at.shown.view(deps.storage) })) throw cardChanged();
+        stored = at.card.ordinal;
+      }
       const canvas = await canvasRow(repo, projectId);
       const { comment } = await createComment(repo, {
         subject: { kind: "canvas_publication", id: publicationId, canvasId: canvas!.id, ordinal: stored, pin },
@@ -298,7 +322,9 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const ref = { kind: "canvas_publication", id: publication.id } as const;
       const policy = await authz.load({ canvasPublicationIds: [publication.id] });
       if (!authorize(policy, ref, "view").allow) throw publicationGone();
-      return { id: publication.id, ...(await readPublication(authz.repo, projectId, publication, deps.storage)).wire, _perm: toPerm(authz.allowedActions(policy, ref)) };
+      const { wire } = await readPublication(authz.repo, projectId, publication, deps.storage);
+      const items = wire.items.map((item) => ({ ...item, cardToken: cardToken(publication.id, item) }));
+      return { id: publication.id, ...wire, items, _perm: toPerm(authz.allowedActions(policy, ref)) };
     });
   };
 }

@@ -96,6 +96,8 @@ const videoCard = (w: { deliverableId: string }, x = 0): Card => ({ kind: "deliv
 const publish = (who: Who = "pm") => as(who, "POST", `${at}/canvas/publications`, {});
 const published = async () => ok(await publish(), 201).publication as { id: string; number: number };
 const portal = () => as("client", "GET", `/portal${at}/canvas`);
+/** How a client names a card: its place among those they are shown, and the token they were shown with it. */
+const onCard = async (ordinal: number) => ({ ordinal, cardToken: ok(await portal()).items[ordinal].cardToken as string });
 
 describe("the live board", () => {
   it("is empty until the first card, and a read writes nothing", async () => {
@@ -517,7 +519,7 @@ describe("publishing", () => {
     const { shown } = await videos();
     await added([videoCard(shown)]);
     const first = await published();
-    const talk = ok(await as("client", "POST", `/canvas-publications/${first.id}/comments`, { body: "about the first", ordinal: 0 }), 201);
+    const talk = ok(await as("client", "POST", `/canvas-publications/${first.id}/comments`, { body: "about the first", ...(await onCard(0)) }), 201);
     expect(talk.comment).toMatchObject({ ordinal: 0, plainText: "about the first" });
     const second = await published();
     expect(ok(await portal()).number).toBe(2);
@@ -585,9 +587,49 @@ describe("publishing", () => {
     expect(places(guest.comments)).toEqual([["on the middle", null], ["on the last", 1]]);
 
     // The client counts as they are shown; what is kept is the publication's own number.
-    expect((await as("client", "POST", notes, { body: "there is no third", ordinal: 2 })).statusCode).toBe(404);
-    expect(ok(await as("client", "POST", notes, { body: "mine", ordinal: 1 }), 201).comment.ordinal).toBe(1);
+    const lastCard = await onCard(1);
+    expect(outcome(await as("client", "POST", notes, { body: "there is no third", ...lastCard, ordinal: 2 }))).toEqual([409, "CANVAS_CARD_CHANGED"]);
+    expect(ok(await as("client", "POST", notes, { body: "mine", ...lastCard }), 201).comment.ordinal).toBe(1);
     expect(await handle.db.select({ ordinal: comments.canvasOrdinal }).from(comments).where(eq(comments.plainText, "mine"))).toEqual([{ ordinal: 2 }]);
+  });
+
+  it("refuses a client's note on a card that is no longer where they saw it, and saves nothing", async () => {
+    await clear();
+    const [first, middle, last] = [await world(), await world(), await world()];
+    await added([videoCard(first), videoCard(middle, 400), videoCard(last, 800)]);
+    const publication = await published();
+    const notes = `/canvas-publications/${publication.id}/comments`;
+    // The page was loaded with all three.
+    const loaded = ok(await portal()).items as { cardToken: string }[];
+    expect(new Set(loaded.map((item) => item.cardToken)).size).toBe(3);
+    await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, middle.versionId));
+
+    const say = (body: string, card: object) => as("client", "POST", notes, { body, ...card });
+    // The hidden card's place is now the last card's, and that one's place is gone.
+    expect(outcome(await say("about the middle", { ordinal: 1, cardToken: loaded[1]!.cardToken }))).toEqual([409, "CANVAS_CARD_CHANGED"]);
+    expect(outcome(await say("about the last", { ordinal: 2, cardToken: loaded[2]!.cardToken }))).toEqual([409, "CANVAS_CARD_CHANGED"]);
+    expect(outcome(await say("no token", { ordinal: 1 }))).toEqual([409, "CANVAS_CARD_CHANGED"]);
+    expect(await handle.db.select().from(comments).where(eq(comments.canvasPublicationId, publication.id))).toEqual([]);
+
+    // Read again, the same card carries the same token and takes the note.
+    const again = ok(await portal()).items as { cardToken: string }[];
+    expect(again.map((item) => item.cardToken)).toEqual([loaded[0]!.cardToken, loaded[2]!.cardToken]);
+    ok(await say("about the last", { ordinal: 1, cardToken: loaded[2]!.cardToken }), 201);
+    expect(await handle.db.select({ ordinal: comments.canvasOrdinal }).from(comments).where(eq(comments.canvasPublicationId, publication.id))).toEqual([{ ordinal: 2 }]);
+  });
+
+  it("makes a card's token from what the client is shown, and nothing it could tell them more by", async () => {
+    await clear();
+    const { shown } = await videos();
+    const s0 = await script();
+    const b = await board();
+    await added([videoCard(shown), { kind: "script_block", ref: { id: s0.scriptId, blockId: "block-1" }, x: 400 }, { kind: "storyboard_frame", ref: { id: b.frameId }, x: 800 }]);
+    await published();
+    const items = ok(await portal()).items;
+    for (const item of items) expect(item.cardToken).toMatch(/^[0-9a-f]{64}$/);
+    // The name of a video can change under a page without the card being another one.
+    await handle.db.update(deliverables).set({ name: "Renamed" }).where(eq(deliverables.id, shown.deliverableId));
+    expect(ok(await portal()).items.map((item: { cardToken: string }) => item.cardToken)).toEqual(items.map((item: { cardToken: string }) => item.cardToken));
   });
 
   it("shares a note on a publication with the client, and answers their resolve with their own", async () => {
@@ -602,7 +644,7 @@ describe("publishing", () => {
     // Which of them read it is not written down, so it stays with them.
     expect(outcome(await as("pm", "PATCH", `/comments/${kept.id}/audience`, { audience: "internal" }))).toEqual([409, "COMMENT_SEEN"]);
 
-    const mine = ok(await as("client", "POST", notes, { body: "mine", ordinal: 1 }), 201).comment;
+    const mine = ok(await as("client", "POST", notes, { body: "mine", ...(await onCard(1)) }), 201).comment;
     await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, first.versionId));
     for (const verb of ["resolve", "reopen"]) {
       const answered = ok(await as("client", "POST", `/comments/${mine.id}/${verb}`));
@@ -655,7 +697,8 @@ describe("publishing", () => {
     const { shown } = await videos();
     await added([videoCard(shown)]);
     const publication = await published();
-    const pinned = (x: number, space: string) => as("client", "POST", `/canvas-publications/${publication.id}/comments`, { body: "here", ordinal: 0, pin: { x, y: 0.5, space } });
+    const card = await onCard(0);
+    const pinned = (x: number, space: string) => as("client", "POST", `/canvas-publications/${publication.id}/comments`, { body: "here", ...card, pin: { x, y: 0.5, space } });
     expect((await pinned(1.5, "item")).statusCode).toBe(400);
     expect((await pinned(-0.1, "item")).statusCode).toBe(400);
     expect((await pinned(1.5, "board")).statusCode).toBe(201);

@@ -42,6 +42,8 @@ const newItemSchema = z
 
 export const CANVAS_ADD_LIMIT = 100;
 export const CANVAS_BATCH_LIMIT = 200;
+/** A card's token is a SHA-256 in hex. */
+export const CANVAS_CARD_TOKEN_LENGTH = 64;
 const unique = (ids: readonly string[]) => new Set(ids).size === ids.length;
 
 export const addCanvasItemsSchema = z.strictObject({ items: z.array(newItemSchema).min(1).max(CANVAS_ADD_LIMIT) });
@@ -95,6 +97,8 @@ export const createCanvasPublicationCommentSchema = z.strictObject({
   body: createVideoCommentSchema.shape.body,
   parentId: createVideoCommentSchema.shape.parentId,
   ordinal: z.number().int().min(0).nullable().optional(),
+  /** A client sends with `ordinal` the `cardToken` of the card as they were shown it. */
+  cardToken: z.string().length(CANVAS_CARD_TOKEN_LENGTH).optional(),
   pin: pin.nullable().optional(),
   visibility: commentVisibilitySchema.optional(),
 });
@@ -141,6 +145,10 @@ export interface CanvasExternalItem {
   readonly width: number;
   readonly height: number;
   readonly view: CanvasExternalView;
+}
+/** A card as the client portal is shown it, where notes are written: a note names one by its place and this token. */
+export interface CanvasPortalItem extends CanvasExternalItem {
+  readonly cardToken: string;
 }
 export interface CanvasExternalEdge {
   readonly from: number;
