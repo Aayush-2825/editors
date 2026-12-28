@@ -16,6 +16,7 @@
     "events:replay": "node --env-file-if-exists=../../.env dist/scripts/events-replay-cli.js"
   },
   "dependencies": {
+    "@repo/authz": "workspace:*",
     "@repo/billing": "workspace:*",
     "@repo/commands": "workspace:*",
     "@repo/db": "workspace:*",
@@ -25,13 +26,16 @@
     "@repo/storage": "workspace:*",
     "bullmq": "^6.7.10",
     "ioredis": "^6.1.0",
-    "nodemailer": "^10.6.1"
+    "nodemailer": "^10.6.1",
+    "pdfkit": "^0.21.0",
+    "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",
     "@types/nodemailer": "^6.4.0 || ^7.0.0",
+    "@types/pdfkit": "^0.17.7",
     "eslint": "^9.39.0",
     "typescript": "^5.8.0",
     "vitest": "^5.1.2"

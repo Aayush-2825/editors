@@ -14,6 +14,8 @@ import {
   projects,
   reviewRequestReviewers,
   reviewRequests,
+  scriptVersions,
+  storyboardVersions,
   tasks,
   users,
   versions,
@@ -22,6 +24,7 @@ import {
 } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { analyzeTestDatabase, app, handle } from "../test/fixtures.js";
+import { inOrder } from "../test/in-order.js";
 import {
   as,
   cookies,
@@ -638,6 +641,56 @@ describe("one lock order (ARCHITECTURE §6.6)", () => {
       const current = (await deliverableRow(w.deliverableId)).currentVersionId;
       expect(current).toBe(v2);
       expect((await versionRow(w.versionId)).deletedAt).not.toBeNull();
+    }
+  });
+});
+
+describe("reconcile over a script, a board and a video at once", () => {
+  const made = (response: Awaited<ReturnType<typeof as>>) => {
+    expect(response.statusCode, response.body).toBe(201);
+    return json(response);
+  };
+
+  /** One open request of each kind, each waiting for both managers. */
+  async function oneOfEach() {
+    const w = await world();
+    const scriptId = made(await as("pm", "POST", "/scripts", { title: "Cold open", projectId: "project-a", visibility: "workspace" })).script.id as string;
+    const scriptVersionId = made(await as("owner", "POST", `/scripts/${scriptId}/versions`, { label: "One" })).version.id as string;
+    const boardId = made(await as("pm", "POST", "/projects/project-a/storyboards", { title: "Cold open" })).storyboard.id as string;
+    made(await as("pm", "POST", `/storyboards/${boardId}/frames`, { caption: "A" }));
+    const boardVersionId = made(await as("owner", "POST", `/storyboards/${boardId}/versions`, { label: "One" })).version.id as string;
+    const ask = async (url: string, rowVersion: number) =>
+      made(await as("owner", "POST", `${url}/review-requests`, { stage: "internal", rule: "all", reviewers: [{ userId: ids.pm }, { userId: ids.pm2 }], expectedRowVersion: rowVersion })).reviewRequest.id as string;
+    const [scriptVersion] = await handle.db.select().from(scriptVersions).where(eq(scriptVersions.id, scriptVersionId));
+    const [boardVersion] = await handle.db.select().from(storyboardVersions).where(eq(storyboardVersions.id, boardVersionId));
+    return {
+      containers: { scripts: scriptId, storyboards: boardId, deliverables: w.deliverableId },
+      requests: {
+        scripts: await ask(`/script-versions/${scriptVersionId}`, scriptVersion!.rowVersion),
+        storyboards: await ask(`/storyboard-versions/${boardVersionId}`, boardVersion!.rowVersion),
+        deliverables: await ask(`/videos/versions/${w.versionId}`, (await versionRow(w.versionId)).rowVersion),
+      },
+    };
+  }
+
+  it.each(["scripts", "storyboards", "deliverables"] as const)("takes its turn with a decision on one of the %s, whichever comes first", { timeout: 60_000 }, async (table) => {
+    for (const demotionFirst of [true, false]) {
+      const { containers, requests } = await oneOfEach();
+      const demote = () => as("owner", "PATCH", "/members/m-pm2/role", { role: "editor" });
+      const approve = () => decide("pm", requests[table]);
+      const held = { table, id: containers[table] };
+      const [demoted, decided] = demotionFirst
+        ? await inOrder(held, demote, approve)
+        : (await inOrder(held, approve, demote)).reverse();
+      await handle.db.update(workspaceMembers).set({ role: "project_manager" }).where(eq(workspaceMembers.id, "m-pm2"));
+      expect(demoted!.statusCode, demoted!.body).toBe(200);
+      expect(decided!.statusCode, decided!.body).toBe(201);
+      for (const requestId of Object.values(requests)) {
+        const seats = await handle.db.select().from(reviewRequestReviewers).where(eq(reviewRequestReviewers.requestId, requestId));
+        expect(seats.find((seat) => seat.userId === ids.pm2)!.state).toBe("ineligible");
+      }
+      // Waiting only for the one who decided, that request is complete.
+      expect((await requestRow(requests[table])).status).toBe("approved");
     }
   });
 });

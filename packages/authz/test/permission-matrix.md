@@ -821,6 +821,175 @@ On a published version, or the team's own beside the live draft.
 | change its audience, version | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | change its audience, live draft | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
 
+### Storyboard: in an assigned project (STORYBOARDS-PLAN §3)
+
+What each role may do with the live board.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Storyboard: reviewed (STORYBOARDS-PLAN §3)
+
+What each role may do with the live board.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | state → 409 HAS_REVIEW_HISTORY | state → 409 HAS_REVIEW_HISTORY | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Storyboard: archived (STORYBOARDS-PLAN §3)
+
+What each role may do with the live board.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | state → 403 FORBIDDEN | state → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Storyboard: only a task in its project (STORYBOARDS-PLAN §3)
+
+What each role may do with the live board.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| export | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| unarchive | state → 403 FORBIDDEN | state → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Storyboard version: internal review open (STORYBOARDS-PLAN §3)
+
+The actor holds a pending seat and did not publish it.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+| request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+
+### Storyboard version: client review open (STORYBOARDS-PLAN §3)
+
+The actor holds a pending seat on the open client-stage request.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+
+### Storyboard version: its publisher, internal review open (STORYBOARDS-PLAN §3)
+
+Staff published it, asked for the review and hold a pending seat.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| amend_reviewers | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| approve | separation_of_duties → 403 FORBIDDEN | separation_of_duties → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+| request_changes | separation_of_duties → 403 FORBIDDEN | separation_of_duties → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN | not_assigned_reviewer → 403 FORBIDDEN |
+
+### Storyboard version: published, no request (STORYBOARDS-PLAN §3)
+
+Staff published it. No internal review has to come first.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| download | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | link_permission → 403 FORBIDDEN |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| request_review_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| cancel_request | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| amend_reviewers | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| approve | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_changes | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Storyboard version: not shown to the client (STORYBOARDS-PLAN §3)
+
+Another version may be; this one is not.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| download | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| resolve | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| set_client_visible | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| set_download_access | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_review_internal | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_review_client | state → 409 INVALID_TRANSITION | state → 409 INVALID_TRANSITION | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| cancel_request | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| amend_reviewers | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| approve | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| request_changes | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
 ### Share links and what they do not open (SCRIPTS-V2 §3)
 
 The guest holds the link named first.
@@ -944,6 +1113,54 @@ D7: a delivered deliverable refuses uploads until reopened.
 | delivered | state → 409 DELIVERABLE_DELIVERED | state → 409 DELIVERABLE_DELIVERED | state → 409 DELIVERABLE_DELIVERED | state → 409 DELIVERABLE_DELIVERED | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
 | archived | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | state → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | delivered, read_only | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
+### Canvas: in an assigned project (CANVAS-MODE-PLAN §5)
+
+What each role may do with the live board.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Canvas: only a task in its project (CANVAS-MODE-PLAN §5)
+
+What each role may do with the live board.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| update | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| publish_version | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| share_link_create | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Canvas publication: current (CANVAS-MODE-PLAN §5)
+
+The one the canvas shows now.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | ✅ | ✅ |
+| resolve | ✅ | ✅ | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN |
+
+### Canvas publication: replaced or withdrawn (CANVAS-MODE-PLAN §5)
+
+The team's history; nobody outside opens it.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_internal | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| comment_client | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| resolve | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
 
 ### request_review_*
 

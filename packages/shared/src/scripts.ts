@@ -11,12 +11,12 @@ import { expectedRowVersionSchema } from "./statuses.js";
 export const SCRIPT_MEMBERS_LIMIT = 50;
 
 /** What a review request is about; `rr_subject_check` ties the columns to it. */
-export const REVIEW_SUBJECT_KINDS = ["version", "script_version"] as const;
+export const REVIEW_SUBJECT_KINDS = ["version", "script_version", "storyboard_version"] as const;
 export type ReviewSubjectKind = (typeof REVIEW_SUBJECT_KINDS)[number];
 
 /** A link's scope as stored. */
-export const STORED_LINK_SCOPES = [...SHARE_LINK_SCOPE_TYPES, "script"] as const;
-export type StoredLinkScope = ShareLinkScopeType | "script";
+export const STORED_LINK_SCOPES = [...SHARE_LINK_SCOPE_TYPES, "script", "storyboard", "canvas"] as const;
+export type StoredLinkScope = ShareLinkScopeType | "script" | "storyboard" | "canvas";
 
 /* A document as blocks: what `script_versions.content` holds. */
 

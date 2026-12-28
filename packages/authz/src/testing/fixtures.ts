@@ -38,6 +38,9 @@ import type {
   ReviewerSeat,
   ScriptFacts,
   ScriptVersionFacts,
+  StoryboardFacts,
+  StoryboardVersionFacts,
+  CanvasPublicationFacts,
   ShareLinkFacts,
   TaskFacts,
   VersionFacts,
@@ -99,6 +102,9 @@ export interface World {
   versions: Mutable<VersionFacts>[];
   scripts: Mutable<ScriptFacts>[];
   scriptVersions: Mutable<ScriptVersionFacts>[];
+  storyboards: Mutable<StoryboardFacts>[];
+  storyboardVersions: Mutable<StoryboardVersionFacts>[];
+  canvasPublications: Mutable<CanvasPublicationFacts>[];
   requests: (Mutable<Omit<ReviewRequestFacts, "reviewers">> & { reviewers: Mutable<ReviewerSeat>[] })[];
   comments: Mutable<CommentFacts>[];
   shareLinks: Mutable<ShareLinkFacts>[];
@@ -206,6 +212,11 @@ export function world(): World {
       // `isMember` is the actor's: `ctxFor` sets it for Tom.
       { id: "s-2", projectId: null, visibility: "restricted", createdById: IDS.pm, isMember: false, isArchived: false, hasHistory: false },
     ],
+    storyboards: [{ id: "b-1", projectId: "p-1", createdById: IDS.editor, isArchived: false, hasHistory: true }],
+    storyboardVersions: [
+      { id: "bv-1", storyboardId: "b-1", publishedById: IDS.editor, reviewStatus: "in_review", isClientVisible: true, clientDownloadEnabled: false },
+    ],
+    canvasPublications: [{ id: "cp-1", projectId: "p-1", isCurrent: true }],
     scriptVersions: [
       {
         id: "sv-1",
@@ -248,6 +259,18 @@ export function world(): World {
         reviewers: [
           { id: "ss-pm", userId: IDS.pm, guestEmail: null, state: "pending" },
           { id: "ss-owner", userId: IDS.owner, guestEmail: null, state: "pending" },
+        ],
+      },
+      {
+        id: "r-b1",
+        versionId: null,
+        storyboardVersionId: "bv-1",
+        stage: "internal",
+        status: "open",
+        requestedBy: IDS.editor,
+        reviewers: [
+          { id: "sb-pm", userId: IDS.pm, guestEmail: null, state: "pending" },
+          { id: "sb-owner", userId: IDS.owner, guestEmail: null, state: "pending" },
         ],
       },
     ],
@@ -312,9 +335,12 @@ export function toContext(actor: PolicyContext["actor"], w: World = world()): Po
     versions: byId(w.versions),
     scripts: byId(w.scripts),
     scriptVersions: byId(w.scriptVersions),
+    storyboards: byId(w.storyboards),
+    storyboardVersions: byId(w.storyboardVersions),
+    canvasPublications: byId(w.canvasPublications),
     reviewRequests: byId(requests),
     openRequestByVersion: new Map(
-      requests.filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId)!, r]),
+      requests.filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId)!, r]),
     ),
     comments: byId(w.comments),
     shareLinks: byId(w.shareLinks),

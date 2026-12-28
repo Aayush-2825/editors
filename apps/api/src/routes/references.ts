@@ -5,6 +5,10 @@
 import { authorize, type ResourceRef } from "@repo/authz";
 import {
   and,
+  comments,
+  storyboardFrames,
+  storyboardImages,
+  storyboards,
   deliverables,
   eq,
   inArray,
@@ -22,10 +26,11 @@ import {
   workspaceResources,
   type ScopedRepository,
 } from "@repo/db";
+import { liveScriptBlocks } from "@repo/domain/script-yjs";
 import { eachScriptBlock, resolveReferencesSchema, scriptBlockText, type Reference, type ReferenceKind, type ReferenceViews, type ResolvedReference, type ScriptBlock } from "@repo/shared";
 import { getQuantizedPresignTtl, isWorkspaceObjectKey, type StorageClient } from "@repo/storage";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
-import { derivedKeyOrNull } from "../lib/derived-keys.js";
+import { derivedKeyOrNull, ownObjectKeyOrNull } from "../lib/derived-keys.js";
 import { durationMsOf } from "../lib/media-wire.js";
 import { requireRequestAuthz, type AuthzDeps } from "../middleware/authz.js";
 
@@ -41,9 +46,19 @@ const idsOf = (refs: readonly Reference[]) => [...new Set(refs.map((ref) => ref.
 const versionIdsOf = (refs: readonly Reference[]) => [...new Set(refs.flatMap((ref) => ref.versionId ?? []))];
 const byId = <Row extends { id: string }>(rows: readonly Row[]) => new Map(rows.map((row) => [row.id, row]));
 
+/** The blocks of a stored document, or none where it cannot be read: one bad row is not the whole answer's. */
+function readable(bytes: Uint8Array | null, base64: string | null) {
+  try {
+    return liveScriptBlocks([bytes, base64 === null ? null : Buffer.from(base64, "base64")]);
+  } catch {
+    return null;
+  }
+}
+
 /** What `view` is asked of: the thing, and the version when one is named. That the two belong together is the loader's. */
-const REFERS_TO: Record<Exclude<ReferenceKind, "library_item">, (ref: Reference) => ResourceRef[]> = {
+const REFERS_TO: Record<Exclude<ReferenceKind, "library_item" | "storyboard_frame">, (ref: Reference) => ResourceRef[]> = {
   task: ({ id }) => [{ kind: "task", id }],
+  comment: ({ id }) => [{ kind: "comment", id }],
   project_file: ({ id }) => [{ kind: "project_file", id }],
   deliverable: ({ id, versionId }) => [{ kind: "deliverable", id }, ...(versionId ? [{ kind: "version" as const, id: versionId }] : [])],
   script: ({ id, versionId }) => [{ kind: "script", id }, ...(versionId ? [{ kind: "script_version" as const, id: versionId }] : [])],
@@ -91,6 +106,37 @@ function loaders(repo: ScopedRepository, storage: StorageClient | undefined): { 
           posterUrl: await signed(isWorkspaceObjectKey(posterKey, repo.workspaceId) ? posterKey : null),
           playable: media === "ready" && proxyKey !== null,
         };
+      };
+    },
+
+    storyboard_frame: async (refs) => {
+      const rows = byId(
+        await repo
+          .select({ id: storyboardFrames.id, storyboardId: storyboardFrames.storyboardId, projectId: storyboards.projectId, shotNumber: storyboardFrames.shotNumber, caption: storyboardFrames.caption, imageKey: storyboardImages.thumbObjectKey })
+          .from(storyboardFrames)
+          .innerJoin(storyboards, eq(storyboards.id, storyboardFrames.storyboardId))
+          .leftJoin(storyboardImages, eq(storyboardImages.id, storyboardFrames.imageId))
+          .where(and(inArray(storyboardFrames.id, idsOf(refs)), isNull(storyboardFrames.deletedAt), isNull(storyboards.deletedAt))),
+      );
+      return async ({ id }) => {
+        const row = rows.get(id);
+        if (!row) return null;
+        const { imageKey, ...frame } = row;
+        return { ...frame, imageUrl: await signed(ownObjectKeyOrNull(imageKey, repo.workspaceId)) };
+      };
+    },
+
+    comment: async (refs) => {
+      const rows = byId(
+        await repo
+          .select({ id: comments.id, plainText: comments.plainText, userName: users.name, guestName: comments.guestName })
+          .from(comments)
+          .leftJoin(users, eq(users.id, comments.authorUserId))
+          .where(and(inArray(comments.id, idsOf(refs)), isNull(comments.deletedAt))),
+      );
+      return ({ id }) => {
+        const row = rows.get(id);
+        return row ? { id, plainText: row.plainText ?? "", authorName: row.userName ?? row.guestName } : null;
       };
     },
 
@@ -153,6 +199,10 @@ function loaders(repo: ScopedRepository, storage: StorageClient | undefined): { 
         .leftJoin(scriptVersions, and(eq(scriptVersions.scriptId, scripts.id), inArray(scriptVersions.id, versionIdsOf(refs))))
         .where(and(inArray(scripts.id, idsOf(refs)), isNull(scripts.deletedAt)));
       // Whole documents: read only when one of their blocks is asked for.
+      // A block with no version is of the script as last saved. Only those who may open it get here.
+      const drafted = idsOf(refs.filter((ref) => ref.blockId !== undefined && ref.versionId === undefined));
+      const states = drafted.length === 0 ? [] : await repo.select({ id: scripts.id, bytes: scripts.yjsStateBin, base64: scripts.yjsState }).from(scripts).where(inArray(scripts.id, drafted));
+      const live = new Map(states.map((row) => [row.id, readable(row.bytes, row.base64)]));
       const inside = versionIdsOf(refs.filter((ref) => ref.blockId !== undefined));
       const documents = inside.length === 0 ? [] : await repo.select({ id: scriptVersions.id, content: scriptVersions.content }).from(scriptVersions).where(inArray(scriptVersions.id, inside));
       const blocks = new Map(documents.map(({ id, content }) => [id, new Map([...eachScriptBlock((content ?? []) as ScriptBlock[])].map((block) => [block.id, block]))]));
@@ -162,10 +212,16 @@ function loaders(repo: ScopedRepository, storage: StorageClient | undefined): { 
         if (!script) return null;
         const version = versionId === undefined ? null : (own.find((row) => row.version?.id === versionId)?.version ?? null);
         if (versionId !== undefined && !version) return null;
-        const block = blockId === undefined ? null : blocks.get(versionId!)?.get(blockId);
-        if (block === undefined) return null;
+        if (blockId !== undefined && versionId === undefined) {
+          const draft = live.get(id)?.get(blockId);
+          if (!draft) return null;
+          const { projectId, title, productionStatus, archivedAt } = script;
+          return { id, projectId, title, productionStatus, isArchived: archivedAt !== null, version, block: draft };
+        }
+        const found = blockId === undefined ? null : blocks.get(versionId!)?.get(blockId);
+        if (found === undefined) return null;
         const { projectId, title, productionStatus, archivedAt } = script;
-        return { id, projectId, title, productionStatus, isArchived: archivedAt !== null, version, block: block && { id: block.id, type: block.type, text: scriptBlockText(block) } };
+        return { id, projectId, title, productionStatus, isArchived: archivedAt !== null, version, block: found && { id: found.id, type: found.type, text: scriptBlockText(found) } };
       };
     },
   };
@@ -178,7 +234,16 @@ export function createReferenceRoutes(deps: ReferenceRoutesDeps): FastifyPluginA
       const { repo } = authz;
       const { refs } = request.body;
       const of = (kind: ReferenceKind) => refs.filter((ref) => ref.kind === kind);
+      // A frame is judged by its board, so the boards of the frames asked for are read first.
+      const frameIds = idsOf(of("storyboard_frame"));
+      const boardOf = new Map(
+        frameIds.length === 0
+          ? []
+          : (await repo.select({ id: storyboardFrames.id, storyboardId: storyboardFrames.storyboardId }).from(storyboardFrames).where(inArray(storyboardFrames.id, frameIds))).map((row) => [row.id, row.storyboardId]),
+      );
       const policy = await authz.load({
+        storyboardIds: [...new Set(boardOf.values())],
+        commentIds: idsOf(of("comment")),
         taskIds: idsOf(of("task")),
         projectFileIds: idsOf(of("project_file")),
         deliverableIds: idsOf(of("deliverable")),
@@ -189,7 +254,11 @@ export function createReferenceRoutes(deps: ReferenceRoutesDeps): FastifyPluginA
       authz.assert(policy, { kind: "workspace", id: repo.workspaceId }, "view_studio");
 
       // The library is the whole team's: there is nothing more to ask of an item than that it exists.
-      const mayView = (ref: Reference) => ref.kind === "library_item" || REFERS_TO[ref.kind](ref).every((resource) => authorize(policy, resource, "view").allow);
+      const mayView = (ref: Reference) => {
+        if (ref.kind === "library_item") return true;
+        const resources: ResourceRef[] = ref.kind === "storyboard_frame" ? [{ kind: "storyboard", id: boardOf.get(ref.id) ?? "" }] : REFERS_TO[ref.kind](ref);
+        return resources.every((resource) => authorize(policy, resource, "view").allow);
+      };
       const allowed = refs.filter(mayView);
       const load = loaders(repo, deps.storage);
       const show = new Map<ReferenceKind, Shown<ReferenceKind>>(

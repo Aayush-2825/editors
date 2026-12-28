@@ -120,3 +120,11 @@ export function assertUnderSessionPrefix(keys: readonly string[], workspaceId: s
     }
   }
 }
+
+/** Where the upload and the renditions of one frame image live. */
+export function buildStoryboardImageKeys(workspaceId: string, storyboardId: string, imageId: string) {
+  const folder = `workspaces/${workspaceId}/storyboards/${storyboardId}/${imageId}`;
+  return { original: `${folder}/original`, display: `${folder}/display.webp`, thumb: `${folder}/thumb.webp` };
+}
+
+export const buildStoryboardExportKey = (workspaceId: string, storyboardId: string, exportId: string) => `workspaces/${workspaceId}/storyboards/${storyboardId}/exports/${exportId}.pdf`;

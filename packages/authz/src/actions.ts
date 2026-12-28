@@ -19,6 +19,7 @@
  * - `manage_upload` finishes or aborts an upload someone else started. Whoever
  *   started it needs only `upload`.
  * - `set_payable_editor` changes who a deliverable's D6 earning goes to (A8).
+ * - `create_storyboard` is asked on a project.
  * - `publish_version` fixes what is written now as a version others can be shown (SCRIPTS-V2 §3).
  * - `convert` makes a project and its tasks out of a script. `export` takes the text out as a file.
  * - `create_script` and `manage_templates` are asked on the workspace; `write_script`,
@@ -109,6 +110,8 @@ export const ACTIONS = [
   "publish_version",
   "convert",
   "export",
+  // Storyboards (STORYBOARDS-PLAN §3).
+  "create_storyboard",
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -128,6 +131,10 @@ export const RESOURCE_KINDS = [
   "deleted_item",
   "script",
   "script_version",
+  "storyboard",
+  "storyboard_version",
+  "canvas",
+  "canvas_publication",
   "own_view",
   "workspace",
 ] as const;
@@ -156,6 +163,7 @@ export const RESOURCE_ACTIONS = {
     "create_closed_task",
     "assign",
     "assign_raw",
+    "create_storyboard",
   ],
   task: ["view", "comment_internal", "update", "delete", "deliver", "reopen", "archive", "assign"],
   deliverable: [
@@ -238,6 +246,38 @@ export const RESOURCE_ACTIONS = {
     "approve",
     "request_changes",
   ],
+  /** The live board. The team's alone, like a script. */
+  storyboard: [
+    "view",
+    "update",
+    "publish_version",
+    "comment_internal",
+    "export",
+    "share_link_create",
+    "archive",
+    "unarchive",
+    "delete",
+  ],
+  storyboard_version: [
+    "view",
+    "download",
+    "comment",
+    "comment_internal",
+    "comment_client",
+    "resolve",
+    "set_client_visible",
+    "set_download_access",
+    "request_review_internal",
+    "request_review_client",
+    "cancel_request",
+    "amend_reviewers",
+    "approve",
+    "request_changes",
+  ],
+  /** The live board of a project (`id` is the project's: there is one a project, or none yet). */
+  canvas: ["view", "update", "publish_version", "comment_internal", "share_link_create"],
+  /** What was published of it: all a client or guest is shown. */
+  canvas_publication: ["view", "comment", "comment_internal", "comment_client", "resolve"],
   /**
    * The caller's own saved view of the lists (`id` is the workspace id). A kind
    * of its own, so that no `_perm` of the workspace grows by it.
@@ -319,7 +359,8 @@ export const DENY_STATUS = {
  * `DELIVERABLE_DELIVERED` is D7's refusal of uploads to a delivered
  * deliverable (thrown by the upload command from A7). `LEDGER_ENTRIES_EXIST`
  * refuses deleting what a permanent ledger row points at (Invariant 14, A8);
- * `SCRIPT_HAS_REVIEW_HISTORY` refuses deleting a script that was reviewed.
+ * `SCRIPT_HAS_REVIEW_HISTORY` refuses deleting a script that was reviewed,
+ * `HAS_REVIEW_HISTORY` a board.
  */
 export const STATE_DENY_CODES = [
   "INVALID_TRANSITION",
@@ -328,6 +369,7 @@ export const STATE_DENY_CODES = [
   "ALREADY_DECIDED",
   "LEDGER_ENTRIES_EXIST",
   "SCRIPT_HAS_REVIEW_HISTORY",
+  "HAS_REVIEW_HISTORY",
 ] as const;
 export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
 

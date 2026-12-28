@@ -7,7 +7,7 @@ import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { GRACE_PERIOD_DAYS, TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import {
+import { canvases, storyboards, storyboardVersions,
   auditLogs,
   clients,
   commentMentions,
@@ -176,6 +176,12 @@ export function scriptWasReviewed(): SQL<boolean> {
     and ${reviewRequests.scriptId} = ${scripts.id})`;
 }
 
+/** The same of the outer `storyboards` row (`HAS_REVIEW_HISTORY`). */
+export function storyboardWasReviewed(): SQL<boolean> {
+  return sql<boolean>`exists (select 1 from ${reviewRequests} where ${reviewRequests.workspaceId} = ${storyboards.workspaceId}
+    and ${reviewRequests.storyboardId} = ${storyboards.id})`;
+}
+
 /** The `script_versions` row was published: a person did it and its content is fixed. Else it is a snapshot. */
 export function publishedScriptVersion(): SQL<boolean> {
   return sql<boolean>`(${scriptVersions.reason} = 'manual' and ${scriptVersions.content} is not null) is true`;
@@ -186,6 +192,13 @@ export function latestShownScriptVersion(): SQL<boolean> {
   return sql<boolean>`(${scriptVersions.isClientVisible} and ${publishedScriptVersion()} and not exists (select 1 from ${scriptVersions} later
     where later.workspace_id = ${scriptVersions.workspaceId} and later.script_id = ${scriptVersions.scriptId} and later.version_number > ${scriptVersions.versionNumber}
     and later.is_client_visible and later.reason = 'manual' and later.content is not null))`;
+}
+
+/** For a query over `storyboard_versions`: the newest version of its board that the client may see. */
+export function latestShownStoryboardVersion(): SQL<boolean> {
+  return sql<boolean>`(${storyboardVersions.isClientVisible} and not exists (select 1 from ${storyboardVersions} later
+    where later.workspace_id = ${storyboardVersions.workspaceId} and later.storyboard_id = ${storyboardVersions.storyboardId}
+    and later.version_number > ${storyboardVersions.versionNumber} and later.is_client_visible))`;
 }
 
 /**
@@ -202,7 +215,11 @@ export function linkTargetIsLive(): SQL {
     where ${deliverables.id} = ${shareLinks.deliverableId}
     and (${deliverables.deletedAt} is not null or not (${inLiveProject(deliverables.projectId)})))
     and not exists (select 1 from ${scripts} where ${scripts.id} = ${shareLinks.scriptId}
-    and (${scripts.deletedAt} is not null or not (${inLiveProject(scripts.projectId)})))`;
+    and (${scripts.deletedAt} is not null or not (${inLiveProject(scripts.projectId)})))
+    and not exists (select 1 from ${storyboards} where ${storyboards.id} = ${shareLinks.storyboardId}
+    and (${storyboards.deletedAt} is not null or not (${inLiveProject(storyboards.projectId)})))
+    and not exists (select 1 from ${canvases} where ${canvases.id} = ${shareLinks.canvasId}
+    and not (${inLiveProject(canvases.projectId)}))`;
 }
 
 /**
@@ -221,12 +238,17 @@ export function deliverableProjectOpenToClient(clientId: string): SQL {
   return projectOpenToClient(deliverables, clientId);
 }
 
+/** The same of the outer `storyboards` row. */
+export function storyboardProjectOpenToClient(clientId: string): SQL {
+  return projectOpenToClient(storyboards, clientId);
+}
+
 /** The same of the outer `scripts` row; one without a project is open to no client. */
 export function scriptProjectOpenToClient(clientId: string): SQL {
   return projectOpenToClient(scripts, clientId);
 }
 
-function projectOpenToClient(of: typeof deliverables | typeof scripts, clientId: string): SQL {
+function projectOpenToClient(of: typeof deliverables | typeof scripts | typeof storyboards, clientId: string): SQL {
   return sql`exists (select 1 from ${projects} where ${projects.workspaceId} = ${of.workspaceId}
     and ${projects.id} = ${of.projectId}
     and ${projects.deletedAt} is null and (${projects.clientId} is null or ${projects.clientId} = ${clientId}))`;
@@ -316,4 +338,15 @@ export const deliveryCredit: SQL<string | null> = sql<string | null>`coalesce(${
 /** The JSON object in `column` has a value under `key`. */
 export function hasField(column: AnyColumn, key: string): SQL {
   return sql`${column} ->> ${key} is not null`;
+}
+
+/** For one update of many rows: each named row's own value, every other row what it holds. */
+export function valuePerRow<T>(id: AnyColumn, column: AnyColumn, values: ReadonlyArray<readonly [string, T]>): SQL<T> {
+  const branches = values.map(([key, value]) => sql`when ${key} then ${value}`);
+  return sql<T>`case ${id} ${sql.join(branches, sql` `)} else ${column} end`;
+}
+
+/** The next `row_version` of every row an update touches. */
+export function oneMore(column: AnyColumn): SQL<number> {
+  return sql<number>`${column} + 1`;
 }

@@ -5,7 +5,7 @@
  * longer see it is told nothing of it.
  */
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, toPerm, type PolicyContext, type PolicyRefs, type ResourceRef, visibleRequestCondition, visibleScriptRequestCondition } from "@repo/authz";
+import { actorUserId, authorize, toPerm, type PolicyContext, type PolicyRefs, type ResourceRef, visibleRequestCondition, visibleScriptRequestCondition, visibleStoryboardRequestCondition } from "@repo/authz";
 import {
   and,
   channels,
@@ -24,6 +24,8 @@ import {
   reviewRequestReviewers,
   reviewRequests,
   scripts,
+  storyboards,
+  storyboardVersions,
   scriptVersions,
   users,
   versions,
@@ -70,8 +72,8 @@ const TARGET_REFS = {
 const isPolicyTarget = (type: string | null): type is keyof typeof TARGET_REFS => type !== null && type in TARGET_REFS;
 
 /**
- * Open requests on a live video or script they may see where this person's own answer is
- * missing: the list and its count. A request is about one of the two, so the query left-joins both.
+ * Open requests on a live video, script or board they may see where this person's own answer is
+ * missing: the list and its count. A request is about one of the three, so the query left-joins them all.
  */
 const waitingFor = (userId: string, scope: PolicyContext) =>
   and(
@@ -82,11 +84,20 @@ const waitingFor = (userId: string, scope: PolicyContext) =>
     or(
       and(visibleRequestCondition(scope), isNull(versions.deletedAt), isNull(deliverables.deletedAt), eq(deliverables.isArchived, false)),
       and(visibleScriptRequestCondition(scope), isNull(scripts.archivedAt)),
+      and(visibleStoryboardRequestCondition(scope), isNull(storyboards.archivedAt)),
     ),
   );
 
 /** What the request asks about: how it is called, where it opens, and what the caller may do there. */
-function subjectOf(row: { videoId: string | null; videoName: string | null; videoNumber: number | null; scriptId: string | null; scriptVersionId: string | null; scriptTitle: string | null; scriptNumber: number | null; projectId: string }, forClient: boolean) {
+function subjectOf(row: { videoId: string | null; videoName: string | null; videoNumber: number | null; scriptId: string | null; scriptVersionId: string | null; scriptTitle: string | null; scriptNumber: number | null; boardId: string | null; boardVersionId: string | null; boardTitle: string | null; boardNumber: number | null; projectId: string }, forClient: boolean) {
+  if (row.boardVersionId !== null) {
+    const version = encodeURIComponent(row.boardVersionId);
+    return {
+      ref: { kind: "storyboard_version", id: row.boardVersionId } as const,
+      title: `${row.boardTitle} v${row.boardNumber}`,
+      linkUrl: forClient ? `/portal/storyboards/${version}` : `/storyboards/${encodeURIComponent(row.boardId!)}?version=${version}`,
+    };
+  }
   if (row.scriptVersionId !== null) {
     const version = encodeURIComponent(row.scriptVersionId);
     return {
@@ -148,6 +159,10 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
         scriptVersionId: scriptVersions.id,
         scriptNumber: scriptVersions.versionNumber,
         scriptTitle: scriptVersions.title,
+        boardId: storyboards.id,
+        boardVersionId: storyboardVersions.id,
+        boardNumber: storyboardVersions.versionNumber,
+        boardTitle: storyboardVersions.title,
         projectId: projects.id,
         projectName: projects.name,
         cursorKey: keys.key,
@@ -159,6 +174,8 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
       .leftJoin(deliverables, eq(deliverables.id, versions.deliverableId))
       .leftJoin(scriptVersions, eq(scriptVersions.id, reviewRequests.scriptVersionId))
       .leftJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
+      .leftJoin(storyboardVersions, eq(storyboardVersions.id, reviewRequests.storyboardVersionId))
+      .leftJoin(storyboards, eq(storyboards.id, storyboardVersions.storyboardId))
       .where(and(waitingFor(userId, scope), keys.after))
       .orderBy(...keys.orderBy)
       .limit(keys.fetch);
@@ -168,6 +185,7 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
         requestIds: items.map((row) => row.id),
         versionIds: items.flatMap((row) => row.videoId ?? []),
         scriptVersionIds: items.flatMap((row) => row.scriptVersionId ?? []),
+        storyboardVersionIds: items.flatMap((row) => row.boardVersionId ?? []),
       }),
       namesOf(repo, items.map((row) => row.requestedBy)),
     ]);
@@ -291,6 +309,8 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
         .leftJoin(deliverables, eq(deliverables.id, versions.deliverableId))
         .leftJoin(scriptVersions, eq(scriptVersions.id, reviewRequests.scriptVersionId))
         .leftJoin(scripts, eq(scripts.id, scriptVersions.scriptId))
+        .leftJoin(storyboardVersions, eq(storyboardVersions.id, reviewRequests.storyboardVersionId))
+        .leftJoin(storyboards, eq(storyboards.id, storyboardVersions.storyboardId))
         .where(waitingFor(userId, scope));
       return { counts: { needs_review: waiting!.requests, ...told! } };
     });

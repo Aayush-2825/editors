@@ -3,16 +3,18 @@ import { eq, reviewRequests, type ScopedRepository } from "@repo/db";
 import { ReviewNotFoundError } from "./errors.js";
 import type { VideoReviewChain } from "./lock.js";
 import { scriptSubject, type ScriptReviewChain } from "./script-subject.js";
+import { storyboardSubject, type StoryboardReviewChain } from "./storyboard-subject.js";
 import type { SubjectAdapter } from "./subject.js";
 import { videoSubject } from "./video-subject.js";
 
-export type ReviewChain = VideoReviewChain | ScriptReviewChain;
+export type ReviewChain = VideoReviewChain | ScriptReviewChain | StoryboardReviewChain;
 export type SubjectKind = ReviewChain["kind"];
 export type ChainOf<Kind extends SubjectKind> = Extract<ReviewChain, { readonly kind: Kind }>;
 
 const SUBJECTS: { readonly [Kind in SubjectKind]: SubjectAdapter<ChainOf<Kind>> } = {
   version: videoSubject,
   script_version: scriptSubject,
+  storyboard_version: storyboardSubject,
 };
 
 /** The adapter of this chain's kind. The compiler cannot tie the two together, so it is said here and nowhere else. */

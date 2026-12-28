@@ -120,7 +120,7 @@ describe("routes", () => {
     expect(typesForQueue(REALTIME_ACCESS_QUEUE)).toEqual(["workspace.status_changed", "member.access_changed"]);
     expect(typesForQueue(EMAIL_QUEUE)).toEqual([
       "review.requested", "delivery.sent_to_client", "deliverable.delivered", "review.completed", "review.reviewers_amended", "workspace.storage_level_raised",
-      "task.assigned", "comment.created", "comment.mentioned", "chat.message_created", "billing.grace_reminder",
+      "task.assigned", "comment.created", "comment.mentioned", "chat.message_created", "billing.grace_reminder", "canvas.published",
     ]);
   });
 

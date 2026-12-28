@@ -17,6 +17,8 @@ import {
   projects,
   scripts,
   shareLinks,
+  storyboards,
+  canvases,
   users,
   type ScopedRepository,
 } from "@repo/db";
@@ -36,14 +38,16 @@ export async function registryFacts(repo: ScopedRepository, links: readonly Shar
   const ids = links.map((link) => link.id);
   const [scopes, guests, undelivered] = [
     await repo
-      .select({ id: shareLinks.id, videoName: deliverables.name, scriptTitle: scripts.title, projectId: projects.id, projectName: projects.name, createdBy: users.name })
+      .select({ id: shareLinks.id, videoName: deliverables.name, scriptTitle: scripts.title, storyboardTitle: storyboards.title, canvasProjectId: canvases.projectId, projectId: projects.id, projectName: projects.name, createdBy: users.name })
       .from(shareLinks)
       .leftJoin(deliverables, eq(deliverables.id, shareLinks.deliverableId))
       .leftJoin(scripts, eq(scripts.id, shareLinks.scriptId))
-      // A link to one video need not name its project, and one to a script never does.
+      .leftJoin(storyboards, eq(storyboards.id, shareLinks.storyboardId))
+      .leftJoin(canvases, eq(canvases.id, shareLinks.canvasId))
+      // A link to one video need not name its project, and one to a script, a board or a canvas never does.
       .leftJoin(
         projects,
-        or(eq(projects.id, shareLinks.projectId), and(isNull(shareLinks.projectId), or(eq(projects.id, deliverables.projectId), eq(projects.id, scripts.projectId)))),
+        or(eq(projects.id, shareLinks.projectId), and(isNull(shareLinks.projectId), or(eq(projects.id, deliverables.projectId), eq(projects.id, scripts.projectId), eq(projects.id, storyboards.projectId), eq(projects.id, canvases.projectId)))),
       )
       .leftJoin(users, eq(users.id, shareLinks.createdById))
       .where(inArray(shareLinks.id, ids)),
@@ -72,7 +76,7 @@ export async function registryFacts(repo: ScopedRepository, links: readonly Shar
           label: link.label,
           target: {
             type: link.scopeType,
-            name: { deliverable: scope?.videoName ?? null, folder: link.folderName, project: projectName, script: scope?.scriptTitle ?? null }[link.scopeType],
+            name: { deliverable: scope?.videoName ?? null, folder: link.folderName, project: projectName, script: scope?.scriptTitle ?? null, storyboard: scope?.storyboardTitle ?? null, canvas: projectName }[link.scopeType],
             projectId: scope?.projectId ?? null,
             projectName,
           },

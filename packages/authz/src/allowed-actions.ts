@@ -18,7 +18,8 @@ export interface AllowedActions<A extends string> {
 /** Actions left out of `_perm`: the `_perm` of a project, a task, a version and the workspace are frozen answers (#67, #73). */
 const UNLISTED: { readonly [K in ResourceKind]?: readonly ResourceAction<K>[] } = {
   // Allowed exactly when `assign` is, which the web app reads in its place.
-  project: ["assign_raw"],
+  // `create_storyboard` is answered by the list of a project's boards.
+  project: ["assign_raw", "create_storyboard"],
   task: ["comment_internal"],
   // Allowed exactly when `request_review_client` and `set_client_visible` both are.
   version: ["send_to_client"],

@@ -41,7 +41,7 @@ const reviewRef = {
   deliverableId: nullableId,
   versionId: nullableId,
   taskId: nullableId,
-  subject: z.strictObject({ kind: z.enum(["script_version"]), containerId: id, versionId: id }).optional(),
+  subject: z.strictObject({ kind: z.enum(["script_version", "storyboard_version"]), containerId: id, versionId: id }).optional(),
 };
 
 /** What a review event is about is named once: a video by its two ids, anything else by `subject`. */
@@ -137,6 +137,25 @@ export const EVENT_CATALOGUE = {
   "project_file.preview_requested": {
     aggregateType: "project_file",
     payload: z.strictObject({ workspaceId: id, projectFileId: id }),
+  },
+  /** An upload is in place: the worker reads it and makes its renditions. */
+  "storyboard.image_uploaded": {
+    aggregateType: "storyboard",
+    payload: z.strictObject({ workspaceId: id, imageId: id }),
+  },
+  "storyboard.export_requested": {
+    aggregateType: "storyboard",
+    payload: z.strictObject({ workspaceId: id, exportId: id }),
+  },
+  /** Cards or arrows of a board changed; ids only. */
+  "canvas.changed": {
+    aggregateType: "project",
+    payload: z.strictObject({ projectId: id, canvasId: id }),
+  },
+  "canvas.published": {
+    aggregateType: "project",
+    /** `tellClient` when the manager ticked it: only then is anyone written to. */
+    payload: z.strictObject({ projectId: id, canvasId: id, publicationId: id, number: z.number().int().positive(), tellClient: z.boolean().optional() }),
   },
   "version.ready": {
     aggregateType: "version",
@@ -243,6 +262,16 @@ export const EVENT_CATALOGUE = {
       scriptId: id,
       versionId: id,
       projectId: nullableId,
+      versionNumber: z.number().int().positive(),
+      supersededRequestIds: z.array(id),
+    }),
+  },
+  "storyboard.version_published": {
+    aggregateType: "storyboard_version",
+    payload: z.strictObject({
+      storyboardId: id,
+      versionId: id,
+      projectId: id,
       versionNumber: z.number().int().positive(),
       supersededRequestIds: z.array(id),
     }),

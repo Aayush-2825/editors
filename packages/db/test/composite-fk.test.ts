@@ -24,6 +24,7 @@ const GLOBAL_USER = "points at the global users table, which has no workspace_id
 const TREE_ORIGIN = "where a deleted row hung; that parent may be purged first, so no key";
 const DELETION = "groups the rows of one delete; not a row";
 const OUTBOX_EVENT = "an outbox event id; consumer records outlive pruned events, so no key";
+const PUBLISHED_COPY = "a published version keeps the link as it was; no reader trusts it without authorizing again";
 const BLOCK = "a block inside a script's document, which is not a row";
 
 /** `*_id` columns that deliberately have no composite key. */
@@ -39,6 +40,11 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "channels.created_by_id": GLOBAL_USER,
   "comment_mentions.user_id": GLOBAL_USER,
   "comments.author_user_id": GLOBAL_USER,
+  "canvas_items.created_by_id": GLOBAL_USER,
+  "canvas_items.script_block_id": BLOCK,
+  "canvas_publication_items.script_block_id": BLOCK,
+  "canvas_publications.published_by_id": GLOBAL_USER,
+  "canvases.created_by_id": GLOBAL_USER,
   "comments.script_block_id": BLOCK,
   "consent_records.user_id": GLOBAL_USER,
   "dashboard_layouts.user_id": GLOBAL_USER,
@@ -92,6 +98,15 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "sessions.user_id": GLOBAL_USER,
   "sessions.active_organization_id": "session preference; membership is re-checked per request",
   "share_links.created_by_id": GLOBAL_USER,
+  "storyboard_exports.requested_by_id": GLOBAL_USER,
+  "storyboard_frames.script_block_id": BLOCK,
+  "storyboard_images.uploaded_by_id": GLOBAL_USER,
+  "storyboard_version_frames.deliverable_id": PUBLISHED_COPY,
+  "storyboard_version_frames.script_block_id": BLOCK,
+  "storyboard_version_frames.script_id": PUBLISHED_COPY,
+  "storyboard_version_frames.task_id": PUBLISHED_COPY,
+  "storyboard_versions.published_by_id": GLOBAL_USER,
+  "storyboards.created_by_id": GLOBAL_USER,
   "share_links.token_key_id": "name of a signing key in the environment, never the key",
   "studio_guides.author_user_id": GLOBAL_USER,
   "tasks.assignee_id": GLOBAL_USER,
@@ -118,6 +133,7 @@ const EXEMPT_COLUMNS: Record<string, string> = {
  * and are checked here by name instead of by the schema snapshot.
  */
 const SET_NULL_COLUMN_FKS: Record<string, string> = {
+  comments_ws_canvas_item_fk: "canvas_item_id",
   deliverables_ws_task_fk: "task_id",
   invitations_ws_client_fk: "client_id",
   project_files_ws_task_fk: "task_id",
@@ -125,11 +141,19 @@ const SET_NULL_COLUMN_FKS: Record<string, string> = {
   script_approvals_ws_version_fk: "version_id",
   scripts_ws_converted_project_fk: "converted_project_id",
   scripts_ws_project_fk: "project_id",
+  storyboard_frames_ws_deliverable_fk: "deliverable_id",
+  storyboard_frames_ws_script_fk: "script_id",
+  storyboard_frames_ws_task_fk: "task_id",
+  storyboards_ws_deliverable_fk: "deliverable_id",
   workspace_members_ws_client_fk: "client_id",
 };
 
 /** Tables created from A4 on: text ids must hold a UUID string (D18). */
 const D18_TABLES = [
+  "canvas_edges",
+  "canvas_items",
+  "canvas_publications",
+  "canvases",
   "project_containers",
   "raw_assignments",
   "raw_folders",
@@ -142,6 +166,11 @@ const D18_TABLES = [
   "review_request_reviewers",
   "review_requests",
   "script_templates",
+  "storyboard_exports",
+  "storyboard_frames",
+  "storyboard_images",
+  "storyboard_versions",
+  "storyboards",
   "upload_sessions",
 ];
 
@@ -222,10 +251,10 @@ describe("composite tenant foreign keys", () => {
     }
   });
 
-  it("keeps the deferred current-version key", async () => {
+  it.each(["deliverables_current_version_fk", "storyboards_current_version_fk", "canvases_current_publication_fk"])("keeps the deferred current-version key %s", async (name) => {
     const [row] = await query<{ def: string }>(
-      `select pg_get_constraintdef(oid) as def from pg_constraint
-       where conname = 'deliverables_current_version_fk'`,
+      `select pg_get_constraintdef(oid) as def from pg_constraint where conname = $1`,
+      [name],
     );
     expect(row?.def).toContain("DEFERRABLE INITIALLY DEFERRED");
   });

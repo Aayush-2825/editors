@@ -16,6 +16,8 @@ import {
   scripts,
   scriptVersions,
   shareLinks,
+  storyboards,
+  storyboardVersions,
   versions,
   workspaceMembers,
   type ScopedRepository,
@@ -25,7 +27,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { RESOURCE_ACTIONS, type ResourceRef } from "../src/actions.js";
 import type { Actor } from "../src/actor.js";
 import { authorize } from "../src/authorize.js";
-import { loadActor, loadGuestActor, loadPolicyContext, scriptViewCondition, visibleScriptRequestCondition, type PolicyRefs } from "../src/load/index.js";
+import { loadActor, loadGuestActor, clientStoryboardVersionCondition, loadPolicyContext, scriptViewCondition, storyboardViewCondition, visibleStoryboardRequestCondition, visibleScriptRequestCondition, type PolicyRefs } from "../src/load/index.js";
 import { IDS, WS, ctxFor } from "../src/testing/fixtures.js";
 import { seedDatabase, seededWorld, UUID } from "./db/seed.js";
 
@@ -48,7 +50,9 @@ const EVERYTHING: PolicyRefs = {
   taskIds: ["t-1", "t-2"],
   deliverableIds: ["d-1", "d-2", "d-3"],
   versionIds: ["v-1", "v-2", "v-3"],
-  requestIds: [UUID.request, UUID.scriptRequest],
+  requestIds: [UUID.request, UUID.scriptRequest, UUID.boardRequest],
+  storyboardIds: [UUID.board],
+  storyboardVersionIds: [UUID.boardVersion],
   shareLinkIds: ["l-1", "l-s"],
   commentIds: ["c-internal", "c-client", "cs-draft", "cs-client"],
   scriptIds: ["s-1", "s-2"],
@@ -70,6 +74,8 @@ const RESOURCES: ResourceRef[] = (
     ["member", EVERYTHING.memberIds],
     ["script", EVERYTHING.scriptIds],
     ["script_version", EVERYTHING.scriptVersionIds],
+    ["storyboard", EVERYTHING.storyboardIds],
+    ["storyboard_version", EVERYTHING.storyboardVersionIds],
     ["workspace", [WS]],
   ] as const
 ).flatMap(([kind, ids]) => ids!.map((id) => ({ kind, id })));
@@ -114,6 +120,8 @@ describe("loaded contexts decide like the rule fixtures", () => {
     const expected = ctxFor(actor, (w) => {
       const seeded = seededWorld();
       w.requests = seeded.requests;
+      w.storyboards = seeded.storyboards;
+      w.storyboardVersions = seeded.storyboardVersions;
       w.members = seeded.members;
     });
     const mismatches: string[] = [];
@@ -143,6 +151,9 @@ describe("loaded contexts decide like the rule fixtures", () => {
       [{ commentIds: ["cs-client"] }, { kind: "comment", id: "cs-client" }],
       [{ commentIds: ["cs-draft"] }, { kind: "comment", id: "cs-draft" }],
       [{ shareLinkIds: ["l-s"] }, { kind: "share_link", id: "l-s" }],
+      [{ storyboardIds: [UUID.board] }, { kind: "storyboard", id: UUID.board }],
+      [{ storyboardVersionIds: [UUID.boardVersion] }, { kind: "storyboard_version", id: UUID.boardVersion }],
+      [{ requestIds: [UUID.boardRequest] }, { kind: "review_request", id: UUID.boardRequest }],
     ] as const) {
       expect(await decide(actor, ref, refs), ref.kind).toEqual({ allow: true });
     }
@@ -448,6 +459,54 @@ describe("a list of script reviews holds exactly what `view` allows (`visibleScr
   });
 });
 
+describe("the board list filters agree with authorize", () => {
+  const profiles = [IDS.owner, IDS.pm, IDS.editor, IDS.otherEditor, IDS.scriptwriter, IDS.client];
+  const found = async (condition: ReturnType<typeof storyboardViewCondition>) =>
+    (await repo.select({ id: storyboards.id }).from(storyboards).innerJoin(storyboardVersions, eq(storyboardVersions.storyboardId, storyboards.id)).where(condition)).length;
+
+  it.each(profiles)("%s", async (userId) => {
+    const actor = await actorOf(userId);
+    const ctx = await loadPolicyContext(repo, actor, { storyboardIds: [UUID.board], storyboardVersionIds: [UUID.boardVersion], requestIds: [UUID.boardRequest] });
+    const sees = (kind: "storyboard" | "storyboard_version", id: string) => (authorize(ctx, { kind, id }, "view").allow ? 1 : 0);
+    if (actor.kind === "client") {
+      expect(await found(storyboardViewCondition(ctx))).toBe(0);
+      expect(await found(clientStoryboardVersionCondition(ctx))).toBe(sees("storyboard_version", UUID.boardVersion));
+    } else {
+      expect(await found(storyboardViewCondition(ctx))).toBe(sees("storyboard", UUID.board));
+    }
+    const requests = await repo
+      .select({ id: reviewRequests.id })
+      .from(reviewRequests)
+      .innerJoin(storyboardVersions, eq(storyboardVersions.id, reviewRequests.storyboardVersionId))
+      .innerJoin(storyboards, eq(storyboards.id, storyboardVersions.storyboardId))
+      .where(visibleStoryboardRequestCondition(ctx));
+    const sawRequest = authorize(ctx, { kind: "review_request", id: UUID.boardRequest }, "view").allow;
+    expect(requests.length).toBe(sawRequest ? 1 : 0);
+  });
+
+  it("drops a deleted board, and a hidden or archived one for a client", async () => {
+    const reader = async () => {
+      const [staff, client] = [await actorOf(IDS.pm), await actorOf(IDS.client)];
+      const refs = { storyboardVersionIds: [UUID.boardVersion] };
+      return [
+        await found(storyboardViewCondition(await loadPolicyContext(repo, staff, refs))),
+        await found(clientStoryboardVersionCondition(await loadPolicyContext(repo, client, refs))),
+      ];
+    };
+    const board = (set: Partial<typeof storyboards.$inferInsert>) => seed.update(storyboards).set(set).where(eq(storyboards.id, UUID.board));
+    const version = (isClientVisible: boolean) => seed.update(storyboardVersions).set({ isClientVisible }).where(eq(storyboardVersions.id, UUID.boardVersion));
+    expect(await reader()).toEqual([1, 1]);
+    await version(false);
+    expect(await reader()).toEqual([1, 0]);
+    await version(true);
+    await board({ archivedAt: new Date() });
+    expect(await reader()).toEqual([1, 0]);
+    await board({ archivedAt: null, deletedAt: new Date() });
+    expect(await reader()).toEqual([0, 0]);
+    await board({ deletedAt: null });
+  });
+});
+
 describe("changes are picked up", () => {
   it("expired and revoked links give a guest nothing", async () => {
     const version = { kind: "version", id: "v-1" } as const;
@@ -481,7 +540,7 @@ describe("changes are picked up", () => {
       const ref = { kind: "comment", id: "c-task" } as const;
       const ctx = await loadPolicyContext(repo, await actorOf(IDS.pm), { commentIds: ["c-task", "c-client"] });
       expect(ctx.comments.get("c-task")).toEqual({
-        id: "c-task", versionId: null, taskId: "t-1", scriptId: null, scriptVersionId: null, audience: "internal", authorUserId: IDS.pm, guestIdentityId: null, deleted: false,
+        id: "c-task", versionId: null, taskId: "t-1", scriptId: null, storyboardId: null, storyboardVersionId: null, scriptVersionId: null, audience: "internal", authorUserId: IDS.pm, guestIdentityId: null, deleted: false, canvasProjectId: null, canvasPublicationId: null,
       });
       expect(ctx.comments.get("c-client")).toMatchObject({ versionId: "v-1", taskId: null });
       expect([...ctx.versions.keys()]).toEqual(["v-1"]);

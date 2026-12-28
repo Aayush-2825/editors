@@ -1,9 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { Database } from "../client.js";
-import { deliverables, projectFileMedia, projectFiles, projects, versions, workspaceResources } from "../schema/tables.js";
+import { deliverables, projectFileMedia, projectFiles, projects, storyboardImages, storyboards, versions, workspaceResources } from "../schema/tables.js";
 
 export interface StorageUsage {
-  /** Originals, library resources and project files; deleted ones too, until they are purged. */
+  /** Originals, library resources, project files and frame images; deleted ones too, until they are purged. */
   readonly billedBytes: number;
   /** The part of `billedBytes` that is deleted and waits for its purge. */
   readonly deletedBytes: number;
@@ -47,6 +47,12 @@ export async function sumBilledStorage(
          WHERE ${inWorkspace(sql`f.workspace_id`)}
         UNION ALL
         SELECT workspace_id, size_bytes, true, false FROM ${projectFileMedia} WHERE ${inWorkspace(sql`workspace_id`)}
+        UNION ALL
+        SELECT i.workspace_id, i.size_bytes, false, (b.deleted_at IS NOT NULL OR p.deleted_at IS NOT NULL)
+          FROM ${storyboardImages} i
+          JOIN ${storyboards} b ON b.id = i.storyboard_id
+          JOIN ${projects} p ON p.id = b.project_id
+         WHERE ${inWorkspace(sql`i.workspace_id`)}
       ) AS stored
      GROUP BY workspace_id`);
   return rows.map((row) => ({

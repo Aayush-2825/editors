@@ -4,6 +4,8 @@
  * Counted at the connection pool, so nothing can slip past the repository.
  */
 import {
+  canvases,
+  canvasPublications,
   comments,
   createRepository,
   deliverables,
@@ -14,6 +16,8 @@ import {
   scripts,
   scriptVersions,
   shareLinks,
+  storyboards,
+  storyboardVersions,
   tasks,
   versions,
   videoAnnotations,
@@ -252,6 +256,43 @@ describe("constant query count", () => {
     ] as const) {
       expect([name, await load(1, refs), await load(PAGE, refs)]).toEqual([name, expected, expected]);
     }
+  });
+
+  it("boards and their versions cost the same for one as for fifty", async () => {
+    const storyboardIds = Array.from({ length: PAGE }, (_, n) => uuid(4, n));
+    const versionIds = storyboardIds.map((_, n) => uuid(5, n));
+    const seed = createRepository(database.migrator.db).systemScope(WS, "test fixtures");
+    await seed.insert(storyboards).values(storyboardIds.map((id) => ({ id, projectId: "p-1", title: "B" })));
+    await seed.insert(storyboardVersions).values(
+      storyboardIds.map((storyboardId, n) => ({ id: versionIds[n]!, storyboardId, versionNumber: 1, title: "B", aspectRatio: "16:9" as const, label: "v1", publishedById: IDS.pm })),
+    );
+    const actor = (await loadActor(repo, { userId: IDS.pm }))!;
+    for (const [name, refs, expected] of [
+      ["boards", (n: number) => ({ storyboardIds: storyboardIds.slice(0, n) }), 2],
+      ["versions", (n: number) => ({ storyboardVersionIds: versionIds.slice(0, n) }), 3],
+    ] as const) {
+      const load = async (size: number) => (await counted(() => loadPolicyContext(repo, actor, refs(size)))).queries;
+      expect([name, await load(1), await load(PAGE)]).toEqual([name, expected, expected]);
+    }
+  });
+
+  it("canvases and their publications cost the same for one as for fifty", async () => {
+    const seed = createRepository(database.migrator.db).systemScope(WS, "test fixtures");
+    const canvasId = uuid(6, 0);
+    const publicationIds = Array.from({ length: PAGE }, (_, n) => uuid(7, n));
+    await seed.insert(canvases).values({ id: canvasId, projectId: "p-1" });
+    await seed.insert(canvasPublications).values(
+      publicationIds.map((id, n) => ({ id, projectId: "p-1", canvasId, number: n + 1, publishedById: IDS.pm })),
+    );
+    const actor = (await loadActor(repo, { userId: IDS.pm }))!;
+    const load = async (size: number) => {
+      const { result, queries } = await counted(() => loadPolicyContext(repo, actor, { canvasIds: ["p-1"], canvasPublicationIds: publicationIds.slice(0, size) }));
+      expect(result.canvasPublications.size).toBe(size);
+      return queries;
+    };
+    const one = await load(1);
+    expect(one).toBeGreaterThan(0);
+    expect(await load(PAGE)).toBe(one);
   });
 
   it("stays within six when every kind of ref is asked for at once", async () => {

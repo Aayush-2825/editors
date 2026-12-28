@@ -22,6 +22,9 @@ import type { Target } from "./target.js";
  * - A script is seen by who its own `visibility` names (SCRIPTS-V2 §3). A client or
  *   guest sees only its published, client-visible versions, never the script: every
  *   other answer is `not_found`, so none tells that there is one.
+ * - A board is for the people of its project; a task there does not open it. A
+ *   client or guest sees only its published, client-visible versions (§3), and
+ *   every other answer is `not_found` for them too.
  */
 export function visibility(ctx: PolicyContext, target: Target): Decision {
   const { actor } = ctx;
@@ -79,6 +82,9 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
   }
   if (isManager(actor) || ctx.memberProjectIds === null) return ALLOW;
   if (target.script) return seesScript(ctx, actor, target.script) ? ALLOW : deny("not_found");
+  // A board is a picture of the whole project: a task there does not open it.
+  if (target.canvas) return ctx.memberProjectIds.has(target.project?.id ?? "") ? ALLOW : deny("not_found");
+  if (target.storyboard) return ctx.memberProjectIds.has(target.storyboard.projectId) ? ALLOW : deny("not_found");
   if (target.raw) {
     const { projectId, assigned } = target.raw;
     if (ctx.memberProjectIds.has(projectId)) return ALLOW;
@@ -117,6 +123,18 @@ function outsideScriptVisibility({ ref, script, scriptVersion, request, comment 
   return shown ? ALLOW : deny("not_found");
 }
 
+/** The same of a board: a published, client-visible version of one that is on the table. */
+function outsideStoryboardVisibility({ ref, storyboard, storyboardVersion, request, comment }: Target): Decision {
+  const shown =
+    storyboard !== undefined &&
+    !storyboard.isArchived &&
+    storyboardVersion !== undefined &&
+    storyboardVersion.isClientVisible &&
+    (ref.kind !== "review_request" || request?.stage === "client") &&
+    (comment === undefined || comment.audience === "client");
+  return shown ? ALLOW : deny("not_found");
+}
+
 /**
  * An editor or scriptwriter assigned a task, without project membership,
  * sees that task's project (the project itself, not its other content), the
@@ -141,6 +159,18 @@ function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target
   if (target.raw) return deny("not_found");
   if (kind === "task" || kind === "payout_request" || kind === "share_link" || kind === "member") {
     return deny("visibility");
+  }
+  if (target.canvas) {
+    const { project } = target;
+    const granted = project !== undefined && (ctx.memberProjectIds?.has(project.id) ?? false);
+    if (!granted || (project.clientId !== null && project.clientId !== actor.clientId)) return deny("not_found");
+    return outsideCanvasVisibility(target);
+  }
+  if (target.storyboard) {
+    const { project } = target;
+    const granted = project !== undefined && (ctx.memberProjectIds?.has(project.id) ?? false);
+    if (!granted || (project.clientId !== null && project.clientId !== actor.clientId)) return deny("not_found");
+    return outsideStoryboardVisibility(target);
   }
   if (target.script) {
     const { project } = target;
@@ -167,14 +197,28 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
   if (kind === "task" || kind === "payout_request" || kind === "member") return deny("visibility");
   if (kind === "project_container" || target.raw) return deny("not_found");
   if (kind === "share_link") return target.shareLink?.id === link.id ? ALLOW : deny("not_found");
+  if (target.canvas) {
+    return link.scopeType === "canvas" && link.canvasProjectId === target.project?.id ? outsideCanvasVisibility(target) : deny("not_found");
+  }
   if (target.script) {
     return link.scopeType === "script" && link.scriptId === target.script.id ? outsideScriptVisibility(target) : deny("not_found");
+  }
+  if (target.storyboard) {
+    return link.scopeType === "storyboard" && link.storyboardId === target.storyboard.id ? outsideStoryboardVisibility(target) : deny("not_found");
   }
   if (kind === "project") {
     return target.project && link.projectId === target.project.id ? ALLOW : deny("visibility");
   }
   if (!target.deliverable || !inLinkScope(link, target.deliverable)) return deny("visibility");
+  // Of a video on a canvas, the version that was published and no other.
+  if (link.scopeType === "canvas" && target.version && !link.canvasItems?.has(target.version.id)) return deny("visibility");
   return clientContentVisibility(target);
+}
+
+/** Outside the team there is only the publication the canvas shows now, and never the live board. */
+function outsideCanvasVisibility({ canvasPublication, comment }: Target): Decision {
+  const shown = canvasPublication?.isCurrent === true && (comment === undefined || comment.audience === "client");
+  return shown ? ALLOW : deny("not_found");
 }
 
 /** The client-visible slice of a deliverable, version, request or comment. */
@@ -195,7 +239,7 @@ function clientContentVisibility(target: Target): Decision {
 
 /** Is a deliverable inside a share link's scope (deliverable, folder or project)? */
 export function inLinkScope(
-  link: Pick<ShareLinkFacts, "scopeType" | "deliverableId" | "projectId" | "folderName">,
+  link: Pick<ShareLinkFacts, "scopeType" | "deliverableId" | "projectId" | "folderName" | "canvasItems">,
   deliverable: Pick<DeliverableFacts, "id" | "projectId" | "folderName">,
 ): boolean {
   switch (link.scopeType) {
@@ -205,8 +249,12 @@ export function inLinkScope(
       return link.projectId === deliverable.projectId;
     case "folder":
       return link.projectId === deliverable.projectId && link.folderName === deliverable.folderName;
-    // A script's link opens that script and no video.
+    // A script's or board's link opens that one and no video.
     case "script":
+    case "storyboard":
       return false;
+    // What the current publication shows, and nothing else of the project.
+    case "canvas":
+      return link.canvasItems?.has(deliverable.id) ?? false;
   }
 }

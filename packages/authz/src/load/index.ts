@@ -5,6 +5,9 @@ export { loadPolicyContext, type PolicyRefs } from "./context.js";
 export {
   clientDeliverableCondition,
   clientScriptVersionCondition,
+  clientStoryboardVersionCondition,
+  storyboardViewCondition,
+  visibleStoryboardRequestCondition,
   hasPlaceInTree,
   placedProjectCondition,
   scriptViewCondition,

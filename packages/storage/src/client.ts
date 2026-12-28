@@ -132,6 +132,8 @@ export interface StorageClient {
     body: Buffer | string,
     contentType: string,
   ): Promise<void>;
+  /** One PUT of exactly this many bytes of this type, good for 15 minutes. */
+  presignPutObject(objectKey: string, contentType: string, contentLength: number): Promise<string>;
   headObject(objectKey: string): Promise<{ contentLength: number }>;
   deleteObjects(keys: readonly string[]): Promise<void>;
   /** Lists every object under `prefix`, following continuation tokens. */
@@ -403,6 +405,14 @@ export function createStorageClient(config: StorageConfig): StorageClient {
         typeof life === "number"
           ? { expiresIn: Math.min(MAX_PRESIGN_SECONDS, Math.max(60, life)) }
           : { expiresIn: Math.min(MAX_PRESIGN_SECONDS, life.expiresIn), signingDate: life.signingDate },
+      );
+    },
+
+    async presignPutObject(objectKey, contentType, contentLength) {
+      return getSignedUrl(
+        s3,
+        new PutObjectCommand({ Bucket: config.bucket, Key: objectKey, ContentType: contentType, ContentLength: contentLength }),
+        { expiresIn: MAX_PRESIGN_SECONDS, signableHeaders: new Set(["content-type", "content-length"]) },
       );
     },
 

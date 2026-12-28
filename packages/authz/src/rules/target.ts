@@ -1,5 +1,6 @@
 import type { ResourceRef } from "../actions.js";
 import type {
+  CanvasPublicationFacts,
   CommentFacts,
   ContainerFacts,
   DeletedFacts,
@@ -14,13 +15,16 @@ import type {
   ScriptFacts,
   ScriptVersionFacts,
   ShareLinkFacts,
+  StoryboardFacts,
+  StoryboardVersionFacts,
   TaskFacts,
   VersionFacts,
 } from "../policy-context.js";
 
 /**
  * A resource with the rows above it (comment → version → deliverable → project, comment → task → project,
- * or comment → script version → script → project; a script may have no project).
+ * comment → script version → script → project, or comment → board version → board → project;
+ * a script may have no project).
  * `request` is the open request of a version, or the request itself.
  */
 export interface Target {
@@ -31,6 +35,11 @@ export interface Target {
   readonly version?: VersionFacts;
   readonly script?: ScriptFacts;
   readonly scriptVersion?: ScriptVersionFacts;
+  readonly storyboard?: StoryboardFacts;
+  readonly storyboardVersion?: StoryboardVersionFacts;
+  /** Set for the live canvas and for its publications, with the project. */
+  readonly canvas?: true;
+  readonly canvasPublication?: CanvasPublicationFacts;
   readonly request?: ReviewRequestFacts;
   readonly comment?: CommentFacts;
   readonly shareLink?: ShareLinkFacts;
@@ -66,7 +75,9 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
         request &&
         (request.versionId !== null
           ? versionChain(ctx, ref, request.versionId)
-          : scriptVersionChain(ctx, ref, request.scriptVersionId ?? ""));
+          : request.storyboardVersionId
+            ? storyboardVersionChain(ctx, ref, request.storyboardVersionId)
+            : scriptVersionChain(ctx, ref, request.scriptVersionId ?? ""));
       return request && chain ? { ...chain, request } : null;
     }
     case "share_link": {
@@ -78,6 +89,14 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       }
       if (shareLink.scriptId) {
         const chain = scriptChain(ctx, ref, shareLink.scriptId);
+        return chain ? { ...chain, shareLink } : null;
+      }
+      if (shareLink.storyboardId) {
+        const chain = storyboardChain(ctx, ref, shareLink.storyboardId);
+        return chain ? { ...chain, shareLink } : null;
+      }
+      if (shareLink.canvasProjectId) {
+        const chain = canvasChain(ctx, ref, shareLink.canvasProjectId);
         return chain ? { ...chain, shareLink } : null;
       }
       const project = shareLink.projectId !== null ? ctx.projects.get(shareLink.projectId) : undefined;
@@ -104,6 +123,14 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       return scriptChain(ctx, ref, ref.id);
     case "script_version":
       return scriptVersionChain(ctx, ref, ref.id);
+    case "storyboard":
+      return storyboardChain(ctx, ref, ref.id);
+    case "storyboard_version":
+      return storyboardVersionChain(ctx, ref, ref.id);
+    case "canvas":
+      return canvasChain(ctx, ref, ref.id);
+    case "canvas_publication":
+      return publicationChain(ctx, ref, ref.id);
     case "own_view":
     case "workspace":
       return ref.id === ctx.workspace.id ? { ref } : null;
@@ -118,6 +145,10 @@ function commentChain(ctx: PolicyContext, ref: ResourceRef, comment: CommentFact
   if (comment.versionId !== null) return versionChain(ctx, ref, comment.versionId);
   if (comment.scriptVersionId) return scriptVersionChain(ctx, ref, comment.scriptVersionId);
   if (comment.scriptId) return scriptChain(ctx, ref, comment.scriptId);
+  if (comment.storyboardVersionId) return storyboardVersionChain(ctx, ref, comment.storyboardVersionId);
+  if (comment.storyboardId) return storyboardChain(ctx, ref, comment.storyboardId);
+  if (comment.canvasPublicationId) return publicationChain(ctx, ref, comment.canvasPublicationId);
+  if (comment.canvasProjectId) return canvasChain(ctx, ref, comment.canvasProjectId);
   return taskChain(ctx, ref, comment.taskId ?? "");
 }
 
@@ -136,6 +167,31 @@ function scriptVersionChain(ctx: PolicyContext, ref: ResourceRef, versionId: str
   if (!scriptVersion || !chain) return null;
   const request = ctx.openRequestByVersion.get(scriptVersion.id);
   return request ? { ...chain, scriptVersion, request } : { ...chain, scriptVersion };
+}
+
+function storyboardChain(ctx: PolicyContext, ref: ResourceRef, storyboardId: string): Target | null {
+  const storyboard = ctx.storyboards.get(storyboardId);
+  const project = storyboard && ctx.projects.get(storyboard.projectId);
+  return storyboard && project ? { ref, project, storyboard } : null;
+}
+
+function storyboardVersionChain(ctx: PolicyContext, ref: ResourceRef, versionId: string): Target | null {
+  const storyboardVersion = ctx.storyboardVersions.get(versionId);
+  const chain = storyboardVersion && storyboardChain(ctx, ref, storyboardVersion.storyboardId);
+  if (!storyboardVersion || !chain) return null;
+  const request = ctx.openRequestByVersion.get(storyboardVersion.id);
+  return request ? { ...chain, storyboardVersion, request } : { ...chain, storyboardVersion };
+}
+
+function canvasChain(ctx: PolicyContext, ref: ResourceRef, projectId: string): Target | null {
+  const project = ctx.projects.get(projectId);
+  return project ? { ref, project, canvas: true } : null;
+}
+
+function publicationChain(ctx: PolicyContext, ref: ResourceRef, publicationId: string): Target | null {
+  const canvasPublication = ctx.canvasPublications.get(publicationId);
+  const chain = canvasPublication && canvasChain(ctx, ref, canvasPublication.projectId);
+  return canvasPublication && chain ? { ...chain, canvasPublication } : null;
 }
 
 function taskChain(ctx: PolicyContext, ref: ResourceRef, taskId: string): Target | null {

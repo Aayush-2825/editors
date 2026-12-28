@@ -66,6 +66,8 @@ import { createReviewRoutes } from "./routes/reviews.js";
 import { createLiveScripts, type LiveScripts } from "./lib/live-scripts.js";
 import { createReferenceRoutes } from "./routes/references.js";
 import { createScriptRoutes } from "./routes/scripts.js";
+import { createStoryboardRoutes } from "./routes/storyboards.js";
+import { createCanvasRoutes } from "./routes/canvas.js";
 import { createSearchRoutes } from "./routes/search.js";
 import { createShareLinkRoutes } from "./routes/share-links.js";
 import type { SendGuestCode } from "./commands/guest-codes.js";
@@ -480,6 +482,7 @@ export async function buildApiServer(
       storage: deps.storage,
       sendGuestCode: deps.sendGuestCode,
       shareTokens,
+      redis: deps.redis,
     }),
   );
 
@@ -561,6 +564,9 @@ export async function buildApiServer(
       storage: deps.storage,
     }),
   );
+
+  await app.register(createCanvasRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig, ...(deps.storage ? { storage: deps.storage } : {}) }));
+  await app.register(createStoryboardRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig, ...(deps.storage ? { storage: deps.storage } : {}) }));
 
   await app.register(
     createReferenceRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig, ...(deps.storage ? { storage: deps.storage } : {}) }),

@@ -43,6 +43,8 @@ import {
   reviewRequests,
   scripts,
   scriptVersions,
+  storyboards,
+  storyboardVersions,
   users,
   workspaceMembers,
   type ScopedRepository,
@@ -82,13 +84,19 @@ const SAYS = {
     moved: "The script moved to another project. Try again.",
     archived: ["SCRIPT_ARCHIVED", "This script is archived. Put it back first."],
   },
+  storyboard_version: {
+    moved: "The storyboard moved to another project. Try again.",
+    archived: ["STORYBOARD_ARCHIVED", "This storyboard is archived. Put it back first."],
+  },
 } as const satisfies Record<SubjectKind, { moved: string; archived: readonly [code: string, message: string] }>;
 
 /** Seats and client access come from the project, so a script outside one is not reviewed (SCRIPTS-V2 Q3). */
 const needsProject = () => new ApiHttpError(422, "SCRIPT_NEEDS_PROJECT", "Add this script to a project before asking for a review.");
 
 /** The requests of one version, of whichever kind. */
-const requestsOf = (kind: SubjectKind, versionId: string) => eq(kind === "version" ? reviewRequests.versionId : reviewRequests.scriptVersionId, versionId);
+const REQUEST_VERSION = { version: reviewRequests.versionId, script_version: reviewRequests.scriptVersionId, storyboard_version: reviewRequests.storyboardVersionId };
+const requestsOf = (kind: SubjectKind, versionId: string) => eq(REQUEST_VERSION[kind], versionId);
+const COMMENT_VERSION = { version: comments.versionId, script_version: comments.scriptVersionId, storyboard_version: comments.storyboardVersionId };
 
 /** The package's missing-row error, answered as the 404 the route would give. */
 async function translated<T>(what: string, run: () => Promise<T>): Promise<T> {
@@ -115,11 +123,12 @@ const requestRef = (row: Pick<RequestRow, "id" | "status" | "rowVersion">) => ({
 /** The staff projection of one request with its seats (§5.10). Never sent to clients. */
 export async function loadRequestView(tx: ScopedRepository, requestId: string): Promise<AnyReviewRequestView> {
   const [row] = await tx
-    .select({ request: reviewRequests, requesterName: users.name, videoName: deliverables.name, scriptTitle: scriptVersions.title })
+    .select({ request: reviewRequests, requesterName: users.name, videoName: deliverables.name, scriptTitle: scriptVersions.title, boardTitle: storyboardVersions.title })
     .from(reviewRequests)
     .innerJoin(users, eq(users.id, reviewRequests.requestedBy))
     .leftJoin(deliverables, eq(deliverables.id, reviewRequests.deliverableId))
     .leftJoin(scriptVersions, eq(scriptVersions.id, reviewRequests.scriptVersionId))
+    .leftJoin(storyboardVersions, eq(storyboardVersions.id, reviewRequests.storyboardVersionId))
     .where(eq(reviewRequests.id, requestId))
     .limit(1);
   if (!row) throw notFound("Review request");
@@ -159,9 +168,9 @@ export async function loadRequestView(tx: ScopedRepository, requestId: string): 
     // `rr_subject_check`: the two columns of its kind are set.
     subject: {
       kind: request.subjectKind,
-      id: (request.versionId ?? request.scriptVersionId)!,
-      containerId: (request.deliverableId ?? request.scriptId)!,
-      title: (row.videoName ?? row.scriptTitle)!,
+      id: (request.versionId ?? request.scriptVersionId ?? request.storyboardVersionId)!,
+      containerId: (request.deliverableId ?? request.scriptId ?? request.storyboardId)!,
+      title: (row.videoName ?? row.scriptTitle ?? row.boardTitle)!,
     },
   } as AnyReviewRequestView;
 }
@@ -398,6 +407,9 @@ async function putAwayReadyItems(tx: ScopedRepository, versionId: string): Promi
 /** What shows a hidden version to the client, for the history: a script's is written on the script. */
 function revealAudit(chain: ReviewChain) {
   const metadata = { before: false, after: true };
+  if (chain.kind === "storyboard_version") {
+    return { action: "storyboard.visibility_changed", targetType: "storyboard", targetId: chain.storyboard.id, metadata: { versionId: chain.version.id, ...metadata } };
+  }
   return chain.kind === "version"
     ? { action: "version.client_visibility_changed", targetType: "version", targetId: chain.version.id, metadata }
     : { action: "script.client_visibility_changed", targetType: "script", targetId: chain.script.id, metadata: { versionId: chain.version.id, ...metadata } };
@@ -535,8 +547,11 @@ export async function requestReview<Kind extends SubjectKind, Held = void, Extra
 }
 
 /** Is what was asked about still behind the guest's link? */
-const linkShows = (link: Parameters<typeof inLinkScope>[0] & { readonly scriptId: string | null }, chain: ReviewChain) =>
-  chain.kind === "version" ? inLinkScope(link, chain.deliverable) : link.scopeType === "script" && link.scriptId === chain.script.id;
+const linkShows = (link: Parameters<typeof inLinkScope>[0] & { readonly scriptId: string | null; readonly storyboardId: string | null }, chain: ReviewChain) => {
+  if (chain.kind === "version") return inLinkScope(link, chain.deliverable);
+  if (chain.kind === "script_version") return link.scopeType === "script" && link.scriptId === chain.script.id;
+  return link.scopeType === "storyboard" && link.storyboardId === chain.storyboard.id;
+};
 
 export interface DecideInput {
   readonly requestId: string;
@@ -614,7 +629,7 @@ export async function decide(repo: ScopedRepository, input: DecideInput) {
           .from(comments)
           .where(
             and(
-              eq(chain.kind === "version" ? comments.versionId : comments.scriptVersionId, version.id),
+              eq(COMMENT_VERSION[chain.kind], version.id),
               isNull(comments.deletedAt),
               isNull(comments.resolvedAt),
               // By address, not by session: a comment does not keep its session. Whoever else
@@ -737,6 +752,7 @@ function domainActorOf(actor: Actor, chain: ReviewChain & { request: RequestRow 
       id: chain.request.id,
       versionId: chain.request.versionId,
       scriptVersionId: chain.request.scriptVersionId,
+      storyboardVersionId: chain.request.storyboardVersionId,
       stage: chain.request.stage,
       status: chain.request.status,
       requestedBy: chain.request.requestedBy,
@@ -910,9 +926,10 @@ export async function amendReviewers(repo: ScopedRepository, input: AmendInput) 
 
 export type SeatCause = "role_changed" | "member_removed" | "assignment_removed" | "grant_removed";
 
-/** What a request can be about, in the order their tables are locked (MASTER §5): scripts, then deliverables. */
+/** What a request can be about, in the order their tables are locked (MASTER §5): scripts, boards, then deliverables. */
 const CONTAINERS = [
   { table: scripts, column: "scriptId" },
+  { table: storyboards, column: "storyboardId" },
   { table: deliverables, column: "deliverableId" },
 ] as const;
 
@@ -947,7 +964,7 @@ export async function reconcile(
   const heldBy = async () =>
     (
       await tx
-        .select({ requestId: reviewRequests.id, projectId: reviewRequests.projectId, scriptId: reviewRequests.scriptId, deliverableId: reviewRequests.deliverableId })
+        .select({ requestId: reviewRequests.id, projectId: reviewRequests.projectId, scriptId: reviewRequests.scriptId, storyboardId: reviewRequests.storyboardId, deliverableId: reviewRequests.deliverableId })
         .from(reviewRequestReviewers)
         .innerJoin(reviewRequests, eq(reviewRequests.id, reviewRequestReviewers.requestId))
         .where(and(inArray(reviewRequestReviewers.userId, [...input.userIds]), eq(reviewRequests.status, "open")))

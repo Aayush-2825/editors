@@ -23,6 +23,9 @@ import {
   rawFolders,
   reviewRequests,
   scriptProjectOpenToClient,
+  storyboardProjectOpenToClient,
+  storyboards,
+  storyboardVersions,
   scripts,
   scriptSharedWith,
   scriptVersions,
@@ -121,6 +124,38 @@ export function scriptViewCondition(ctx: PolicyContext) {
       and(eq(scripts.visibility, "project"), among(scripts.projectId, [...ctx.memberProjectIds]) ?? inArray(scripts.id, [])),
       and(eq(scripts.visibility, "restricted"), scriptSharedWith(actor.userId)),
     ),
+  )!;
+}
+
+/**
+ * A `storyboards` condition: the live boards of live projects that the actor may see. Archived
+ * ones are in it. The same rule as `view` on a `storyboard`.
+ */
+export function storyboardViewCondition(ctx: PolicyContext) {
+  const { actor } = ctx;
+  if (actor.kind !== "member" || ctx.workspace.currentEpoch === null) return inArray(storyboards.id, []);
+  const live = and(isNull(storyboards.deletedAt), inLiveProject(storyboards.projectId))!;
+  if (ctx.memberProjectIds === null) return live;
+  return and(live, among(storyboards.projectId, [...ctx.memberProjectIds]) ?? inArray(storyboards.id, []))!;
+}
+
+/** The same for reviews of boards, for a query that joins `storyboard_versions` and `storyboards`. */
+export function visibleStoryboardRequestCondition(ctx: PolicyContext) {
+  const aBoard = isNotNull(reviewRequests.storyboardVersionId);
+  if (ctx.actor.kind !== "client") return and(aBoard, storyboardViewCondition(ctx))!;
+  return and(aBoard, clientStoryboardVersionCondition(ctx), eq(reviewRequests.stage, "client"))!;
+}
+
+/** The versions of boards a client may open, for a query that joins `storyboard_versions` and `storyboards`. */
+export function clientStoryboardVersionCondition(ctx: PolicyContext) {
+  const { actor } = ctx;
+  if (actor.kind !== "client") return inArray(storyboards.id, []);
+  return and(
+    among(storyboards.projectId, [...(ctx.memberProjectIds ?? [])]) ?? inArray(storyboards.id, []),
+    storyboardProjectOpenToClient(actor.clientId),
+    isNull(storyboards.deletedAt),
+    isNull(storyboards.archivedAt),
+    eq(storyboardVersions.isClientVisible, true),
   )!;
 }
 

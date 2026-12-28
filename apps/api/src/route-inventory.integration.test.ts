@@ -22,7 +22,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, CONTAINER_A, FILE_A, RAW_FOLDER_A, handle, routes, ownerPool, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, BOARD_A, BOARD_VERSION_A, CARD_A, EDGE_A, EXPORT_A, PUBLICATION_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -73,6 +73,9 @@ const PUBLIC = [
   `GET ${SHARE}/hls/:versionId/:variantName`,
   `POST ${SHARE}/versions/:versionId/comments`,
   `POST ${SHARE}/script-versions/:versionId/comments`,
+  `POST ${SHARE}/storyboard-versions/:versionId/comments`,
+  `POST ${SHARE}/storyboard-versions/:versionId/exports`,
+  `GET ${SHARE}/storyboard-exports/:exportId`,
   // A guest decision needs the code entered in this session (D10).
   `POST ${SHARE}/review-requests/:requestId/decisions`,
   `GET ${SHARE}/versions/:versionId/download`,
@@ -127,6 +130,7 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   // Reviews, comments and share links.
   [`GET ${WORKSPACE}/portal`]: { url: "/portal" },
   [`GET ${WORKSPACE}/portal/scripts`]: { url: "/portal/scripts" },
+  [`GET ${WORKSPACE}/portal/storyboards`]: { url: "/portal/storyboards" },
   [`GET ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks" },
   [`PUT ${WORKSPACE}/me/view-preferences/:scope`]: { url: "/me/view-preferences/tasks", payload: { lens: "list" } },
   [`GET ${VERSION}`]: { url: "/videos/versions/version-a" },
@@ -486,6 +490,52 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
     payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 },
   },
   [`GET ${WORKSPACE}/script-versions/:versionId/diff`]: { url: "/script-versions/script-version-a/diff?against=script-version-a" },
+  [`PUT ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/links`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}/links`, payload: { script: null, taskId: null, deliverableId: null, expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/task`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}/task`, payload: { expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/versions`]: { url: `/storyboards/${BOARD_A}/versions` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/versions`]: { url: `/storyboards/${BOARD_A}/versions`, payload: { label: "New" } },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/comments`]: { url: `/storyboards/${BOARD_A}/comments` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/exports`]: { url: `/storyboards/${BOARD_A}/exports`, payload: { versionId: BOARD_VERSION_A, layout: 4 } },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/shot-list.csv`]: { url: `/storyboards/${BOARD_A}/shot-list.csv` },
+  [`GET ${WORKSPACE}/storyboard-exports/:exportId`]: { url: `/storyboard-exports/${EXPORT_A}` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/comments`]: { url: `/storyboards/${BOARD_A}/comments`, payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId`]: { url: `/storyboard-versions/${BOARD_VERSION_A}` },
+  [`GET ${WORKSPACE}/portal/storyboard-versions/:versionId`]: { url: `/portal/storyboard-versions/${BOARD_VERSION_A}` },
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId/comments`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/comments` },
+  [`POST ${WORKSPACE}/storyboard-versions/:versionId/comments`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/comments`, payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/storyboard-versions/:versionId/reviewer-candidates`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/reviewer-candidates?stage=internal` },
+  [`PATCH ${WORKSPACE}/storyboard-versions/:versionId/visibility`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/visibility`, payload: { isClientVisible: true, expectedRowVersion: 0 } },
+  [`PATCH ${WORKSPACE}/storyboard-versions/:versionId/download-access`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/download-access`, payload: { clientDownloadEnabled: true, expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/storyboard-versions/:versionId/review-requests`]: { url: `/storyboard-versions/${BOARD_VERSION_A}/review-requests`, payload: { stage: "internal", reviewers: [{ userId: "user-a" }], expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/projects/:projectId/canvas`]: { url: `/projects/project-a/canvas` },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { items: [{ kind: "note", noteText: "New", x: 0, y: 0, width: 100, height: 100 }] } },
+  [`PATCH ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { items: [{ id: CARD_A, expectedRowVersion: 0, x: 9 }] } },
+  [`DELETE ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { ids: [CARD_A] } },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/edges`]: { url: `/projects/project-a/canvas/edges`, payload: { fromItemId: CARD_A, toItemId: "00000000-0000-4000-8000-0000000000c9" } },
+  [`PATCH ${WORKSPACE}/projects/:projectId/canvas/edges/:edgeId`]: { url: `/projects/project-a/canvas/edges/${EDGE_A}`, payload: { expectedRowVersion: 0, label: "x" } },
+  [`DELETE ${WORKSPACE}/projects/:projectId/canvas/edges/:edgeId`]: { url: `/projects/project-a/canvas/edges/${EDGE_A}?expectedRowVersion=0` },
+  [`GET ${WORKSPACE}/projects/:projectId/canvas/publications/preview`]: { url: `/projects/project-a/canvas/publications/preview` },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/publications`]: { url: `/projects/project-a/canvas/publications`, payload: {} },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/publications/:publicationId/withdraw`]: { url: `/projects/project-a/canvas/publications/${PUBLICATION_A}/withdraw` },
+  [`GET ${WORKSPACE}/projects/:projectId/canvas/comments`]: { url: `/projects/project-a/canvas/comments` },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/comments`]: { url: `/projects/project-a/canvas/comments`, payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/canvas-publications/:publicationId/comments`]: { url: `/canvas-publications/${PUBLICATION_A}/comments` },
+  [`POST ${WORKSPACE}/canvas-publications/:publicationId/comments`]: { url: `/canvas-publications/${PUBLICATION_A}/comments`, payload: { body: "Hi" } },
+  [`GET ${WORKSPACE}/portal/projects/:projectId/canvas`]: { url: `/portal/projects/project-a/canvas` },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}` },
+  [`PATCH ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}`, payload: { title: "Taken", expectedRowVersion: 0 } },
+  [`DELETE ${WORKSPACE}/storyboards/:storyboardId`]: { url: `/storyboards/${BOARD_A}?expectedRowVersion=0` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/archive`]: { url: `/storyboards/${BOARD_A}/archive`, payload: { expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/unarchive`]: { url: `/storyboards/${BOARD_A}/unarchive`, payload: { expectedRowVersion: 0 } },
+  [`GET ${WORKSPACE}/storyboards/:storyboardId/frames`]: { url: `/storyboards/${BOARD_A}/frames` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/frames`]: { url: `/storyboards/${BOARD_A}/frames`, payload: { caption: "Planted" } },
+  [`PATCH ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}`, payload: { caption: "Taken", expectedRowVersion: 0 } },
+  [`DELETE ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}?expectedRowVersion=0` },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/frames/:frameId/reorder`]: { url: `/storyboards/${BOARD_A}/frames/${FRAME_A}/reorder`, payload: { afterId: null, beforeId: null, expectedRowVersion: 0 } },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/images`]: { url: `/storyboards/${BOARD_A}/images`, payload: { contentType: "image/png", size: 1 } },
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/images/:imageId/complete`]: { url: `/storyboards/${BOARD_A}/images/${IMAGE_A}/complete` },
+  [`GET ${WORKSPACE}/projects/:projectId/storyboards`]: { url: "/projects/project-a/storyboards" },
+  [`POST ${WORKSPACE}/projects/:projectId/storyboards`]: { url: "/projects/project-a/storyboards", payload: { title: "New" } },
   [`GET ${WORKSPACE}/guides`]: { url: "/guides" },
   [`POST ${WORKSPACE}/guides`]: { url: "/guides", payload: { title: "New" } },
   [`PATCH ${WORKSPACE}/guides/:guideId`]: { url: "/guides/guide-a", payload: { title: "Taken" } },
@@ -511,6 +561,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   [`POST ${WORKSPACE}/uploads/:id/complete`]: "one that had started may finish (B7 Q5)",
   [`POST ${WORKSPACE}/uploads/:id/abort`]: "gives its space back",
   [`POST ${WORKSPACE}/projects/:projectId/raw/files/download-links`]: "downloads stay open",
+  [`POST ${WORKSPACE}/storyboards/:storyboardId/exports`]: "taking one's data out stays open",
   [`POST ${WORKSPACE}/billing/invoices`]: "the owner pays",
   [`POST ${WORKSPACE}/billing/storage`]: "the owner pays",
   [`POST ${WORKSPACE}/inbox/:notificationId/read`]: "the reader's own notices",
@@ -525,6 +576,7 @@ const OPEN_WHEN_LOCKED: Record<string, string> = {
   [`POST ${SHARE}/guest`]: "a link behind a passcode cannot be looked at without it",
   [`POST ${SHARE}/verification`]: "signs in, like a session",
   [`POST ${SHARE}/verification/confirm`]: "signs in, like a session",
+  [`POST ${SHARE}/storyboard-versions/:versionId/exports`]: "taking one's data out stays open",
   "POST /api/v1/notifications/unsubscribe/:token": "the reader's own notices",
   "POST /api/v1/webhooks/billing/:provider": "a payment lifts the lock",
 };
@@ -550,6 +602,7 @@ const REFUSED_ELSEWHERE = [
   `PATCH ${WORKSPACE}/review-requests/:requestId/reviewers`, // guest-decisions.integration.test.ts
   `POST ${SHARE}/versions/:versionId/comments`, // guest-decisions.integration.test.ts
   `POST ${SHARE}/script-versions/:versionId/comments`, // script-outside.integration.test.ts
+  `POST ${SHARE}/storyboard-versions/:versionId/comments`, // storyboard-versions.integration.test.ts
   `POST ${SHARE}/review-requests/:requestId/decisions`, // guest-decisions.integration.test.ts
   "POST /api/v1/invitations/:invitationId/accept", // invitations.integration.test.ts
 ];
@@ -607,6 +660,7 @@ beforeAll(async () => {
     app.post(`${PROBE}/viewer`, asks("view_studio"));
   });
   await seedDeleted();
+  await seedFrameImages();
 }, 60_000);
 afterAll(stopHarness);
 beforeEach(() => {
@@ -737,6 +791,7 @@ describe("in a locked workspace", () => {
         "POST /notifications/read-all": 200,
         "POST /projects/:projectId/raw/files/download-links": 500,
         "POST /references/resolve": 200,
+        "POST /storyboards/:storyboardId/exports": 202,
         "POST /uploads/:id/abort": 200,
         "POST /uploads/:id/complete": 503,
         "POST /uploads/:id/sign": 500,

@@ -31,6 +31,15 @@ import {
   scriptComments,
   scripts,
   shareLinks,
+  storyboardFrames,
+  storyboardImages,
+  storyboardExports,
+  storyboards,
+  canvases,
+  canvasItems,
+  canvasEdges,
+  canvasPublications,
+  storyboardVersions,
   projectContainers,
   projectFolders,
   projects,
@@ -82,6 +91,22 @@ export const FILE_B = "00000000-0000-4000-8000-0000000000f2";
 export const ACCESS_A = "00000000-0000-4000-8000-0000000000c1";
 export const ACCESS_B = "00000000-0000-4000-8000-0000000000c2";
 /** An empty container under "No client", in each workspace. */
+export const BOARD_A = "00000000-0000-4000-8000-0000000000e1";
+export const BOARD_B = "00000000-0000-4000-8000-0000000000e2";
+export const FRAME_A = "00000000-0000-4000-8000-0000000000e3";
+export const FRAME_B = "00000000-0000-4000-8000-0000000000e4";
+export const BOARD_VERSION_A = "00000000-0000-4000-8000-0000000000e7";
+export const BOARD_VERSION_B = "00000000-0000-4000-8000-0000000000e8";
+export const EXPORT_A = "00000000-0000-4000-8000-0000000000e9";
+export const CARD_A = "00000000-0000-4000-8000-0000000000c1";
+export const CARD_B = "00000000-0000-4000-8000-0000000000c2";
+export const EDGE_A = "00000000-0000-4000-8000-0000000000c3";
+export const EDGE_B = "00000000-0000-4000-8000-0000000000c4";
+export const PUBLICATION_A = "00000000-0000-4000-8000-0000000000c5";
+export const PUBLICATION_B = "00000000-0000-4000-8000-0000000000c6";
+export const EXPORT_B = "00000000-0000-4000-8000-0000000000ea";
+export const IMAGE_A = "00000000-0000-4000-8000-0000000000e5";
+export const IMAGE_B = "00000000-0000-4000-8000-0000000000e6";
 export const CONTAINER_A = "00000000-0000-4000-8000-0000000000d1";
 export const CONTAINER_B = "00000000-0000-4000-8000-0000000000d2";
 /** An empty folder at the raw root of `project-a` and of `project-b`. */
@@ -193,6 +218,23 @@ async function seedWorkspace(ws: "a" | "b", mark: string, userId: string) {
     })),
   );
   await db.insert(scripts).values({ id: `script-${ws}`, workspaceId: ws, title: `${mark} script` });
+  const board = ws === "a" ? BOARD_A : BOARD_B;
+  await db.insert(storyboards).values({ id: board, workspaceId: ws, projectId: `project-${ws}`, title: `${mark} board` });
+  await db.insert(storyboardFrames).values({ id: ws === "a" ? FRAME_A : FRAME_B, workspaceId: ws, storyboardId: board, position: "a0", caption: `${mark} frame` });
+  await db.insert(storyboardVersions).values({
+    id: ws === "a" ? BOARD_VERSION_A : BOARD_VERSION_B, workspaceId: ws, storyboardId: board, versionNumber: 1, title: `${mark} board`, aspectRatio: "16:9", label: `${mark} draft`, publishedById: userId,
+  });
+  await db.insert(storyboardExports).values({
+    id: ws === "a" ? EXPORT_A : EXPORT_B, workspaceId: ws, storyboardId: board, storyboardVersionId: ws === "a" ? BOARD_VERSION_A : BOARD_VERSION_B, audience: "internal", layout: 4, expiresAt: new Date(Date.now() + 86_400_000),
+  });
+  const canvas = `00000000-0000-4000-8000-0000000000c${ws === "a" ? 7 : 8}`;
+  const [card, other] = [ws === "a" ? CARD_A : CARD_B, `00000000-0000-4000-8000-0000000000c${ws === "a" ? 9 : 0}`];
+  await db.insert(canvases).values({ id: canvas, workspaceId: ws, projectId: `project-${ws}` });
+  await db.insert(canvasItems).values(
+    [card, other].map((id, at) => ({ id, workspaceId: ws, projectId: `project-${ws}`, canvasId: canvas, kind: "note" as const, x: at * 400, y: 0, width: 320, height: 180, stackKey: `a${at}`, noteText: `${mark} note` })),
+  );
+  await db.insert(canvasEdges).values({ id: ws === "a" ? EDGE_A : EDGE_B, workspaceId: ws, canvasId: canvas, fromItemId: card, toItemId: other, label: `${mark} arrow` });
+  await db.insert(canvasPublications).values({ id: ws === "a" ? PUBLICATION_A : PUBLICATION_B, workspaceId: ws, projectId: `project-${ws}`, canvasId: canvas, number: 1, publishedById: userId });
   await db
     .insert(channels)
     .values({ id: `channel-${ws}`, workspaceId: ws, kind: "workspace", name: `${mark} general` });
@@ -324,6 +366,13 @@ export async function snapshot(ws: "a" | "b") {
       scripts,
       scriptComments,
       scriptVersions,
+      canvases,
+      canvasItems,
+      canvasEdges,
+      canvasPublications,
+      storyboards,
+      storyboardFrames,
+      storyboardImages,
       uploadReservations,
       uploadSessions,
       channels,
@@ -488,4 +537,13 @@ export function asOwnerA(
     headers: { cookie, "x-workspace-slug": "studio-a", ...headers },
     ...(payload ? { payload } : {}),
   });
+}
+
+/** A frame image in each workspace. Not in the shared seed: its byte would count in every storage suite. */
+export async function seedFrameImages(): Promise<void> {
+  await handle.db.insert(storyboardImages).values(
+    ([["a", IMAGE_A, BOARD_A], ["b", IMAGE_B, BOARD_B]] as const).map(([ws, id, storyboardId]) => ({
+      id, workspaceId: ws, storyboardId, originalObjectKey: `workspaces/${ws}/storyboards/${storyboardId}/${id}/original`, sizeBytes: 1,
+    })),
+  );
 }

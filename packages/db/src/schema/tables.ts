@@ -1,5 +1,18 @@
 import {
   APPROVAL_RULES,
+  CANVAS_COORDINATE_MAX,
+  CANVAS_EDGE_LABEL_LENGTH,
+  CANVAS_EDGE_STYLES,
+  CANVAS_NOTE_LENGTH,
+  CANVAS_PIN_SPACES,
+  CANVAS_SIZE_MAX,
+  CANVAS_SIZE_MIN,
+  CANVAS_TONES,
+  type CanvasEdgeStyle,
+  type CanvasItemKind,
+  type CanvasPinSpace,
+  type CanvasPublishedKind,
+  type CanvasTone,
   COMMENT_AUDIENCES,
   DECIDED_BY_KINDS,
   DEFAULT_BURST_PERCENT,
@@ -39,6 +52,22 @@ import {
   WORKSPACE_LOCK_SOURCES,
   WORKSPACE_STATUSES,
   STORED_LINK_SCOPES,
+  STORYBOARD_ASPECT_RATIOS,
+  STORYBOARD_CAPTION_LENGTH,
+  STORYBOARD_EXPORT_AUDIENCES,
+  STORYBOARD_EXPORT_LAYOUTS,
+  STORYBOARD_EXPORT_STATUSES,
+  STORYBOARD_IMAGE_MAX_BYTES,
+  STORYBOARD_IMAGE_STATUSES,
+  STORYBOARD_MAX_DURATION_MS,
+  STORYBOARD_NOTES_LENGTH,
+  STORYBOARD_SHOT_NUMBER_LENGTH,
+  STORYBOARD_TITLE_LENGTH,
+  STORYBOARD_VERSION_LABEL_LENGTH,
+  type StoryboardAspectRatio,
+  type StoryboardExportAudience,
+  type StoryboardExportStatus,
+  type StoryboardImageStatus,
   TIME_ZONE_LENGTH,
   VIEW_PREFERENCE_BYTES,
   VIEW_PREFERENCE_SCOPES,
@@ -105,6 +134,7 @@ import {
   boolean,
   check,
   customType,
+  doublePrecision,
   date,
   foreignKey,
   index,
@@ -165,6 +195,30 @@ const orderKey = customType<{ data: string }>({
 
 /** A Yjs document as it is, not as text. */
 const bytes = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+const sizeCheck = (width: AnyPgColumn, height: AnyPgColumn) => {
+  const range = sql.raw(`BETWEEN ${CANVAS_SIZE_MIN} AND ${CANVAS_SIZE_MAX}`);
+  return sql`${width} ${range} AND ${height} ${range}`;
+};
+
+/** Exactly the columns of the card's kind are set; `version_id` alone may be left out. */
+function canvasItemShape(table: Record<"kind" | "deliverableId" | "versionId" | "projectFileId" | "taskId" | "scriptId" | "scriptBlockId" | "storyboardId" | "storyboardFrameId" | "commentId" | "noteText", AnyPgColumn>) {
+  const all = [table.deliverableId, table.versionId, table.projectFileId, table.taskId, table.scriptId, table.scriptBlockId, table.storyboardId, table.storyboardFrameId, table.commentId, table.noteText];
+  const only = (needed: AnyPgColumn[], optional: AnyPgColumn[] = []) => {
+    const rest = all.filter((column) => !needed.includes(column) && !optional.includes(column));
+    return sql`num_nonnulls(${sql.join(needed, sql`, `)}) = ${sql.raw(String(needed.length))} AND num_nonnulls(${sql.join(rest, sql`, `)}) = 0`;
+  };
+  return sql`CASE ${table.kind}
+    WHEN 'deliverable' THEN ${only([table.deliverableId], [table.versionId])}
+    WHEN 'project_file' THEN ${only([table.projectFileId])}
+    WHEN 'storyboard_frame' THEN ${only([table.storyboardId, table.storyboardFrameId])}
+    WHEN 'script' THEN ${only([table.scriptId])}
+    WHEN 'script_block' THEN ${only([table.scriptId, table.scriptBlockId])}
+    WHEN 'task' THEN ${only([table.taskId])}
+    WHEN 'comment' THEN ${only([table.commentId])}
+    WHEN 'note' THEN ${only([table.noteText])}
+    ELSE false END`;
+}
 
 const upTo = (column: AnyPgColumn, length: number) => sql`char_length(${column}) <= ${sql.raw(String(length))}`;
 
@@ -691,6 +745,7 @@ export const tasks = pgTable(
       table.position,
     ),
     unique("tasks_ws_id_key").on(table.workspaceId, table.id),
+    unique("tasks_ws_project_id_key").on(table.workspaceId, table.projectId, table.id),
     foreignKey({
       name: "tasks_ws_project_fk",
       columns: [table.workspaceId, table.projectId],
@@ -1057,6 +1112,541 @@ export const uploadReservations = pgTable(
   ],
 );
 
+/** STORYBOARDS-PLAN §2.2. The board is the live draft; a version is what was published of it. */
+export const storyboards = pgTable(
+  "storyboards",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    deliverableId: text("deliverable_id"),
+    title: text("title").notNull(),
+    /** Mirrors the newest published version's review status. */
+    status: text("status").$type<ReviewStatus>().notNull().default("draft"),
+    /** Deferred FK `storyboards_current_version_fk` (raw SQL): a version of this board. */
+    currentVersionId: text("current_version_id"),
+    aspectRatio: text("aspect_ratio").$type<StoryboardAspectRatio>().notNull().default("16:9"),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("storyboards_id_uuid_check", table.id),
+    unique("storyboards_ws_id_key").on(table.workspaceId, table.id),
+    // For `rr_storyboard_project_consistent`: a board with a review request never changes project.
+    unique("storyboards_ws_project_id_key").on(table.workspaceId, table.projectId, table.id),
+    foreignKey({
+      name: "storyboards_ws_project_fk",
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }).onDelete("cascade"),
+    // storyboards_ws_deliverable_fk: the board's own project, ON DELETE SET NULL (deliverable_id), raw SQL.
+    check("storyboards_title_check", sql`char_length(btrim(${table.title})) BETWEEN 1 AND ${sql.raw(String(STORYBOARD_TITLE_LENGTH))}`),
+    check("storyboards_status_check", sql`${table.status} IN (${oneOf(REVIEW_STATUSES)})`),
+    check("storyboards_aspect_ratio_check", sql`${table.aspectRatio} IN (${oneOf(STORYBOARD_ASPECT_RATIOS)})`),
+    index("storyboards_ws_project_updated_idx").on(table.workspaceId, table.projectId, table.updatedAt, table.id),
+  ],
+);
+
+/** A pasted or dropped picture. Immutable once `ready`; the original keeps its metadata and is the team's. */
+export const storyboardImages = pgTable(
+  "storyboard_images",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    storyboardId: text("storyboard_id").notNull(),
+    originalObjectKey: text("original_object_key").notNull(),
+    displayObjectKey: text("display_object_key"),
+    thumbObjectKey: text("thumb_object_key"),
+    status: text("status").$type<StoryboardImageStatus>().notNull().default("uploading"),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    uploadedById: text("uploaded_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("storyboard_images_id_uuid_check", table.id),
+    unique("storyboard_images_ws_board_id_key").on(table.workspaceId, table.storyboardId, table.id),
+    foreignKey({
+      name: "storyboard_images_ws_board_fk",
+      columns: [table.workspaceId, table.storyboardId],
+      foreignColumns: [storyboards.workspaceId, storyboards.id],
+    }).onDelete("cascade"),
+    check("storyboard_images_status_check", sql`${table.status} IN (${oneOf(STORYBOARD_IMAGE_STATUSES)})`),
+    check("storyboard_images_size_check", sql`${table.sizeBytes} BETWEEN 1 AND ${sql.raw(String(STORYBOARD_IMAGE_MAX_BYTES))}`),
+  ],
+);
+
+export const storyboardFrames = pgTable(
+  "storyboard_frames",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    storyboardId: text("storyboard_id").notNull(),
+    position: orderKey("position").notNull(),
+    shotNumber: text("shot_number").notNull().default(""),
+    caption: text("caption").notNull().default(""),
+    /** The team's alone: never copied into a version. */
+    notes: text("notes").notNull().default(""),
+    durationMs: integer("duration_ms"),
+    imageId: text("image_id"),
+    scriptId: text("script_id"),
+    scriptBlockId: text("script_block_id"),
+    taskId: text("task_id"),
+    deliverableId: text("deliverable_id"),
+    /** A tombstone once the frame was published or commented on; otherwise the row is deleted. */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("storyboard_frames_id_uuid_check", table.id),
+    unique("storyboard_frames_ws_board_id_key").on(table.workspaceId, table.storyboardId, table.id),
+    foreignKey({
+      name: "storyboard_frames_ws_board_fk",
+      columns: [table.workspaceId, table.storyboardId],
+      foreignColumns: [storyboards.workspaceId, storyboards.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "storyboard_frames_ws_image_fk",
+      columns: [table.workspaceId, table.storyboardId, table.imageId],
+      foreignColumns: [storyboardImages.workspaceId, storyboardImages.storyboardId, storyboardImages.id],
+    }),
+    // _ws_script_fk, _ws_task_fk, _ws_deliverable_fk: ON DELETE SET NULL (column), raw SQL.
+    check("storyboard_frames_shot_number_check", upTo(table.shotNumber, STORYBOARD_SHOT_NUMBER_LENGTH)),
+    check("storyboard_frames_caption_check", upTo(table.caption, STORYBOARD_CAPTION_LENGTH)),
+    check("storyboard_frames_notes_check", upTo(table.notes, STORYBOARD_NOTES_LENGTH)),
+    check("storyboard_frames_duration_check", sql`${table.durationMs} BETWEEN 0 AND ${sql.raw(String(STORYBOARD_MAX_DURATION_MS))}`),
+    check(
+      "storyboard_frames_script_link_check",
+      sql`(${table.scriptId} IS NULL) = (${table.scriptBlockId} IS NULL)
+        AND (${table.scriptBlockId} IS NULL OR char_length(${table.scriptBlockId}) BETWEEN 1 AND ${sql.raw(String(SCRIPT_BLOCK_ID_LENGTH))})`,
+    ),
+    index("storyboard_frames_board_position_idx").on(table.workspaceId, table.storyboardId, table.position, table.id),
+    index("storyboard_frames_task_idx").on(table.workspaceId, table.taskId).where(sql`${table.taskId} IS NOT NULL`),
+  ],
+);
+
+/** Published content, fixed: the runtime role gets no UPDATE on it or on its frames' rows. */
+export const storyboardVersions = pgTable(
+  "storyboard_versions",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    storyboardId: text("storyboard_id").notNull(),
+    versionNumber: integer("version_number").notNull(),
+    /** The board's name and shape when this was made: later ones are not for those outside. */
+    title: text("title").notNull(),
+    aspectRatio: text("aspect_ratio").$type<StoryboardAspectRatio>().notNull(),
+    label: text("label").notNull(),
+    reviewStatus: text("review_status").$type<ReviewStatus>().notNull().default("draft"),
+    isClientVisible: boolean("is_client_visible").notNull().default(false),
+    clientDownloadEnabled: boolean("client_download_enabled").notNull().default(false),
+    publishedById: text("published_by_id")
+      .notNull()
+      .references(() => users.id),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("storyboard_versions_id_uuid_check", table.id),
+    unique("storyboard_versions_board_number_key").on(table.storyboardId, table.versionNumber),
+    unique("storyboard_versions_ws_id_key").on(table.workspaceId, table.id),
+    unique("storyboard_versions_ws_board_id_key").on(table.workspaceId, table.storyboardId, table.id),
+    foreignKey({
+      name: "storyboard_versions_ws_board_fk",
+      columns: [table.workspaceId, table.storyboardId],
+      foreignColumns: [storyboards.workspaceId, storyboards.id],
+    }).onDelete("cascade"),
+    check("storyboard_versions_label_check", sql`char_length(btrim(${table.label})) >= 1 AND char_length(${table.label}) <= ${sql.raw(String(STORYBOARD_VERSION_LABEL_LENGTH))}`),
+    check("storyboard_versions_title_check", sql`char_length(btrim(${table.title})) BETWEEN 1 AND ${sql.raw(String(STORYBOARD_TITLE_LENGTH))}`),
+    check("storyboard_versions_aspect_ratio_check", sql`${table.aspectRatio} IN (${oneOf(STORYBOARD_ASPECT_RATIOS)})`),
+    check("storyboard_versions_review_status_check", sql`${table.reviewStatus} IN (${oneOf(REVIEW_STATUSES)})`),
+  ],
+);
+
+export const storyboardVersionFrames = pgTable(
+  "storyboard_version_frames",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    storyboardId: text("storyboard_id").notNull(),
+    storyboardVersionId: text("storyboard_version_id").notNull(),
+    frameId: text("frame_id").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    shotNumber: text("shot_number").notNull(),
+    caption: text("caption").notNull(),
+    durationMs: integer("duration_ms"),
+    imageId: text("image_id"),
+    /** The links as they were: history, so no keys. Who may see a target is judged when it is read. */
+    scriptId: text("script_id"),
+    scriptBlockId: text("script_block_id"),
+    taskId: text("task_id"),
+    deliverableId: text("deliverable_id"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.storyboardVersionId, table.frameId] }),
+    unique("storyboard_version_frames_ordinal_key").on(table.storyboardVersionId, table.ordinal),
+    foreignKey({
+      name: "storyboard_version_frames_ws_version_fk",
+      columns: [table.workspaceId, table.storyboardId, table.storyboardVersionId],
+      foreignColumns: [storyboardVersions.workspaceId, storyboardVersions.storyboardId, storyboardVersions.id],
+    }).onDelete("cascade"),
+    // No action: a published frame cannot be removed, only tombstoned.
+    foreignKey({
+      name: "storyboard_version_frames_ws_frame_fk",
+      columns: [table.workspaceId, table.storyboardId, table.frameId],
+      foreignColumns: [storyboardFrames.workspaceId, storyboardFrames.storyboardId, storyboardFrames.id],
+    }),
+    foreignKey({
+      name: "storyboard_version_frames_ws_image_fk",
+      columns: [table.workspaceId, table.storyboardId, table.imageId],
+      foreignColumns: [storyboardImages.workspaceId, storyboardImages.storyboardId, storyboardImages.id],
+    }),
+  ],
+);
+
+/** A PDF of a published version, made by the worker and removed after a day. */
+export const storyboardExports = pgTable(
+  "storyboard_exports",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    storyboardId: text("storyboard_id").notNull(),
+    storyboardVersionId: text("storyboard_version_id").notNull(),
+    audience: text("audience").$type<StoryboardExportAudience>().notNull(),
+    layout: smallint("layout").notNull(),
+    status: text("status").$type<StoryboardExportStatus>().notNull().default("pending"),
+    objectKey: text("object_key"),
+    requestedById: text("requested_by_id").references(() => users.id, { onDelete: "set null" }),
+    /** A guest's export is read through the same link, in the same session, and by nobody else. */
+    shareLinkId: text("share_link_id"),
+    guestSessionId: text("guest_session_id"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("storyboard_exports_id_uuid_check", table.id),
+    foreignKey({
+      name: "storyboard_exports_ws_version_fk",
+      columns: [table.workspaceId, table.storyboardId, table.storyboardVersionId],
+      foreignColumns: [storyboardVersions.workspaceId, storyboardVersions.storyboardId, storyboardVersions.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "storyboard_exports_ws_guest_session_fk",
+      columns: [table.workspaceId, table.shareLinkId, table.guestSessionId],
+      foreignColumns: [guestSessions.workspaceId, guestSessions.shareLinkId, guestSessions.id],
+    }).onDelete("cascade"),
+    check(
+      "storyboard_exports_guest_check",
+      sql`num_nonnulls(${table.shareLinkId}, ${table.guestSessionId}) IN (0, 2) AND (${table.guestSessionId} IS NULL OR (${table.requestedById} IS NULL AND ${table.audience} = 'client'))`,
+    ),
+    check("storyboard_exports_audience_check", sql`${table.audience} IN (${oneOf(STORYBOARD_EXPORT_AUDIENCES)})`),
+    check("storyboard_exports_layout_check", sql`${table.layout} IN (${sql.raw(STORYBOARD_EXPORT_LAYOUTS.join(", "))})`),
+    check("storyboard_exports_status_check", sql`${table.status} IN (${oneOf(STORYBOARD_EXPORT_STATUSES)})`),
+    index("storyboard_exports_expiry_idx").on(table.workspaceId, table.expiresAt),
+  ],
+);
+
+/** One live board a project (CANVAS-MODE-PLAN §4). Items hold ids and nothing of what they point at. */
+export const canvases = pgTable(
+  "canvases",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    /** What clients and guests are shown: `canvases_current_publication_fk` (raw SQL, deferred). */
+    currentPublicationId: text("current_publication_id"),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("canvases_id_uuid_check", table.id),
+    unique("canvases_ws_project_key").on(table.workspaceId, table.projectId),
+    unique("canvases_ws_id_key").on(table.workspaceId, table.id),
+    unique("canvases_ws_project_id_key").on(table.workspaceId, table.projectId, table.id),
+    foreignKey({
+      name: "canvases_ws_project_fk",
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+/** Every target key carries `project_id`, so a board can only hold things of its own project. */
+export const canvasItems = pgTable(
+  "canvas_items",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    canvasId: text("canvas_id").notNull(),
+    kind: text("kind").$type<CanvasItemKind>().notNull(),
+    x: doublePrecision("x").notNull(),
+    y: doublePrecision("y").notNull(),
+    width: doublePrecision("width").notNull(),
+    height: doublePrecision("height").notNull(),
+    stackKey: orderKey("stack_key").notNull(),
+    deliverableId: text("deliverable_id"),
+    /** Null means "the newest the reader may see". */
+    versionId: text("version_id"),
+    projectFileId: text("project_file_id"),
+    taskId: text("task_id"),
+    scriptId: text("script_id"),
+    scriptBlockId: text("script_block_id"),
+    storyboardId: text("storyboard_id"),
+    storyboardFrameId: text("storyboard_frame_id"),
+    commentId: text("comment_id"),
+    noteText: text("note_text"),
+    tone: text("tone").$type<CanvasTone>().notNull().default("neutral"),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("canvas_items_id_uuid_check", table.id),
+    unique("canvas_items_ws_canvas_id_key").on(table.workspaceId, table.canvasId, table.id),
+    foreignKey({
+      name: "canvas_items_ws_canvas_fk",
+      columns: [table.workspaceId, table.projectId, table.canvasId],
+      foreignColumns: [canvases.workspaceId, canvases.projectId, canvases.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_items_ws_deliverable_fk",
+      columns: [table.workspaceId, table.projectId, table.deliverableId],
+      foreignColumns: [deliverables.workspaceId, deliverables.projectId, deliverables.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_items_ws_version_fk",
+      columns: [table.workspaceId, table.deliverableId, table.versionId],
+      foreignColumns: [versions.workspaceId, versions.deliverableId, versions.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_items_ws_file_fk",
+      columns: [table.workspaceId, table.projectId, table.projectFileId],
+      foreignColumns: [projectFiles.workspaceId, projectFiles.projectId, projectFiles.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_items_ws_task_fk",
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+    }).onDelete("cascade"),
+    // A script that moves takes its cards off the board it leaves (the command does that first).
+    foreignKey({
+      name: "canvas_items_ws_script_fk",
+      columns: [table.workspaceId, table.projectId, table.scriptId],
+      foreignColumns: [scripts.workspaceId, scripts.projectId, scripts.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_items_ws_storyboard_fk",
+      columns: [table.workspaceId, table.projectId, table.storyboardId],
+      foreignColumns: [storyboards.workspaceId, storyboards.projectId, storyboards.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_items_ws_frame_fk",
+      columns: [table.workspaceId, table.storyboardId, table.storyboardFrameId],
+      foreignColumns: [storyboardFrames.workspaceId, storyboardFrames.storyboardId, storyboardFrames.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_items_ws_comment_fk",
+      columns: [table.workspaceId, table.commentId],
+      foreignColumns: [comments.workspaceId, comments.id],
+    }).onDelete("cascade"),
+    check("canvas_items_kind_check", canvasItemShape(table)),
+    check("canvas_items_place_check", sql`abs(${table.x}) <= ${sql.raw(String(CANVAS_COORDINATE_MAX))} AND abs(${table.y}) <= ${sql.raw(String(CANVAS_COORDINATE_MAX))}`),
+    check("canvas_items_size_check", sizeCheck(table.width, table.height)),
+    check("canvas_items_note_check", upTo(table.noteText, CANVAS_NOTE_LENGTH)),
+    check("canvas_items_block_check", sql`char_length(${table.scriptBlockId}) BETWEEN 1 AND ${sql.raw(String(SCRIPT_BLOCK_ID_LENGTH))}`),
+    check("canvas_items_tone_check", sql`${table.tone} IN (${oneOf(CANVAS_TONES)})`),
+    index("canvas_items_ws_canvas_idx").on(table.workspaceId, table.canvasId),
+  ],
+);
+
+export const canvasEdges = pgTable(
+  "canvas_edges",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    canvasId: text("canvas_id").notNull(),
+    fromItemId: text("from_item_id").notNull(),
+    toItemId: text("to_item_id").notNull(),
+    label: text("label"),
+    style: text("style").$type<CanvasEdgeStyle>().notNull().default("arrow"),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("canvas_edges_id_uuid_check", table.id),
+    foreignKey({
+      name: "canvas_edges_ws_canvas_fk",
+      columns: [table.workspaceId, table.canvasId],
+      foreignColumns: [canvases.workspaceId, canvases.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_edges_ws_from_fk",
+      columns: [table.workspaceId, table.canvasId, table.fromItemId],
+      foreignColumns: [canvasItems.workspaceId, canvasItems.canvasId, canvasItems.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_edges_ws_to_fk",
+      columns: [table.workspaceId, table.canvasId, table.toItemId],
+      foreignColumns: [canvasItems.workspaceId, canvasItems.canvasId, canvasItems.id],
+    }).onDelete("cascade"),
+    check("canvas_edges_ends_check", sql`${table.fromItemId} <> ${table.toItemId}`),
+    check("canvas_edges_label_check", upTo(table.label, CANVAS_EDGE_LABEL_LENGTH)),
+    check("canvas_edges_style_check", sql`${table.style} IN (${oneOf(CANVAS_EDGE_STYLES)})`),
+    index("canvas_edges_ws_canvas_idx").on(table.workspaceId, table.canvasId),
+  ],
+);
+
+/** What a client may be shown, as it was published. Holds no note, label, task, raw file or person. */
+export const canvasPublications = pgTable(
+  "canvas_publications",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id").notNull(),
+    canvasId: text("canvas_id").notNull(),
+    number: integer("number").notNull(),
+    publishedById: text("published_by_id")
+      .notNull()
+      .references(() => users.id),
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uuidCheck("canvas_publications_id_uuid_check", table.id),
+    unique("canvas_publications_number_key").on(table.canvasId, table.number),
+    unique("canvas_publications_ws_id_key").on(table.workspaceId, table.id),
+    unique("canvas_publications_ws_canvas_id_key").on(table.workspaceId, table.canvasId, table.id),
+    foreignKey({
+      name: "canvas_publications_ws_canvas_fk",
+      columns: [table.workspaceId, table.projectId, table.canvasId],
+      foreignColumns: [canvases.workspaceId, canvases.projectId, canvases.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const canvasPublicationItems = pgTable(
+  "canvas_publication_items",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    publicationId: text("publication_id").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    kind: text("kind").$type<CanvasPublishedKind>().notNull(),
+    x: doublePrecision("x").notNull(),
+    y: doublePrecision("y").notNull(),
+    width: doublePrecision("width").notNull(),
+    height: doublePrecision("height").notNull(),
+    deliverableId: text("deliverable_id"),
+    versionId: text("version_id"),
+    storyboardId: text("storyboard_id"),
+    storyboardVersionId: text("storyboard_version_id"),
+    storyboardFrameId: text("storyboard_frame_id"),
+    scriptId: text("script_id"),
+    scriptVersionId: text("script_version_id"),
+    scriptBlockId: text("script_block_id"),
+  },
+  (table) => [
+    primaryKey({ name: "canvas_publication_items_pkey", columns: [table.publicationId, table.ordinal] }),
+    foreignKey({
+      name: "canvas_publication_items_ws_publication_fk",
+      columns: [table.workspaceId, table.publicationId],
+      foreignColumns: [canvasPublications.workspaceId, canvasPublications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_publication_items_ws_version_fk",
+      columns: [table.workspaceId, table.deliverableId, table.versionId],
+      foreignColumns: [versions.workspaceId, versions.deliverableId, versions.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_publication_items_ws_board_version_fk",
+      columns: [table.workspaceId, table.storyboardId, table.storyboardVersionId],
+      foreignColumns: [storyboardVersions.workspaceId, storyboardVersions.storyboardId, storyboardVersions.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_publication_items_ws_frame_fk",
+      columns: [table.workspaceId, table.storyboardId, table.storyboardFrameId],
+      foreignColumns: [storyboardFrames.workspaceId, storyboardFrames.storyboardId, storyboardFrames.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_publication_items_ws_script_version_fk",
+      columns: [table.workspaceId, table.scriptId, table.scriptVersionId],
+      foreignColumns: [scriptVersions.workspaceId, scriptVersions.scriptId, scriptVersions.id],
+    }).onDelete("cascade"),
+    check(
+      "canvas_publication_items_kind_check",
+      sql`CASE ${table.kind}
+        WHEN 'deliverable' THEN num_nonnulls(${table.deliverableId}, ${table.versionId}) = 2 AND num_nonnulls(${table.storyboardId}, ${table.storyboardVersionId}, ${table.storyboardFrameId}, ${table.scriptId}, ${table.scriptVersionId}, ${table.scriptBlockId}) = 0
+        WHEN 'storyboard_frame' THEN num_nonnulls(${table.storyboardId}, ${table.storyboardVersionId}, ${table.storyboardFrameId}) = 3 AND num_nonnulls(${table.deliverableId}, ${table.versionId}, ${table.scriptId}, ${table.scriptVersionId}, ${table.scriptBlockId}) = 0
+        WHEN 'script_block' THEN num_nonnulls(${table.scriptId}, ${table.scriptVersionId}, ${table.scriptBlockId}) = 3 AND num_nonnulls(${table.deliverableId}, ${table.versionId}, ${table.storyboardId}, ${table.storyboardVersionId}, ${table.storyboardFrameId}) = 0
+        ELSE false END`,
+    ),
+    check("canvas_publication_items_size_check", sizeCheck(table.width, table.height)),
+  ],
+);
+
+export const canvasPublicationEdges = pgTable(
+  "canvas_publication_edges",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    publicationId: text("publication_id").notNull(),
+    fromOrdinal: integer("from_ordinal").notNull(),
+    toOrdinal: integer("to_ordinal").notNull(),
+    style: text("style").$type<CanvasEdgeStyle>().notNull(),
+  },
+  (table) => [
+    primaryKey({ name: "canvas_publication_edges_pkey", columns: [table.publicationId, table.fromOrdinal, table.toOrdinal] }),
+    foreignKey({
+      name: "canvas_publication_edges_ws_publication_fk",
+      columns: [table.workspaceId, table.publicationId],
+      foreignColumns: [canvasPublications.workspaceId, canvasPublications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_publication_edges_from_fk",
+      columns: [table.publicationId, table.fromOrdinal],
+      foreignColumns: [canvasPublicationItems.publicationId, canvasPublicationItems.ordinal],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "canvas_publication_edges_to_fk",
+      columns: [table.publicationId, table.toOrdinal],
+      foreignColumns: [canvasPublicationItems.publicationId, canvasPublicationItems.ordinal],
+    }).onDelete("cascade"),
+    check("canvas_publication_edges_style_check", sql`${table.style} IN (${oneOf(CANVAS_EDGE_STYLES)})`),
+  ],
+);
+
 export const comments = pgTable(
   "comments",
   {
@@ -1064,7 +1654,7 @@ export const comments = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    /** The subject: a version, a task or a script, exactly one (`comments_subject_check`). */
+    /** The subject: a version, a task, a script or a storyboard, exactly one (`comments_subject_check`). */
     versionId: text("version_id").references(() => versions.id, { onDelete: "cascade" }),
     taskId: text("task_id"),
     scriptId: text("script_id"),
@@ -1072,6 +1662,21 @@ export const comments = pgTable(
     scriptVersionId: text("script_version_id"),
     /** The block of the document it stands beside; null for the script as a whole. */
     scriptBlockId: text("script_block_id"),
+    storyboardId: text("storyboard_id"),
+    /** The published version it is about; null for a team comment on the live board. */
+    storyboardVersionId: text("storyboard_version_id"),
+    /** The frame it stands beside; null for the board as a whole. Not `frame`, which is a video's. */
+    storyboardFrameId: text("storyboard_frame_id"),
+    canvasId: text("canvas_id"),
+    /** The publication it is about; null for a team comment on the live canvas. */
+    canvasPublicationId: text("canvas_publication_id"),
+    /** The card of the live canvas it is pinned to; cleared when the card goes (`comments_ws_canvas_item_fk`, raw SQL). */
+    canvasItemId: text("canvas_item_id"),
+    /** The card of the publication it stands beside. */
+    canvasOrdinal: integer("canvas_ordinal"),
+    pinX: doublePrecision("pin_x"),
+    pinY: doublePrecision("pin_y"),
+    pinSpace: text("pin_space").$type<CanvasPinSpace>(),
     parentId: text("parent_id"),
     /** The client's note that this team thread is about (CONVERSATIONS §5A, "Discuss with team"). */
     aboutCommentId: text("about_comment_id"),
@@ -1135,6 +1740,43 @@ export const comments = pgTable(
       columns: [table.workspaceId, table.scriptId, table.parentId],
       foreignColumns: [table.workspaceId, table.scriptId, table.id],
     }),
+    unique("comments_ws_storyboard_id_id_key").on(table.workspaceId, table.storyboardId, table.id),
+    foreignKey({
+      name: "comments_ws_storyboard_fk",
+      columns: [table.workspaceId, table.storyboardId],
+      foreignColumns: [storyboards.workspaceId, storyboards.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "comments_ws_storyboard_version_fk",
+      columns: [table.workspaceId, table.storyboardId, table.storyboardVersionId],
+      foreignColumns: [storyboardVersions.workspaceId, storyboardVersions.storyboardId, storyboardVersions.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "comments_ws_storyboard_frame_fk",
+      columns: [table.workspaceId, table.storyboardId, table.storyboardFrameId],
+      foreignColumns: [storyboardFrames.workspaceId, storyboardFrames.storyboardId, storyboardFrames.id],
+    }),
+    foreignKey({
+      name: "comments_ws_storyboard_parent_fk",
+      columns: [table.workspaceId, table.storyboardId, table.parentId],
+      foreignColumns: [table.workspaceId, table.storyboardId, table.id],
+    }),
+    unique("comments_ws_canvas_id_id_key").on(table.workspaceId, table.canvasId, table.id),
+    foreignKey({
+      name: "comments_ws_canvas_fk",
+      columns: [table.workspaceId, table.canvasId],
+      foreignColumns: [canvases.workspaceId, canvases.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "comments_ws_canvas_publication_fk",
+      columns: [table.workspaceId, table.canvasId, table.canvasPublicationId],
+      foreignColumns: [canvasPublications.workspaceId, canvasPublications.canvasId, canvasPublications.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "comments_ws_canvas_parent_fk",
+      columns: [table.workspaceId, table.canvasId, table.parentId],
+      foreignColumns: [table.workspaceId, table.canvasId, table.id],
+    }),
     // A guest's comments outlive neither silently: deleting an identity with comments fails.
     foreignKey({
       name: "comments_ws_guest_identity_fk",
@@ -1148,17 +1790,31 @@ export const comments = pgTable(
     check("comments_audience_check", sql`${table.audience} IN (${oneOf(COMMENT_AUDIENCES)})`),
     check(
       "comments_subject_check",
-      sql`num_nonnulls(${table.versionId}, ${table.taskId}, ${table.scriptId}) = 1
+      sql`num_nonnulls(${table.versionId}, ${table.taskId}, ${table.scriptId}, ${table.storyboardId}, ${table.canvasId}) = 1
+        AND (${table.canvasId} IS NOT NULL OR num_nonnulls(${table.canvasPublicationId}, ${table.canvasItemId}, ${table.canvasOrdinal}, ${table.pinX}, ${table.pinY}, ${table.pinSpace}) = 0)
+        AND num_nonnulls(${table.pinX}, ${table.pinY}, ${table.pinSpace}) IN (0, 3)
         AND (${table.versionId} IS NOT NULL OR num_nonnulls(${table.frame}, ${table.frameEnd}) = 0)
         AND (${table.scriptId} IS NOT NULL OR num_nonnulls(${table.scriptVersionId}, ${table.scriptBlockId}) = 0)
+        AND (${table.storyboardId} IS NOT NULL OR num_nonnulls(${table.storyboardVersionId}, ${table.storyboardFrameId}) = 0)
         AND (${table.scriptBlockId} IS NULL OR char_length(${table.scriptBlockId}) BETWEEN 1 AND ${sql.raw(String(SCRIPT_BLOCK_ID_LENGTH))})`,
     ),
-    // A comment on a task or on a script's live draft is the team's alone.
+    // A comment on a task, or on a live draft of a script or board, is the team's alone.
     check(
       "comments_client_subject_check",
-      sql`${table.audience} <> 'client' OR num_nonnulls(${table.versionId}, ${table.scriptVersionId}) = 1`,
+      sql`${table.audience} <> 'client' OR num_nonnulls(${table.versionId}, ${table.scriptVersionId}, ${table.storyboardVersionId}, ${table.canvasPublicationId}) = 1`,
     ),
+    check("comments_pin_space_check", sql`${table.pinSpace} IN (${oneOf(CANVAS_PIN_SPACES)})`),
+    // On a card 0..1 of it, on the board its own units. NaN sorts above every number, so both refuse it.
+    check(
+      "comments_pin_range_check",
+      sql`(${table.pinSpace} <> 'item' OR (${table.pinX} BETWEEN 0 AND 1 AND ${table.pinY} BETWEEN 0 AND 1))
+        AND (${table.pinSpace} <> 'board' OR (abs(${table.pinX}) <= ${sql.raw(String(CANVAS_COORDINATE_MAX))} AND abs(${table.pinY}) <= ${sql.raw(String(CANVAS_COORDINATE_MAX))}))`,
+    ),
+    check("comments_canvas_ordinal_check", sql`${table.canvasOrdinal} >= 0`),
     check("comments_guest_name_check", guestNameOnlyIf(sql`${table.guestIdentityId} IS NOT NULL`, table.guestName)),
+    index("comments_workspace_canvas_created_idx")
+      .on(table.workspaceId, table.canvasId, table.createdAt)
+      .where(sql`${table.canvasId} IS NOT NULL`),
     foreignKey({
       name: "comments_ws_about_fk",
       columns: [table.workspaceId, table.aboutCommentId],
@@ -1180,6 +1836,9 @@ export const comments = pgTable(
     index("comments_workspace_script_created_idx")
       .on(table.workspaceId, table.scriptId, table.createdAt)
       .where(sql`${table.scriptId} IS NOT NULL`),
+    index("comments_workspace_storyboard_created_idx")
+      .on(table.workspaceId, table.storyboardId, table.createdAt)
+      .where(sql`${table.storyboardId} IS NOT NULL`),
   ],
 );
 
@@ -1275,6 +1934,8 @@ export const shareLinks = pgTable(
     }),
     folderName: text("folder_name"),
     scriptId: text("script_id"),
+    storyboardId: text("storyboard_id"),
+    canvasId: text("canvas_id"),
     passcodeHash: text("passcode_hash"),
     /** How `passcode_hash` was made; null when there is no passcode. Old links: `sha256`. */
     passcodeAlgo: text("passcode_algo").$type<PasscodeAlgo>(),
@@ -1311,6 +1972,16 @@ export const shareLinks = pgTable(
       columns: [table.workspaceId, table.scriptId],
       foreignColumns: [scripts.workspaceId, scripts.id],
     }).onDelete("cascade"),
+    foreignKey({
+      name: "share_links_ws_canvas_fk",
+      columns: [table.workspaceId, table.canvasId],
+      foreignColumns: [canvases.workspaceId, canvases.id],
+    }).onDelete("cascade"),
+    foreignKey({
+      name: "share_links_ws_storyboard_fk",
+      columns: [table.workspaceId, table.storyboardId],
+      foreignColumns: [storyboards.workspaceId, storyboards.id],
+    }).onDelete("cascade"),
     check(
       "share_links_status_check",
       sql`${table.status} IN (${oneOf(SHARE_LINK_STORED_STATUSES)})`,
@@ -1326,14 +1997,16 @@ export const shareLinks = pgTable(
         ELSE ${table.passcodeAlgo} IS NOT NULL AND ${table.passcodeAlgo} IN (${oneOf(PASSCODE_ALGOS)}) END`,
     ),
     // A deliverable link may also name its project; folder and project links never name a deliverable.
-    // A script link names the script alone: the script may join another project later.
+    // A script or storyboard link names it alone; a script: the script may join another project later.
     check(
       "share_links_scope_check",
       sql`CASE ${table.scopeType}
-        WHEN 'deliverable' THEN ${table.deliverableId} IS NOT NULL AND ${table.folderName} IS NULL AND ${table.scriptId} IS NULL
-        WHEN 'folder' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NOT NULL AND ${table.deliverableId} IS NULL AND ${table.scriptId} IS NULL
-        WHEN 'project' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NULL AND ${table.deliverableId} IS NULL AND ${table.scriptId} IS NULL
-        WHEN 'script' THEN ${table.scriptId} IS NOT NULL AND num_nonnulls(${table.deliverableId}, ${table.projectId}, ${table.folderName}) = 0
+        WHEN 'deliverable' THEN ${table.deliverableId} IS NOT NULL AND ${table.folderName} IS NULL AND ${table.scriptId} IS NULL AND ${table.storyboardId} IS NULL AND ${table.canvasId} IS NULL
+        WHEN 'folder' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NOT NULL AND ${table.deliverableId} IS NULL AND ${table.scriptId} IS NULL AND ${table.storyboardId} IS NULL AND ${table.canvasId} IS NULL
+        WHEN 'project' THEN ${table.projectId} IS NOT NULL AND ${table.folderName} IS NULL AND ${table.deliverableId} IS NULL AND ${table.scriptId} IS NULL AND ${table.storyboardId} IS NULL AND ${table.canvasId} IS NULL
+        WHEN 'script' THEN ${table.scriptId} IS NOT NULL AND num_nonnulls(${table.deliverableId}, ${table.projectId}, ${table.folderName}, ${table.storyboardId}, ${table.canvasId}) = 0
+        WHEN 'storyboard' THEN ${table.storyboardId} IS NOT NULL AND num_nonnulls(${table.deliverableId}, ${table.projectId}, ${table.folderName}, ${table.scriptId}, ${table.canvasId}) = 0
+        WHEN 'canvas' THEN ${table.canvasId} IS NOT NULL AND num_nonnulls(${table.deliverableId}, ${table.projectId}, ${table.folderName}, ${table.scriptId}, ${table.storyboardId}) = 0
         ELSE false END`,
     ),
     index("share_links_workspace_deliverable_idx").on(table.workspaceId, table.deliverableId),
@@ -1341,6 +2014,12 @@ export const shareLinks = pgTable(
       table.workspaceId,
       table.projectId,
     ),
+    index("share_links_workspace_canvas_idx")
+      .on(table.workspaceId, table.canvasId)
+      .where(sql`${table.canvasId} IS NOT NULL`),
+    index("share_links_workspace_storyboard_idx")
+      .on(table.workspaceId, table.storyboardId)
+      .where(sql`${table.storyboardId} IS NOT NULL`),
     index("share_links_workspace_script_idx")
       .on(table.workspaceId, table.scriptId)
       .where(sql`${table.scriptId} IS NOT NULL`),
@@ -2271,6 +2950,8 @@ export const reviewRequests = pgTable(
     versionId: text("version_id"),
     scriptId: text("script_id"),
     scriptVersionId: text("script_version_id"),
+    storyboardId: text("storyboard_id"),
+    storyboardVersionId: text("storyboard_version_id"),
     stage: text("stage").$type<ReviewStageValue>().notNull(),
     rule: text("rule").$type<ApprovalRuleValue>().notNull().default("any"),
     isFinal: boolean("is_final").notNull().default(false),
@@ -2313,11 +2994,22 @@ export const reviewRequests = pgTable(
       columns: [table.workspaceId, table.projectId, table.scriptId],
       foreignColumns: [scripts.workspaceId, scripts.projectId, scripts.id],
     }),
+    foreignKey({
+      name: "rr_storyboard_version_consistent",
+      columns: [table.workspaceId, table.storyboardId, table.storyboardVersionId],
+      foreignColumns: [storyboardVersions.workspaceId, storyboardVersions.storyboardId, storyboardVersions.id],
+    }),
+    foreignKey({
+      name: "rr_storyboard_project_consistent",
+      columns: [table.workspaceId, table.projectId, table.storyboardId],
+      foreignColumns: [storyboards.workspaceId, storyboards.projectId, storyboards.id],
+    }),
     check(
       "rr_subject_check",
       sql`CASE ${table.subjectKind}
-        WHEN 'version' THEN num_nonnulls(${table.deliverableId}, ${table.versionId}) = 2 AND num_nonnulls(${table.scriptId}, ${table.scriptVersionId}) = 0
-        WHEN 'script_version' THEN num_nonnulls(${table.scriptId}, ${table.scriptVersionId}) = 2 AND num_nonnulls(${table.deliverableId}, ${table.versionId}) = 0
+        WHEN 'version' THEN num_nonnulls(${table.deliverableId}, ${table.versionId}) = 2 AND num_nonnulls(${table.scriptId}, ${table.scriptVersionId}, ${table.storyboardId}, ${table.storyboardVersionId}) = 0
+        WHEN 'script_version' THEN num_nonnulls(${table.scriptId}, ${table.scriptVersionId}) = 2 AND num_nonnulls(${table.deliverableId}, ${table.versionId}, ${table.storyboardId}, ${table.storyboardVersionId}) = 0
+        WHEN 'storyboard_version' THEN num_nonnulls(${table.storyboardId}, ${table.storyboardVersionId}) = 2 AND num_nonnulls(${table.deliverableId}, ${table.versionId}, ${table.scriptId}, ${table.scriptVersionId}) = 0
         ELSE false END`,
     ),
     check("review_requests_stage_check", sql`${table.stage} IN (${oneOf(REVIEW_STAGES)})`),
@@ -2336,6 +3028,12 @@ export const reviewRequests = pgTable(
     uniqueIndex("rr_one_open_per_script_version")
       .on(table.scriptVersionId)
       .where(sql`${table.status} = 'open'`),
+    uniqueIndex("rr_one_open_per_storyboard_version")
+      .on(table.storyboardVersionId)
+      .where(sql`${table.status} = 'open'`),
+    index("rr_storyboard_idx")
+      .on(table.workspaceId, table.storyboardId)
+      .where(sql`${table.storyboardId} IS NOT NULL`),
     index("rr_script_idx")
       .on(table.workspaceId, table.scriptId)
       .where(sql`${table.scriptId} IS NOT NULL`),
@@ -2489,6 +3187,7 @@ export const guestSessions = pgTable(
   },
   (table) => [
     uuidCheck("guest_sessions_id_uuid_check", table.id),
+    unique("guest_sessions_ws_link_id_key").on(table.workspaceId, table.shareLinkId, table.id),
     foreignKey({
       name: "guest_sessions_ws_share_link_fk",
       columns: [table.workspaceId, table.shareLinkId],

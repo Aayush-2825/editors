@@ -150,8 +150,13 @@ const SINGLES = [
 
 type Edited = { items: { deliverableId: string; status: object }[]; nextCursor: string | null };
 const internallyApproved = [id("video", 3), id("video", 8)];
-/** The one change P2-A's brief names: a video approved inside and not sent yet says so, and no longer "In Review". */
-const ALLOWED = (_who: Who, url: string, recorded: string): string => {
+/**
+ * The changes a brief names. P2-A: a video approved inside and not sent yet says so, and no longer
+ * "In Review". P5-A: the header offers the canvas to whoever has a place on the project, never to
+ * someone who is there through a task.
+ */
+const ALLOWED = (who: Who, url: string, recorded: string): string => {
+  if (url.endsWith("/workspace") && who !== "tasked") return recorded.replace('"tabs":["normal"]', '"tabs":["normal","canvas"]');
   if (!url.startsWith(`${P}/edited`) || !recorded.startsWith("200 ")) return recorded;
   const body = JSON.parse(recorded.slice(4)) as Edited;
   const status = { source: "review", key: "ready_to_send", label: "Ready to send" };

@@ -89,6 +89,9 @@ export function createFakeStorage(): FakeStorage {
       const how = typeof as === "object" ? `&inline=${encodeURIComponent(as.inlineAs)}` : as ? `&name=${encodeURIComponent(as)}` : "";
       return `https://storage.test/get?key=${encodeURIComponent(key)}${how}`;
     },
+    async presignPutObject(key, contentType, contentLength) {
+      return `https://storage.test/put?key=${encodeURIComponent(key)}&type=${encodeURIComponent(contentType)}&length=${contentLength}`;
+    },
     async getObjectText(key) {
       return objects.get(key)?.body ?? "";
     },

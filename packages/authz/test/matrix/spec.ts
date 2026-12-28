@@ -864,6 +864,73 @@ export function expectedScriptComment(profile: Profile, action: keyof typeof COM
   return readOnly(action, s.workspace, verdict);
 }
 
+/* ------------------------------------------------------------------ */
+/* Storyboards (STORYBOARDS-PLAN §3)                                   */
+/* ------------------------------------------------------------------ */
+
+/** How an editor or scriptwriter has the board's project; managers have every one. */
+export const STORYBOARD_ACCESS = ["assigned", "task", "none"] as const;
+export type StoryboardAccess = (typeof STORYBOARD_ACCESS)[number];
+
+export const STORYBOARD_RULES = {
+  view: { who: STAFF },
+  update: { who: STAFF, state: (s) => !s.archived },
+  publish_version: { who: STAFF, state: (s) => !s.archived },
+  comment_internal: { who: STAFF },
+  export: { who: STAFF },
+  share_link_create: { who: MANAGERS },
+  archive: { who: MANAGERS, state: (s) => !s.archived },
+  unarchive: { who: MANAGERS, state: (s) => s.archived },
+  delete: { who: MANAGERS, state: (s) => !s.history },
+} as const satisfies Record<string, ScriptRule>;
+
+const reaches = (profile: Profile, access: StoryboardAccess) => MANAGERS.includes(profile) || access === "assigned";
+
+export function expectedStoryboard(profile: Profile, action: keyof typeof STORYBOARD_RULES, access: StoryboardAccess, s: ScriptState): Expected {
+  if (profile === "client" || profile === "guest") return "not_found"; // never the live board
+  if (!reaches(profile, access)) return "not_found";
+  if (s.workspace === "suspended") return "read_only";
+  const rule: ScriptRule = STORYBOARD_RULES[action];
+  let verdict: Expected = true;
+  if (!rule.who.includes(profile)) verdict = "role";
+  else if (rule.state && !rule.state(s)) verdict = "state";
+  return readOnly(action, s.workspace, verdict);
+}
+
+export interface StoryboardVersionState extends Omit<ScriptVersionState, "published" | "project"> {
+  /** Whether the client has the board's project. */
+  readonly project: "granted" | "other";
+  readonly access: StoryboardAccess;
+}
+
+/** As a script version, but any of the team in the project publishes and asks the team about their own. */
+export function expectedStoryboardVersion(profile: Profile, action: ScriptVersionAction, s: StoryboardVersionState): Expected {
+  if (profile === "client" || profile === "guest") {
+    if (!s.clientVisible || s.archived) return "not_found";
+    if (profile === "client" && s.project !== "granted") return "not_found";
+  } else if (!reaches(profile, s.access)) {
+    return "not_found";
+  }
+  if (s.workspace === "suspended") return "read_only";
+  if (action === "approve" || action === "request_changes") {
+    return readOnly(
+      action,
+      s.workspace,
+      expectedDecide(profile, { ...s, processing: "ready", uploader: s.publisher, assignee: false, requireInternalReview: false }),
+    );
+  }
+  const asksOwn = action === "request_review_internal" && (profile === "editor" || profile === "scriptwriter") && s.publisher;
+  const rule: ScriptVersionRule = SCRIPT_VERSION_RULES[action];
+  const state = { ...s, published: true, project: s.project } satisfies ScriptVersionState;
+  let verdict: Expected = true;
+  if (rule.needsRequest && s.request === null) verdict = "not_found";
+  else if (!rule.who.includes(profile) && !asksOwn && !(action !== "request_review_internal" && rule.when?.[profile]?.(state))) verdict = "role";
+  else if (profile === "client" && rule.client && !rule.client(state)) verdict = "role";
+  else if (profile === "guest" && rule.link && !rule.link(state)) verdict = "link_permission";
+  else if (rule.state && !rule.state(state)) verdict = "state";
+  return readOnly(action, s.workspace, verdict);
+}
+
 const OWNER_ONLY: readonly Profile[] = ["owner"];
 
 export const WORKSPACE_RULES = {
@@ -930,4 +997,56 @@ export function expectedMember(
   const lesser = target === "editor" || target === "scriptwriter" || target === "client_reviewer";
   const may = profile === "owner" || (profile === "pm" && lesser);
   return readOnly(action, workspace, may ? true : "role");
+}
+
+/* ------------------------------------------------------------------ */
+/* Canvases (CANVAS-MODE-PLAN §5)                                      */
+/* ------------------------------------------------------------------ */
+
+export const CANVAS_RULES = {
+  view: STAFF,
+  update: STAFF,
+  publish_version: MANAGERS,
+  comment_internal: STAFF,
+  share_link_create: MANAGERS,
+} as const satisfies Record<string, readonly Profile[]>;
+
+/** The live board: the team of the project, and nobody outside whatever they hold. */
+export function expectedCanvas(profile: Profile, action: keyof typeof CANVAS_RULES, access: StoryboardAccess, workspace: VersionState["workspace"]): Expected {
+  if (profile === "client" || profile === "guest") return "not_found";
+  if (!reaches(profile, access)) return "not_found";
+  if (workspace === "suspended") return "read_only";
+  const rule: readonly Profile[] = CANVAS_RULES[action];
+  return readOnly(action, workspace, rule.includes(profile) ? true : "role");
+}
+
+export const CANVAS_PUBLICATION_ACTIONS = ["view", "comment", "comment_internal", "comment_client", "resolve"] as const;
+
+export interface CanvasPublicationState {
+  readonly access: StoryboardAccess;
+  readonly project: "granted" | "other";
+  /** Neither replaced nor withdrawn. */
+  readonly current: boolean;
+  readonly workspace: VersionState["workspace"];
+  readonly link: VersionState["link"];
+}
+
+export function expectedCanvasPublication(profile: Profile, action: (typeof CANVAS_PUBLICATION_ACTIONS)[number], s: CanvasPublicationState): Expected {
+  if (profile === "client" || profile === "guest") {
+    if (!s.current) return "not_found";
+    if (profile === "client" && s.project !== "granted") return "not_found";
+  } else if (!reaches(profile, s.access)) {
+    return "not_found";
+  }
+  if (s.workspace === "suspended") return "read_only";
+  const outside = profile === "client" || profile === "guest";
+  const mayComment = profile !== "guest" || (s.link.mode === "review" && s.link.canComment);
+  let verdict: Expected = true;
+  if (action === "comment_internal") verdict = outside ? "role" : true;
+  else if (action === "comment") verdict = mayComment ? true : "link_permission";
+  // A new thread the client reads is a manager's on the team's side.
+  else if (action === "comment_client") verdict = !outside && !MANAGERS.includes(profile) ? "role" : mayComment ? true : "link_permission";
+  // At publication level a client has nothing of their own to resolve.
+  else if (action === "resolve") verdict = outside ? "role" : true;
+  return readOnly(action, s.workspace, verdict);
 }
