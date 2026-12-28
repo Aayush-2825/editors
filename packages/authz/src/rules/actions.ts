@@ -14,7 +14,7 @@ import { RESTRICTED_EDITOR_CATEGORIES } from "@repo/shared";
 import { ALLOW, deny, type Action, type Decision } from "../actions.js";
 import { isManager, type Actor, type MemberRole } from "../actor.js";
 import { domainActorFor, findSeat } from "../actor-classes.js";
-import type { CommentFacts, PolicyContext, ReviewRequestFacts, ShareLinkFacts, VersionFacts } from "../policy-context.js";
+import type { ChannelFacts, CommentFacts, PolicyContext, ReviewRequestFacts, ShareLinkFacts, VersionFacts } from "../policy-context.js";
 import type { Target } from "./target.js";
 
 /**
@@ -95,6 +95,7 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
       if (!isManager(actor)) return deny("role");
       return target.deliverable?.delivered ? ALLOW : deny("state");
     case "archive":
+      if (target.channel) return manageChannel(actor, target.channel);
       if (target.ref.kind === "task") return taskCommand(actor, target, "archive");
       if (!isManager(actor)) return deny("role");
       return (target.deliverable ?? target.script ?? target.storyboard)?.isArchived ? deny("state") : ALLOW;
@@ -184,6 +185,25 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
     case "update_member":
     case "remove_member":
       return manageMember(actor, target);
+    case "react":
+      if (target.message?.deleted) return deny("state");
+    // falls through
+    case "post":
+      return target.channel?.isArchived || target.channel?.projectArchived ? deny("state") : ALLOW;
+    case "manage_channel":
+      return target.channel ? manageChannel(actor, target.channel) : deny("role");
+    case "edit_message": {
+      if (!ownMessage(actor, target)) return deny("role");
+      return target.message?.deleted || target.channel?.isArchived || target.channel?.projectArchived ? deny("state") : ALLOW;
+    }
+    case "delete_message": {
+      // A manager moderates any channel but a direct message.
+      const may = ownMessage(actor, target) || (isManager(actor) && target.channel?.kind !== "dm");
+      if (!may) return deny("role");
+      return target.message?.deleted ? deny("state") : ALLOW;
+    }
+    case "pin_message":
+      return target.message?.deleted ? deny("state") : allowRoles(actor, MANAGERS);
     case "view_studio":
     case "save_dashboard":
     case "send_message":
@@ -252,6 +272,15 @@ function writeBoard(ctx: PolicyContext, target: Target): Decision {
   const may = inProject(ctx, target) ? allowRoles(ctx.actor, STAFF) : deny("role");
   return may.allow && target.storyboard?.isArchived ? deny("state") : may;
 }
+
+/** A direct message has nothing to manage. */
+function manageChannel(actor: Actor, channel: ChannelFacts): Decision {
+  const may = channel.kind === "dm" ? deny("role") : allowRoles(actor, MANAGERS);
+  return may.allow && channel.isArchived ? deny("state") : may;
+}
+
+const ownMessage = (actor: Actor, target: Target): boolean =>
+  (actor.kind === "member" || actor.kind === "client") && target.message?.authorUserId === actor.userId;
 
 /** Managers, or the scriptwriter who created it. */
 function ownScript(actor: Actor, target: Target): Decision {

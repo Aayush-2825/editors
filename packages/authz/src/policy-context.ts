@@ -9,6 +9,7 @@ import type {
   WorkspaceRole,
   WorkspaceStatus,
   CommentAudience,
+  ChannelKind,
 } from "@repo/shared";
 import type { PayoutRequestState, ReviewRequestStatus, TaskCategory } from "@repo/domain";
 import type { Actor } from "./actor.js";
@@ -51,6 +52,9 @@ export interface PolicyContext {
   readonly storyboardVersions: ReadonlyMap<string, StoryboardVersionFacts>;
   /** Publications of canvases asked about, or above something asked about. */
   readonly canvasPublications: ReadonlyMap<string, CanvasPublicationFacts>;
+  /** Channels asked about, or holding a message asked about. */
+  readonly channels: ReadonlyMap<string, ChannelFacts>;
+  readonly messages: ReadonlyMap<string, MessageFacts>;
   /** Every loaded review request, open or closed, by id. */
   readonly reviewRequests: ReadonlyMap<string, ReviewRequestFacts>;
   /**
@@ -198,6 +202,26 @@ export interface CanvasPublicationFacts {
   readonly projectId: string;
   /** The one the canvas shows now: neither replaced nor withdrawn. */
   readonly isCurrent: boolean;
+}
+
+export interface ChannelFacts {
+  readonly id: string;
+  readonly kind: ChannelKind;
+  /** Set for project and client channels; a channel of a deleted project is not loaded. */
+  readonly projectId: string | null;
+  readonly isArchived: boolean;
+  /** Its history is read; nothing is added. */
+  readonly projectArchived: boolean;
+  /** The actor is a member row of it: what a direct message goes by. */
+  readonly isMember: boolean;
+}
+
+export interface MessageFacts {
+  readonly id: string;
+  readonly channelId: string;
+  readonly authorUserId: string;
+  /** Tombstone (Invariant 7). */
+  readonly deleted: boolean;
 }
 
 export interface ReviewerSeat {

@@ -1,6 +1,6 @@
 import { ALLOW, deny, type Decision } from "../actions.js";
 import { isManager, type ClientActor, type GuestActor, type MemberActor } from "../actor.js";
-import type { DeletedFacts, DeliverableFacts, PolicyContext, ScriptFacts, ShareLinkFacts } from "../policy-context.js";
+import type { ChannelFacts, DeletedFacts, DeliverableFacts, PolicyContext, ScriptFacts, ShareLinkFacts } from "../policy-context.js";
 import type { Target } from "./target.js";
 
 /**
@@ -80,6 +80,8 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
       ? ALLOW
       : deny("visibility");
   }
+  // Before the managers' pass: a direct message is its members' alone. `channelVisibleTo` is this for lists.
+  if (target.channel) return seesChannel(ctx, actor, target.channel) ? ALLOW : deny("not_found");
   if (isManager(actor) || ctx.memberProjectIds === null) return ALLOW;
   if (target.script) return seesScript(ctx, actor, target.script) ? ALLOW : deny("not_found");
   // A board is a picture of the whole project: a task there does not open it.
@@ -94,6 +96,14 @@ function memberVisibility(ctx: PolicyContext, actor: MemberActor, target: Target
   if (target.container) return target.container.leadsToWork ? ALLOW : deny("not_found");
   if (target.project && ctx.memberProjectIds.has(target.project.id)) return ALLOW;
   return taskScoped(ctx, target) ? ALLOW : deny("not_member");
+}
+
+function seesChannel(ctx: PolicyContext, actor: MemberActor, channel: ChannelFacts): boolean {
+  if (channel.kind === "dm") return channel.isMember;
+  if (channel.kind === "workspace" || isManager(actor) || ctx.memberProjectIds === null) return true;
+  const projectId = channel.projectId ?? "";
+  // A task there opens the team's channel and not the one with the client.
+  return ctx.memberProjectIds.has(projectId) || (channel.kind === "project" && ctx.taskProjectIds.has(projectId));
 }
 
 /** An editor or scriptwriter. `scriptViewCondition` is the same rule for lists. */
@@ -157,6 +167,12 @@ function taskScoped(ctx: PolicyContext, target: Target): boolean {
 function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target): Decision {
   const kind = target.ref.kind;
   if (target.raw) return deny("not_found");
+  // Client Chat alone, of a project granted to them and of their own company. Nothing else exists for them.
+  if (target.channel) {
+    const { project } = target;
+    const theirs = target.channel.kind === "client" && project !== undefined && project.clientId === actor.clientId;
+    return theirs && (ctx.memberProjectIds?.has(project.id) ?? false) ? ALLOW : deny("not_found");
+  }
   if (kind === "task" || kind === "payout_request" || kind === "share_link" || kind === "member") {
     return deny("visibility");
   }
@@ -195,7 +211,7 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
   if (!link || link.status !== "active") return deny("not_found");
   const kind = target.ref.kind;
   if (kind === "task" || kind === "payout_request" || kind === "member") return deny("visibility");
-  if (kind === "project_container" || target.raw) return deny("not_found");
+  if (kind === "project_container" || target.raw || target.channel) return deny("not_found");
   if (kind === "share_link") return target.shareLink?.id === link.id ? ALLOW : deny("not_found");
   if (target.canvas) {
     return link.scopeType === "canvas" && link.canvasProjectId === target.project?.id ? outsideCanvasVisibility(target) : deny("not_found");

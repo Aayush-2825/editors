@@ -41,6 +41,8 @@ import type {
   StoryboardFacts,
   StoryboardVersionFacts,
   CanvasPublicationFacts,
+  ChannelFacts,
+  MessageFacts,
   ShareLinkFacts,
   TaskFacts,
   VersionFacts,
@@ -105,6 +107,8 @@ export interface World {
   storyboards: Mutable<StoryboardFacts>[];
   storyboardVersions: Mutable<StoryboardVersionFacts>[];
   canvasPublications: Mutable<CanvasPublicationFacts>[];
+  channels: Mutable<ChannelFacts>[];
+  messages: Mutable<MessageFacts>[];
   requests: (Mutable<Omit<ReviewRequestFacts, "reviewers">> & { reviewers: Mutable<ReviewerSeat>[] })[];
   comments: Mutable<CommentFacts>[];
   shareLinks: Mutable<ShareLinkFacts>[];
@@ -217,6 +221,8 @@ export function world(): World {
       { id: "bv-1", storyboardId: "b-1", publishedById: IDS.editor, reviewStatus: "in_review", isClientVisible: true, clientDownloadEnabled: false },
     ],
     canvasPublications: [{ id: "cp-1", projectId: "p-1", isCurrent: true }],
+    channels: [{ id: "ch-1", kind: "project", projectId: "p-1", isArchived: false, projectArchived: false, isMember: false }],
+    messages: [{ id: "msg-1", channelId: "ch-1", authorUserId: IDS.editor, deleted: false }],
     scriptVersions: [
       {
         id: "sv-1",
@@ -338,6 +344,8 @@ export function toContext(actor: PolicyContext["actor"], w: World = world()): Po
     storyboards: byId(w.storyboards),
     storyboardVersions: byId(w.storyboardVersions),
     canvasPublications: byId(w.canvasPublications),
+    channels: byId(w.channels),
+    messages: byId(w.messages),
     reviewRequests: byId(requests),
     openRequestByVersion: new Map(
       requests.filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId)!, r]),

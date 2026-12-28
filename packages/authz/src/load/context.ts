@@ -51,6 +51,7 @@ import { placedProjectCondition } from "./scope.js";
 import { loadScripts } from "./scripts.js";
 import { loadStoryboards } from "./storyboards.js";
 import { loadCanvases } from "./canvas.js";
+import { loadChat } from "./chat.js";
 
 /** The resources a request or list page is about. */
 export interface PolicyRefs {
@@ -70,6 +71,9 @@ export interface PolicyRefs {
   /** Projects whose canvas is asked about. */
   readonly canvasIds?: readonly string[];
   readonly canvasPublicationIds?: readonly string[];
+  readonly channelIds?: readonly string[];
+  /** `messages.id`; their channels come with them. */
+  readonly messageIds?: readonly string[];
   readonly payoutRequestIds?: readonly string[];
   /** `workspace_members.id`. */
   readonly memberIds?: readonly string[];
@@ -109,6 +113,8 @@ function emptyContext(actor: Actor, workspaceId: string): PolicyContext {
     storyboards: new Map(),
     storyboardVersions: new Map(),
     canvasPublications: new Map(),
+    channels: new Map(),
+    messages: new Map(),
     reviewRequests: new Map(),
     openRequestByVersion: new Map(),
     comments: new Map(),
@@ -547,6 +553,9 @@ export async function loadPolicyContext(
     now,
   );
 
+  // 11. Chat: the channels asked for and those of the messages asked for, with their projects.
+  const chat = await loadChat(repo, { channelIds: unique(refs.channelIds), messageIds: unique(refs.messageIds), userId }, projectFacts);
+
   const payoutFacts = new Map<string, PayoutRequestFacts>();
   for (const row of workspaceRows) {
     if (row.payoutId === null) continue;
@@ -582,6 +591,8 @@ export async function loadPolicyContext(
     storyboards: board.storyboards,
     storyboardVersions: board.versions,
     canvasPublications,
+    channels: chat.channels,
+    messages: chat.messages,
     reviewRequests: reviewRequestFacts,
     openRequestByVersion: new Map(
       [...reviewRequestFacts.values()].filter((r) => r.status === "open").map((r) => [(r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId)!, r]),

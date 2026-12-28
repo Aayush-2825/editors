@@ -1,6 +1,8 @@
 import type { ResourceRef } from "../actions.js";
 import type {
   CanvasPublicationFacts,
+  ChannelFacts,
+  MessageFacts,
   CommentFacts,
   ContainerFacts,
   DeletedFacts,
@@ -40,6 +42,9 @@ export interface Target {
   /** Set for the live canvas and for its publications, with the project. */
   readonly canvas?: true;
   readonly canvasPublication?: CanvasPublicationFacts;
+  /** Set for a channel and its messages, with the channel's project. */
+  readonly channel?: ChannelFacts;
+  readonly message?: MessageFacts;
   readonly request?: ReviewRequestFacts;
   readonly comment?: CommentFacts;
   readonly shareLink?: ShareLinkFacts;
@@ -131,6 +136,13 @@ export function resolveTarget(ctx: PolicyContext, ref: ResourceRef): Target | nu
       return canvasChain(ctx, ref, ref.id);
     case "canvas_publication":
       return publicationChain(ctx, ref, ref.id);
+    case "channel":
+      return channelChain(ctx, ref, ref.id);
+    case "message": {
+      const message = ctx.messages.get(ref.id);
+      const chain = message && channelChain(ctx, ref, message.channelId);
+      return message && chain ? { ...chain, message } : null;
+    }
     case "own_view":
     case "workspace":
       return ref.id === ctx.workspace.id ? { ref } : null;
@@ -181,6 +193,14 @@ function storyboardVersionChain(ctx: PolicyContext, ref: ResourceRef, versionId:
   if (!storyboardVersion || !chain) return null;
   const request = ctx.openRequestByVersion.get(storyboardVersion.id);
   return request ? { ...chain, storyboardVersion, request } : { ...chain, storyboardVersion };
+}
+
+function channelChain(ctx: PolicyContext, ref: ResourceRef, channelId: string): Target | null {
+  const channel = ctx.channels.get(channelId);
+  if (!channel) return null;
+  if (channel.projectId === null) return { ref, channel };
+  const project = ctx.projects.get(channel.projectId);
+  return project ? { ref, project, channel } : null;
 }
 
 function canvasChain(ctx: PolicyContext, ref: ResourceRef, projectId: string): Target | null {
