@@ -24,7 +24,7 @@ import { CONTAINER_LIMITS, NO_CLIENT_ROOT } from "@repo/shared";
 import { ApiHttpError, isUniqueViolation } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
-import { assertFresh, NOT_DELETED, restoreConflict, versioned, type AuditSource } from "./support.js";
+import { assertFresh, NOT_DELETED, pastPurge, restoreConflict, versioned, type AuditSource } from "./support.js";
 
 type ContainerRow = typeof projectContainers.$inferSelect;
 
@@ -250,7 +250,7 @@ async function restore(repo: ScopedRepository, input: { containerId: string; aud
       if (!seen) throw containerGone();
       await lockRoots(tx, [seen.clientId]);
       const [row] = await tx.select().from(projectContainers).where(gone).limit(1);
-      if (!row) throw containerGone();
+      if (!row || pastPurge(row.purgeAfter)) throw containerGone();
 
       const live = await tx
         .select({ id: projectContainers.id, parentId: projectContainers.parentId, depth: projectContainers.depth, name: projectContainers.name })
