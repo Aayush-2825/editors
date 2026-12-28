@@ -104,6 +104,8 @@ import type {
   ScriptVersionRow,
   WireVersionNote,
 } from "./script-wire";
+import type { OutsideBoardComment, OutsideBoardVersion } from "./storyboard-wire";
+import type { OutsideCanvas, OutsideCanvasComment } from "./canvas-wire";
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
 import type { HomeResponse } from "./home-wire";
@@ -127,7 +129,7 @@ const scriptPath = (scriptId: string, rest = "") => `/api/v1/workspace/scripts/$
 const scriptVersionPath = (versionId: string, rest = "") => `/api/v1/workspace/script-versions/${encodeURIComponent(versionId)}${rest}`;
 
 /** What a review is asked about: a version of a video, or of a script. */
-export type ReviewedPath = "videos/versions" | "script-versions";
+export type ReviewedPath = "videos/versions" | "script-versions" | "storyboard-versions";
 
 const MENTION_PATHS: Record<MentionSubject["kind"], string> = {
   video: "videos/versions",
@@ -810,6 +812,11 @@ export interface ShareViewResponse {
   comments: ClientCommentRow[];
   /** On a script's link only; null while nothing of it is shown. */
   script?: { version: OutsideScriptVersion; comments: WireVersionNote[] } | null;
+  /** On a board's link only; null while no version of it is shown. */
+  storyboard?: { version: OutsideBoardVersion; comments: OutsideBoardComment[] } | null;
+  /** On a canvas link only; null while nothing of it is published. */
+  canvas?: (OutsideCanvas & { comments: OutsideCanvasComment[] }) | null;
+  canDownload?: boolean;
   nextCursor: string | null;
   /** What the link and the workspace allow this visitor, so that nothing is offered that cannot work. */
   canComment: boolean;

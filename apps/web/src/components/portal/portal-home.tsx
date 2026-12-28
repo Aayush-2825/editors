@@ -13,6 +13,7 @@ import { isApproved, type PortalVideo } from "@/lib/portal";
 import { fetchAll, PICKER_CAP } from "@/lib/use-cursor-list";
 import { useCopy } from "@/lib/use-copy";
 import { FinalFiles } from "./final-files";
+import { PortalBoards } from "./portal-boards";
 import { PortalScripts } from "./portal-scripts";
 import { ProjectsView } from "./projects-view";
 import { WaitingForYou } from "./waiting-for-you";
@@ -74,6 +75,7 @@ export function PortalHome() {
       {isHome ? <WaitingForYou videos={videos} projectName={projectName} /> : null}
       <ProjectsView tree={tree} videos={videos} place={place} onOpen={(next) => void setPlace(next)} />
       {isHome ? <PortalScripts /> : null}
+      {isHome ? <PortalBoards /> : null}
       {isHome ? (
         <FinalFiles
           deliverables={approved.map(({ deliverable }) => deliverable)}

@@ -142,6 +142,11 @@ export function ProjectPage({ projectId }: { projectId: string }) {
             <Link href={`/tasks?project=${encodeURIComponent(projectId)}`} className={flatButtonVariants({ variant: "ghost" })}>
               Tasks
             </Link>
+            {!limited ? (
+              <Link href={`/projects/${encodeURIComponent(projectId)}/storyboards`} className={flatButtonVariants({ variant: "ghost" })}>
+                Storyboards
+              </Link>
+            ) : null}
             <Link href={`/projects/${encodeURIComponent(projectId)}/deleted`} className={flatButtonVariants({ variant: "ghost" })}>
               Recently deleted
             </Link>

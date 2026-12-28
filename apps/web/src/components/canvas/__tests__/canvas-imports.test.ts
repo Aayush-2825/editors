@@ -25,9 +25,9 @@ describe("the canvas library", () => {
     expect(view).not.toMatch(/^import (?!type).*canvas-board/m);
   });
 
-  it("is reached from the one dev route", () => {
+  it("is reached from the dev route, and its player from a linked clip", () => {
     const outside = having(/["'](@\/components|\.[^"']*)\/canvas(\/|["'])/).filter((file) => !file.startsWith("components/canvas/"));
-    expect(outside).toEqual(["app/dev/canvas-spike/page.tsx"]);
+    expect(outside.sort()).toEqual(["app/dev/canvas-spike/page.tsx", "components/storyboards/frame-links.tsx"]);
   });
 });
 
