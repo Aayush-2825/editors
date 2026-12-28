@@ -136,7 +136,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       method: "POST",
       url: `/api/v1/invitations/${invitationId}/accept`,
       headers: { cookie },
-      payload: {},
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
   }
 
@@ -566,7 +566,7 @@ describe("apps/api Invitation role & security integration tests", () => {
         method: "POST",
         url: `/api/v1/invitations/${createdBody.invitation.id}/accept`,
         headers: { cookie: userCookies },
-        payload: {},
+        payload: { consent: { granted: true, policyVersion: "2026-11" } },
       });
       expect(acceptRes.statusCode).toBe(200);
       expect(acceptRes.json<{ role: string }>().role).toBe(role);
@@ -677,7 +677,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       method: "POST",
       url: `/api/v1/invitations/${firstInvId}/accept`,
       headers: { cookie: existingCookies },
-      payload: {},
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(firstAccept.statusCode).toBe(200);
     const memberId = firstAccept.json<{ memberId: string }>().memberId;
@@ -726,7 +726,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       method: "POST",
       url: `/api/v1/invitations/${secondInvId}/accept`,
       headers: { cookie: reSignInCookies },
-      payload: {},
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(secondAccept.statusCode).toBe(409);
     expect(secondAccept.json<{ code: string }>().code).toBe(
@@ -800,7 +800,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       method: "POST",
       url: `/api/v1/invitations/${reuseInvId}/accept`,
       headers: { cookie: reuseCookies },
-      payload: {},
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(firstAccept.statusCode).toBe(200);
 
@@ -808,7 +808,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       method: "POST",
       url: `/api/v1/invitations/${reuseInvId}/accept`,
       headers: { cookie: reuseCookies },
-      payload: {},
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(secondAccept.statusCode).toBe(409);
     expect(secondAccept.json<{ code: string }>().code).toBe(
@@ -838,7 +838,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       method: "POST",
       url: `/api/v1/invitations/${expiredInvId}/accept`,
       headers: { cookie: expiredCookies },
-      payload: {},
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(acceptExpired.statusCode).toBe(410);
     expect(acceptExpired.json<{ code: string }>().code).toBe(
@@ -881,7 +881,7 @@ describe("apps/api Invitation role & security integration tests", () => {
       method: "POST",
       url: `/api/v1/invitations/${inv1Id}/accept`,
       headers: { cookie: multiCookies },
-      payload: {},
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(acceptRes.statusCode).toBe(200);
     const memberId = acceptRes.json<{ memberId: string }>().memberId;
@@ -1295,7 +1295,7 @@ describe("apps/api Invitation role & security integration tests", () => {
         method: "POST",
         url: `/api/v1/invitations/${invId}/accept`,
         headers: { cookie: userCookies },
-        payload: {},
+        payload: { consent: { granted: true, policyVersion: "2026-11" } },
       });
       expect(accept.statusCode).toBe(200);
 

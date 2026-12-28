@@ -1130,7 +1130,8 @@ export const api = {
     apiRequest<{ invitation: PublicInvitationDetail }>(
       `/api/v1/invitations/${encodeURIComponent(invitationId)}`,
     ),
-  acceptInvitation: (invitationId: string) =>
+  /** The consent goes with the accept: the API writes both or neither. */
+  acceptInvitation: (invitationId: string, consent: { granted: true; policyVersion: string }) =>
     apiRequest<{
       accepted: boolean;
       workspaceId: string;
@@ -1140,6 +1141,7 @@ export const api = {
       memberId: string;
     }>(`/api/v1/invitations/${encodeURIComponent(invitationId)}/accept`, {
       method: "POST",
+      body: JSON.stringify({ consent }),
     }),
 
   // Tenant Workspace

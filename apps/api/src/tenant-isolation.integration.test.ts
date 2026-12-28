@@ -275,6 +275,7 @@ describe("references to things that are gone or hidden", () => {
       method: "POST",
       url: "/api/v1/invitations/invite-reviewer/accept",
       headers,
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(response.statusCode, response.body).toBe(200);
     const access = await handle.db.select().from(clientProjectAccess);

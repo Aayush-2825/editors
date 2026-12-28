@@ -31,6 +31,8 @@ interface JoinedWorkspace {
 }
 
 const CONSENT_NEEDED = "Please accept the privacy and data processing terms to join.";
+/** What the box says they agree to. */
+const CONSENT = { granted: true, policyVersion: "2026-11" } as const;
 
 const ROLE_LABEL: Record<PublicInvitationDetail["role"], string> = {
   agency_owner: "Agency Owner",
@@ -53,7 +55,7 @@ function AcceptInviteContent({
   unconsented,
   setUnconsented,
 }: {
-  /** Joined, but without the consent on record. */
+  /** Already a member, but without the consent on record. */
   unconsented: JoinedWorkspace | null;
   setUnconsented: (joined: JoinedWorkspace | null) => void;
 }) {
@@ -184,7 +186,7 @@ function AcceptInviteContent({
 
   /** The consent, asked for a second time when the first try fails. False when both did. */
   const recordConsent = async () => {
-    const send = () => api.recordConsent({ consentType: "dpdp_processing", granted: true, policyVersion: "2026-11" });
+    const send = () => api.recordConsent({ consentType: "dpdp_processing", ...CONSENT });
     try {
       await send().catch(send);
       return true;
@@ -209,20 +211,18 @@ function AcceptInviteContent({
 
   const finishAndRedirect = async (invitationId: string) => {
     if (!consentAccepted) throw new CopyError(CONSENT_NEEDED);
-    let joined: JoinedWorkspace;
     try {
-      const accepted = await api.acceptInvitation(invitationId);
+      const accepted = await api.acceptInvitation(invitationId, CONSENT);
       notify({ message: `Joined ${accepted.workspaceName}.`, tone: "success" });
-      joined = accepted;
+      enterWorkspace(accepted);
     } catch (err) {
       if (!(err instanceof ApiClientError)) throw err;
       const already = await findExistingMembership(err);
       if (!already) throw new CopyError(invitationErrorMessage(err, errorCopy(err, "Could not accept invitation.")));
       notify({ message: `You already joined ${already.workspaceName}.`, tone: "success" });
-      joined = already;
+      // This accept wrote nothing, so their consent is recorded on its own.
+      await consentAndEnter(already);
     }
-    // The consent is for the workspace, so it is taken down only from somebody who is in it.
-    await consentAndEnter(joined);
   };
 
   /**
@@ -545,7 +545,7 @@ function AcceptInviteContent({
         <div className="flex flex-col gap-3">
           <div role="alert">
             <AuthNotice tone="urgent" title="Consent not recorded">
-              You joined {unconsented.workspaceName}, but your consent was not recorded. Retry to go in.
+              You are a member of {unconsented.workspaceName}, but your consent was not recorded. Retry to go in.
             </AuthNotice>
           </div>
           <Button variant="primary" className={authAction} onClick={() => void handleRetryConsent()} loading={submitting}>

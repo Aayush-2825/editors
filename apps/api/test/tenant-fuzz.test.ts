@@ -592,6 +592,7 @@ describe("allowlisted routes", () => {
       method: "POST",
       url: "/api/v1/invitations/invite-b/accept",
       headers: { cookie },
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     // Someone else's invitation is the same 404 as an unknown id (A9.1).
     expect(response.statusCode, response.body).toBe(404);
