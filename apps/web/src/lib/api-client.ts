@@ -816,7 +816,6 @@ export interface ShareViewResponse {
   storyboard?: { version: OutsideBoardVersion; comments: OutsideBoardComment[] } | null;
   /** On a canvas link only; null while nothing of it is published. */
   canvas?: (OutsideCanvas & { comments: OutsideCanvasComment[] }) | null;
-  canDownload?: boolean;
   nextCursor: string | null;
   /** What the link and the workspace allow this visitor, so that nothing is offered that cannot work. */
   canComment: boolean;
@@ -1700,6 +1699,7 @@ export const api = {
       expiresAt?: string | null;
       canComment?: boolean;
       canApprove?: boolean;
+      canDownload?: boolean;
     },
     slug?: string | null,
   ) =>
