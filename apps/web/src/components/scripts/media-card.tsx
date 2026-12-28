@@ -138,5 +138,7 @@ function Shown({ item }: { item: Extract<ResolvedReference, { available: true }>
   if (item.kind === "library_item") {
     return <Card title={item.view.title} meta={item.view.fileName} action={<Open href="/library">Open library</Open>} />;
   }
+  // A script points at none of the other kinds; a canvas does, and draws them itself.
+  if (item.kind !== "script") return <Line>Not available</Line>;
   return <Card title={item.view.title} meta="Script" action={<Open href={`/scripts/${encodeURIComponent(item.view.id)}`}>Open</Open>} />;
 }
