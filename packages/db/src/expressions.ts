@@ -7,7 +7,7 @@ import { ilike, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { GRACE_PERIOD_DAYS, TEXT_SORT_KEY_LENGTH, type EditedStatus } from "@repo/shared";
 import type { NamedSortKey } from "./pagination.js";
-import { canvases, storyboards, storyboardVersions,
+import { canvases, channelMembers, messages, storyboards, storyboardVersions,
   auditLogs,
   clients,
   commentMentions,
@@ -349,4 +349,14 @@ export function valuePerRow<T>(id: AnyColumn, column: AnyColumn, values: Readonl
 /** The next `row_version` of every row an update touches. */
 export function oneMore(column: AnyColumn): SQL<number> {
   return sql<number>`${column} + 1`;
+}
+
+/** The outer `messages` row is past the mark in the joined `channel_members` row; no row reads nothing. */
+export function unreadMessage(): SQL {
+  return sql`${messages.seq} > coalesce(${channelMembers.lastReadSeq}, 0)`;
+}
+
+/** The larger of the column and `value`: a mark never goes back. */
+export function atLeast(column: AnyColumn, value: number): SQL<number> {
+  return sql<number>`greatest(${column}, ${value}::int)`;
 }

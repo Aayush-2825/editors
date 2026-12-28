@@ -219,7 +219,7 @@ export function createInboxRoutes(deps: InboxRoutesDeps): FastifyPluginAsyncZod 
     const asked = rows.flatMap((row) => (row.targetType === "project_access_request" && row.projectId !== null ? [row.projectId] : []));
     const policy = await authz.load({ ...refs, projectIds: [...idsOf("project"), ...asked] });
     const rooms = await repo.select().from(channels).where(inArray(channels.id, idsOf("channel")));
-    const role = actor.kind === "member" ? actor.role : null;
+    const role = actor.kind === "member" ? actor.role : actor.kind === "client" ? ("client_reviewer" as const) : null;
     const open = new Set((await filterAccessibleChatChannels(repo, { userId: actorUserId(actor)!, role }, rooms)).map((room) => room.id));
     const may = (ref: ResourceRef, action: "view" | "view_billing" = "view") => authorize(policy, ref, action).allow;
     return {

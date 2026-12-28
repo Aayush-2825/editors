@@ -1,50 +1,61 @@
+/**
+ * Team chat, and the client's own channel on the portal (CONVERSATIONS-PLAN §2B to §5B).
+ * A channel or message the caller may not see is 404. Client responses are built by
+ * `clientMessages`, which holds no id of a person and no address.
+ */
 import type { AppAuth } from "@repo/auth";
-import { appendEvent } from "@repo/commands";
+import { actorUserId } from "@repo/authz";
 import {
   and,
   asc,
   channelMembers,
   channels,
-  desc,
   eq,
+  filterAccessibleChatChannels,
   generateId,
-  ilike,
   inArray,
-  isNull,
-  lt,
   messageReactions,
   messages,
-  or,
   projectMemberAssignments,
   projects,
   users,
   workspaceMembers,
-  canUserAccessChatChannel,
-  filterAccessibleChatChannels,
-  type ChatChannelAccessTarget,
   type Database,
   type ScopedRepository,
-  newerThan,
-  count,
-  not,
 } from "@repo/db";
 import {
-  canAccessWorkspaceChat,
   canSendDirectMessage,
   createChannelSchema,
   createDmSchema,
   createMessageSchema,
+  MENTION_CANDIDATES_LIMIT,
   pinMessageSchema,
   toggleReactionSchema,
   updateMessageSchema,
   type ChatServerEvent,
-  type WorkspaceRole,
+  type CreateMessageInput,
 } from "@repo/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import {
+  channelWire,
+  chatMentionCandidates,
+  clientMessages,
+  editMessage,
+  markRead,
+  pageMessages,
+  readState,
+  sendMessage,
+  staffMessages,
+  type ChannelRow,
+  type Person,
+} from "../commands/chat.js";
 import type { DomainConfig } from "../lib/domain.js";
 import { ApiHttpError } from "../lib/errors.js";
-import { requireWorkspaceAuthz } from "../middleware/authz.js";
+import { requireRequestAuthz, requireWorkspaceAuthz, type RequestAuthz } from "../middleware/authz.js";
+
+export { mentionsPerson } from "../commands/chat.js";
 
 export interface ChatRoutesDeps {
   db: Database;
@@ -53,66 +64,92 @@ export interface ChatRoutesDeps {
   publishChatEvent?: (event: ChatServerEvent) => void | Promise<void>;
 }
 
-type ChatViewer = { userId: string; role: WorkspaceRole };
+type MessageRow = typeof messages.$inferSelect;
 
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/**
- * Whether `body` mentions a person by "@Full Name" or "@First", as whole words:
- * "@Samantha" does not mention Sam, and "mail@sam" is not a mention.
- */
-export const mentionsPerson = (body: string, name: string): boolean => {
-  const first = name.split(" ")[0] ?? name;
-  const options = [name, ...(first.length >= 2 && first !== name ? [first] : [])];
-  return options.some((option) =>
-    new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRegExp(option)}(?![\\p{L}\\p{N}_])`, "iu").test(body),
-  );
+const channelParams = z.object({ channelId: z.string().min(1) });
+const messageParams = z.object({ messageId: z.string().min(1) });
+const seqNumber = z.coerce.number().int().min(0).max(2_147_483_647);
+const readBody = z.object({ seq: z.number().int().min(0).max(2_147_483_647).optional() }).nullish();
+const candidatesQuery = z.object({ q: z.string().trim().max(80).optional() });
+const updateChannelSchema = z
+  .object({ name: z.string().trim().min(1).max(80).optional(), description: z.string().trim().max(240).nullable().optional() })
+  .refine((body) => body.name !== undefined || body.description !== undefined, "Change something.");
+const editSchema = updateMessageSchema.extend({ mentions: createMessageSchema.shape.mentions });
+const pageShape = {
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  before: seqNumber.optional(),
+  after: seqNumber.optional(),
+  around: seqNumber.optional(),
 };
+const onePlace = (query: { before?: number; after?: number; around?: number }) => [query.before, query.after, query.around].filter((at) => at !== undefined).length <= 1;
+const clientPageQuery = z.object(pageShape).refine(onePlace, "Ask from one place.");
+const staffPageQuery = z
+  .object({
+    ...pageShape,
+    q: z.string().trim().min(1).max(200).optional(),
+    beforeCreatedAt: z.string().datetime().optional(),
+    beforeId: z.string().min(1).optional(),
+  })
+  .refine(onePlace, "Ask from one place.")
+  .superRefine((query, context) => {
+    if (Boolean(query.beforeCreatedAt) !== Boolean(query.beforeId)) {
+      context.addIssue({ code: "custom", path: ["beforeId"], message: "Both cursor fields are required." });
+    }
+  });
 
-/** Who of the team a message names; who of them may open the channel is asked when they are told (CV0). */
-const staffNamedIn = async (repo: ScopedRepository, body: string, authorId: string): Promise<string[]> => {
-  const members = await repo
-    .select({ userId: workspaceMembers.userId, role: workspaceMembers.role, name: users.name })
-    .from(workspaceMembers)
-    .innerJoin(users, eq(workspaceMembers.userId, users.id));
-  return members
-    .filter((member) => member.userId !== authorId && canAccessWorkspaceChat(member.role) && mentionsPerson(body, member.name))
-    .map((member) => member.userId)
-    .sort();
-};
+const messageNotFound = () => new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
 
-const requireChatChannelAccess = async (
-  repo: ScopedRepository,
-  viewer: ChatViewer,
-  channel: ChatChannelAccessTarget,
-) => {
-  if (!(await canUserAccessChatChannel(repo, viewer, channel))) {
-    throw new ApiHttpError(403, "FORBIDDEN", "Chat channel access denied.");
-  }
-};
+/** A message row as the team's write routes have always answered it: never the row itself. */
+const messageWire = (row: MessageRow) => ({
+  id: row.id,
+  workspaceId: row.workspaceId,
+  channelId: row.channelId,
+  authorUserId: row.authorUserId,
+  threadParentId: row.threadParentId,
+  body: row.body,
+  attachments: [] as never[],
+  isPinned: row.isPinned,
+  pinnedByUserId: row.pinnedByUserId,
+  editedAt: row.editedAt,
+  deletedAt: row.deletedAt,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+});
 
-const requireMessageChannelAccess = async (
-  repo: ScopedRepository,
-  viewer: ChatViewer,
-  channelId: string,
-) => {
-  const [channel] = await repo
-    .select()
-    .from(channels)
-    .where(and(eq(channels.id, channelId), eq(channels.workspaceId, repo.workspaceId)))
-    .limit(1);
-  if (!channel) {
-    throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
-  }
-  await requireChatChannelAccess(repo, viewer, channel);
-};
+async function channelRow(repo: ScopedRepository, channelId: string): Promise<ChannelRow> {
+  const [channel] = await repo.select().from(channels).where(eq(channels.id, channelId)).limit(1);
+  if (!channel) throw new ApiHttpError(404, "NOT_FOUND", "Not found.");
+  return channel;
+}
+
+/** The message and its channel, once the caller may see them; a deleted one is gone for every write. */
+async function liveMessage(authz: RequestAuthz, messageId: string) {
+  await authz.authorize({ kind: "message", id: messageId }, "view");
+  const [message] = await authz.repo.select().from(messages).where(eq(messages.id, messageId)).limit(1);
+  if (!message || message.deletedAt) throw messageNotFound();
+  return { message, channel: await channelRow(authz.repo, message.channelId) };
+}
+
+/** Names only: an address is never part of a list of people to mention. */
+async function candidates(repo: ScopedRepository, channel: ChannelRow, author: Person, q: string | undefined) {
+  const start = q?.toLocaleLowerCase() ?? "";
+  const list = await chatMentionCandidates(repo, channel, author);
+  return {
+    candidates: list
+      .filter((one) => one.name.toLocaleLowerCase().startsWith(start))
+      .slice(0, MENTION_CANDIDATES_LIMIT)
+      .map(({ userId, name, role, kind }) => ({ userId, name, ...(author.role === "client_reviewer" ? {} : { role }), kind })),
+  };
+}
 
 export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
   return async (app) => {
-    const publishChatEvent = async (event: ChatServerEvent) => {
+    const publish = async (channel: ChannelRow, event: Omit<ChatServerEvent, "workspaceId" | "channelId">) => {
       if (!deps.publishChatEvent) return;
+      // Nothing of a client channel's words travels by the socket: a reader fetches them.
+      const { message, ...rest } = event;
       try {
-        await deps.publishChatEvent(event);
+        await deps.publishChatEvent({ ...rest, ...(message && channel.kind !== "client" ? { message } : {}), workspaceId: channel.workspaceId, channelId: channel.id });
       } catch (error) {
         // The database mutation is already committed. Keep its REST response
         // successful so clients do not retry and create duplicate mutations;
@@ -120,789 +157,347 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
         app.log.error({ err: error }, "Failed to publish chat event; client must backfill.");
       }
     };
+
+    /** A member of the team, with the request's authz. A client gets 403 here. */
+    const team = async (request: FastifyRequest) => {
+      const member = await requireWorkspaceAuthz(deps, request, "view_studio");
+      return { ...member, authz: await requireRequestAuthz(deps, request), author: { userId: member.userId, role: member.role } satisfies Person };
+    };
+
+    /** The portal's routes, after the resource has been authorised. Staff have their own. */
+    const client = (authz: RequestAuthz): Person => {
+      if (authz.actor.kind !== "client") throw new ApiHttpError(403, "FORBIDDEN", "This is the client's side of the chat.");
+      return { userId: actorUserId(authz.actor)!, role: "client_reviewer" };
+    };
+
+    const send = (authz: RequestAuthz, channel: ChannelRow, author: Person, input: CreateMessageInput) =>
+      sendMessage(authz.repo, authz.load, channel, {
+        channelId: channel.id,
+        author,
+        body: input.body,
+        threadParentId: input.threadParentId,
+        clientMessageId: input.clientMessageId,
+        mentions: input.mentions,
+        references: input.references,
+      });
+
+    const remove = async (authz: RequestAuthz, channel: ChannelRow, message: MessageRow) => {
+      const deletedAt = new Date();
+      await authz.repo.update(messages).set({ deletedAt, updatedAt: deletedAt }).where(eq(messages.id, message.id));
+      await publish(channel, { type: "message.deleted", messageId: message.id, seq: message.seq, mutation: { deletedAt: deletedAt.toISOString() } });
+      return { ok: true, id: message.id };
+    };
+
+    const react = async (authz: RequestAuthz, channel: ChannelRow, message: MessageRow, userId: string, emoji: string) => {
+      const mine = and(eq(messageReactions.messageId, message.id), eq(messageReactions.userId, userId), eq(messageReactions.emoji, emoji));
+      const removed = await authz.repo.delete(messageReactions).where(mine).returning({ id: messageReactions.id });
+      const added = removed.length === 0;
+      if (added) await authz.repo.insert(messageReactions).values({ id: generateId(), messageId: message.id, userId, emoji }).onConflictDoNothing();
+      await publish(channel, {
+        type: "message.reaction",
+        messageId: message.id,
+        seq: message.seq,
+        // Who reacted is the team's to read; a client channel says only that something changed.
+        mutation: channel.kind === "client" ? { emoji, added } : { emoji, userId, added },
+      });
+      return { added, emoji };
+    };
+
     app.get("/api/v1/workspace/channels", async (request) => {
-      const { repo, workspaceId, userId, role, _perm } = await requireWorkspaceAuthz(deps, request, "view_studio");
-      
-      let rows = await repo
-        .select()
-        .from(channels)
-        .where(
-          and(
-            eq(channels.workspaceId, workspaceId),
-            eq(channels.isArchived, false),
-          ),
-        )
-        .orderBy(asc(channels.createdAt));
-
+      const { repo, userId, role, _perm, authz } = await team(request);
+      let rows = await repo.select().from(channels).where(eq(channels.isArchived, false)).orderBy(asc(channels.createdAt), asc(channels.id));
       if (rows.length === 0) {
-        const defaultId = generateId();
-        const [created] = await repo
-          .insert(channels)
-          .values({
-            id: defaultId,
-            workspaceId,
-            kind: "workspace",
-            name: "general",
-            createdById: userId,
-          })
-          .returning();
-        if (created) rows = [created];
+        rows = await repo.insert(channels).values({ id: generateId(), kind: "workspace", name: "general", createdById: userId }).returning();
       }
-
       const visible = await filterAccessibleChatChannels(repo, { userId, role }, rows);
-
-      const unreadByChannel = new Map<string, number>();
-      if (visible.length > 0) {
-        const unreadRows = await repo
-          .select({
-            channelId: messages.channelId,
-            unreadCount: count(),
-          })
-          .from(messages)
-          .leftJoin(
-            channelMembers,
-            and(
-              eq(channelMembers.channelId, messages.channelId),
-              eq(channelMembers.userId, userId),
-            ),
-          )
-          .where(
-            and(
-              eq(messages.workspaceId, workspaceId),
-              isNull(messages.deletedAt),
-              not(eq(messages.authorUserId, userId)),
-              newerThan(messages.createdAt, channelMembers.lastReadAt),
-            ),
-          )
-          .groupBy(messages.channelId);
-        for (const row of unreadRows) {
-          unreadByChannel.set(row.channelId, Number(row.unreadCount));
-        }
-      }
-
+      const { marks, unread } = await readState(repo, userId, visible.map((channel) => channel.id));
+      const policy = await authz.load({ channelIds: visible.map((channel) => channel.id) });
       return {
         channels: visible.map((channel) => ({
-          ...channel,
-          unreadCount: unreadByChannel.get(channel.id) ?? 0,
+          ...channelWire(channel),
+          unreadCount: unread.get(channel.id) ?? 0,
+          lastSeq: channel.lastSeq,
+          lastReadSeq: marks.get(channel.id) ?? 0,
+          _perm: authz.allowedActions(policy, { kind: "channel", id: channel.id }),
         })),
         _perm,
       };
     });
 
-    app.post(
-      "/api/v1/workspace/channels",
-      {
-        schema: {
-          body: createChannelSchema,
-        },
-      },
-      async (request, reply) => {
-        const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "manage_channels");
-
-        const body = request.body;
-        
-        if (body.projectId) {
-          const [proj] = await repo
-            .select({ id: projects.id })
-            .from(projects)
-            .where(
-              and(
-                eq(projects.id, body.projectId),
-                eq(projects.workspaceId, workspaceId),
-              ),
-            )
-            .limit(1);
-          if (!proj) {
-            throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
-          }
-        }
-
-        const [created] = await repo
-          .insert(channels)
-          .values({
-            id: generateId(),
-            workspaceId,
-            kind: body.kind,
-            name: body.name,
-            description: body.description ?? null,
-            projectId: body.projectId ?? null,
-            createdById: userId,
-          })
-          .returning();
-
-        return reply.status(201).send({ channel: created });
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/dms",
-      {
-        schema: {
-          body: createDmSchema,
-        },
-      },
-      async (request, reply) => {
-        const { repo, workspaceId, userId, role, name } = await requireWorkspaceAuthz(deps, request, "send_message");
-
-        const { recipientUserId } = request.body;
-        if (recipientUserId === userId) {
-          throw new ApiHttpError(400, "INVALID_RECIPIENT", "Cannot DM yourself.");
-        }
-
-        const [recipient] = await repo
-          .select({
-            memberId: workspaceMembers.id,
-            userId: workspaceMembers.userId,
-            role: workspaceMembers.role,
-            name: users.name,
-          })
-          .from(workspaceMembers)
-          .innerJoin(users, eq(workspaceMembers.userId, users.id))
-          .where(
-            and(
-              eq(workspaceMembers.workspaceId, workspaceId),
-              eq(workspaceMembers.userId, recipientUserId),
-            ),
-          )
-          .limit(1);
-
-        if (!recipient) {
-          throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Recipient not in workspace.");
-        }
-
-        const [senderMember] = await repo
-          .select({ id: workspaceMembers.id })
-          .from(workspaceMembers)
-          .where(
-            and(
-              eq(workspaceMembers.workspaceId, workspaceId),
-              eq(workspaceMembers.userId, userId),
-            ),
-          )
-          .limit(1);
-
-        let shareActiveProject = false;
-        if (senderMember) {
-          const senderProj = await repo
-            .select({ projectId: projectMemberAssignments.projectId })
-            .from(projectMemberAssignments)
-            .where(eq(projectMemberAssignments.memberId, senderMember.id));
-          const recipProj = await repo
-            .select({ projectId: projectMemberAssignments.projectId })
-            .from(projectMemberAssignments)
-            .where(eq(projectMemberAssignments.memberId, recipient.memberId));
-          const senderSet = new Set(senderProj.map((p) => p.projectId));
-          shareActiveProject = recipProj.some((p) => senderSet.has(p.projectId));
-        }
-
-        if (!canSendDirectMessage(role, recipient.role, shareActiveProject)) {
-          throw new ApiHttpError(
-            403,
-            "DM_POLICY_BLOCKED",
-            "Direct messages between editors/scriptwriters require a shared project.",
-          );
-        }
-
-        // Reuse existing DM channel if one already exists between the two users
-        const existingDms = await repo
-          .select()
-          .from(channels)
-          .where(
-            and(
-              eq(channels.workspaceId, workspaceId),
-              eq(channels.kind, "dm"),
-            ),
-          );
-
-        for (const dm of existingDms) {
-          const mems = await repo
-            .select({ userId: channelMembers.userId })
-            .from(channelMembers)
-            .where(eq(channelMembers.channelId, dm.id));
-          const ids = new Set(mems.map((m) => m.userId));
-          if (ids.size === 2 && ids.has(userId) && ids.has(recipientUserId)) {
-            return reply.status(200).send({ channel: dm });
-          }
-        }
-
-        const channelId = generateId();
-        const created = await repo.transaction(async (tx) => {
-          const [ch] = await tx
-            .insert(channels)
-            .values({
-              id: channelId,
-              workspaceId,
-              kind: "dm",
-              name: `${name} · ${recipient.name}`,
-              createdById: userId,
-            })
-            .returning();
-
-          await tx.insert(channelMembers).values([
-            {
-              id: generateId(),
-              workspaceId,
-              channelId,
-              userId: userId,
-            },
-            {
-              id: generateId(),
-              workspaceId,
-              channelId,
-              userId: recipientUserId,
-            },
-          ]);
-
-          return ch;
-        });
-
-        return reply.status(201).send({ channel: created });
-      },
-    );
-
-    app.get(
-      "/api/v1/workspace/channels/:channelId/messages",
-      {
-        schema: {
-          params: z.object({ channelId: z.string().min(1) }),
-          querystring: z
-            .object({
-              q: z.string().trim().min(1).max(200).optional(),
-              limit: z.coerce.number().int().min(1).max(100).default(50),
-              beforeCreatedAt: z.string().datetime().optional(),
-              beforeId: z.string().min(1).optional(),
-            })
-            .superRefine((query, context) => {
-              if (Boolean(query.beforeCreatedAt) !== Boolean(query.beforeId)) {
-                context.addIssue({
-                  code: "custom",
-                  path: ["beforeId"],
-                  message: "Both cursor fields are required.",
-                });
-              }
-            }),
-        },
-      },
-      async (request) => {
-        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "view_studio");
-
-        const [chan] = await repo
-          .select()
-          .from(channels)
-          .where(
-            and(
-              eq(channels.id, request.params.channelId),
-              eq(channels.workspaceId, workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!chan) {
-          throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
-        }
-
-        await requireChatChannelAccess(repo, { userId, role }, chan);
-
-        const conditions = [
-          eq(messages.channelId, chan.id),
-          eq(messages.workspaceId, workspaceId),
-          isNull(messages.deletedAt),
-        ];
-        if (request.query.q) {
-          const searchText = request.query.q.replace(/[\\%_]/g, "\\$&");
-          conditions.push(ilike(messages.body, `%${searchText}%`));
-        }
-        if (request.query.beforeCreatedAt && request.query.beforeId) {
-          const cursorDate = new Date(request.query.beforeCreatedAt);
-          conditions.push(
-            or(
-              lt(messages.createdAt, cursorDate),
-              and(
-                eq(messages.createdAt, cursorDate),
-                lt(messages.id, request.query.beforeId),
-              ),
-            )!,
-          );
-        }
-
-        const rows = await repo
-          .select({
-            id: messages.id,
-            channelId: messages.channelId,
-            authorUserId: messages.authorUserId,
-            authorName: users.name,
-            threadParentId: messages.threadParentId,
-            body: messages.body,
-            attachments: messages.attachments,
-            isPinned: messages.isPinned,
-            editedAt: messages.editedAt,
-            createdAt: messages.createdAt,
-          })
-          .from(messages)
-          .innerJoin(users, eq(messages.authorUserId, users.id))
-          .where(and(...conditions))
-          .orderBy(desc(messages.createdAt), desc(messages.id))
-          .limit(request.query.limit + 1);
-        const hasMore = rows.length > request.query.limit;
-        const pageRows = rows.slice(0, request.query.limit).reverse();
-
-        const messageIds = pageRows.map((r) => r.id);
-        const reactionRows =
-          messageIds.length > 0
-            ? await repo
-                .select({
-                  messageId: messageReactions.messageId,
-                  userId: messageReactions.userId,
-                  emoji: messageReactions.emoji,
-                })
-                .from(messageReactions)
-                .where(inArray(messageReactions.messageId, messageIds))
-            : [];
-
-        const reactionsByMsg = new Map<
-          string,
-          Map<string, { count: number; reactedByMe: boolean }>
-        >();
-        for (const r of reactionRows) {
-          let emojiMap = reactionsByMsg.get(r.messageId);
-          if (!emojiMap) {
-            emojiMap = new Map();
-            reactionsByMsg.set(r.messageId, emojiMap);
-          }
-          const existing = emojiMap.get(r.emoji) ?? {
-            count: 0,
-            reactedByMe: false,
-          };
-          existing.count += 1;
-          if (r.userId === userId) existing.reactedByMe = true;
-          emojiMap.set(r.emoji, existing);
-        }
-
-        const replyCountByParent = new Map<string, number>();
-        const parentIds = pageRows.map((r) => r.id);
-        if (parentIds.length > 0) {
-          const replyRows = await repo
-            .select({
-              threadParentId: messages.threadParentId,
-              replyCount: count(),
-            })
-            .from(messages)
-            .where(
-              and(
-                eq(messages.workspaceId, workspaceId),
-                eq(messages.channelId, chan.id),
-                inArray(messages.threadParentId, parentIds),
-                isNull(messages.deletedAt),
-              ),
-            )
-            .groupBy(messages.threadParentId);
-          for (const row of replyRows) {
-            if (row.threadParentId) {
-              replyCountByParent.set(row.threadParentId, Number(row.replyCount));
-            }
-          }
-        }
-
-        const enriched = pageRows.map((r) => {
-          const emojiMap = reactionsByMsg.get(r.id);
-          const reactions = emojiMap
-            ? Array.from(emojiMap.entries()).map(([emoji, info]) => ({
-                emoji,
-                count: info.count,
-                reactedByMe: info.reactedByMe,
-              }))
-            : [];
-          return {
-            ...r,
-            reactions,
-            replyCount: replyCountByParent.get(r.id) ?? 0,
-          };
-        });
-
-        const oldestMessage = pageRows[0];
-        return {
-          channel: chan,
-          messages: enriched,
-          hasMore,
-          nextCursor: oldestMessage
-            ? {
-                createdAt: oldestMessage.createdAt.toISOString(),
-                id: oldestMessage.id,
-              }
-            : null,
-        };
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/channels/:channelId/read",
-      {
-        schema: {
-          params: z.object({ channelId: z.string().min(1) }),
-        },
-      },
-      async (request) => {
-        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "view_studio");
-
-        const [chan] = await repo
-          .select()
-          .from(channels)
-          .where(
-            and(
-              eq(channels.id, request.params.channelId),
-              eq(channels.workspaceId, workspaceId),
-            ),
-          )
-          .limit(1);
-        if (!chan) {
-          throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
-        }
-        await requireChatChannelAccess(repo, { userId, role }, chan);
-
-        const now = new Date();
-        await repo
-          .insert(channelMembers)
-          .values({
-            id: generateId(),
-            workspaceId,
-            channelId: chan.id,
-            userId: userId,
-            lastReadAt: now,
-          })
-          .onConflictDoUpdate({
-            target: [channelMembers.channelId, channelMembers.userId],
-            set: { lastReadAt: now },
-          });
-
-        return { ok: true, lastReadAt: now.toISOString() };
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/channels/:channelId/messages",
-      {
-        schema: {
-          params: z.object({ channelId: z.string().min(1) }),
-          body: createMessageSchema,
-        },
-      },
-      async (request, reply) => {
-        const { repo, workspaceId, userId, name, role } = await requireWorkspaceAuthz(deps, request, "send_message");
-
-        const [chan] = await repo
-          .select()
-          .from(channels)
-          .where(
-            and(
-              eq(channels.id, request.params.channelId),
-              eq(channels.workspaceId, workspaceId),
-            ),
-          )
-          .limit(1);
-
-        if (!chan) {
-          throw new ApiHttpError(404, "CHANNEL_NOT_FOUND", "Channel not found.");
-        }
-
-        await requireChatChannelAccess(repo, { userId, role }, chan);
-
-        if (request.body.threadParentId) {
-          const [parent] = await repo
-            .select({ id: messages.id })
-            .from(messages)
-            .where(
-              and(
-                eq(messages.id, request.body.threadParentId),
-                eq(messages.channelId, chan.id),
-                eq(messages.workspaceId, workspaceId),
-                isNull(messages.deletedAt),
-              ),
-            )
-            .limit(1);
-          if (!parent) {
-            throw new ApiHttpError(
-              404,
-              "THREAD_PARENT_NOT_FOUND",
-              "The parent message is not available in this channel.",
-            );
-          }
-        }
-
-        const mentioned = chan.kind === "dm" || !request.body.body.includes("@") ? [] : await staffNamedIn(repo, request.body.body, userId);
-        const created = await repo.transaction(async (tx) => {
-          const [row] = await tx
-            .insert(messages)
-            .values({
-              id: generateId(),
-              workspaceId,
-              channelId: chan.id,
-              authorUserId: userId,
-              threadParentId: request.body.threadParentId ?? null,
-              body: request.body.body,
-              attachments: request.body.attachments ?? [],
-            })
-            .returning();
-          if (row && (chan.kind === "dm" || mentioned.length > 0)) {
-            await appendEvent(tx, {
-              type: "chat.message_created",
-              aggregate: { id: row.id, seq: 0 },
-              actor: { kind: "member", id: userId },
-              payload: { messageId: row.id, channelId: chan.id, mentionedUserIds: mentioned },
-            });
-          }
-          return row;
-        });
-        if (!created) {
-          throw new ApiHttpError(500, "MESSAGE_CREATE_FAILED", "Could not send message.");
-        }
-
-        const responseMessage = {
-          ...created,
-          authorName: name,
-          reactions: [],
-          replyCount: 0,
-        };
-        await publishChatEvent({
-          type: "message.created",
-          workspaceId,
-          channelId: chan.id,
-          messageId: created.id,
-          threadParentId: created.threadParentId ?? null,
-          message: responseMessage as unknown as Record<string, unknown>,
-        });
-
-        return reply.status(201).send({ message: responseMessage });
-      },
-    );
-    app.patch(
-      "/api/v1/workspace/messages/:messageId",
-      {
-        schema: {
-          params: z.object({ messageId: z.string().min(1) }),
-          body: updateMessageSchema,
-        },
-      },
-      async (request) => {
-        const { repo, workspaceId, userId, name, role } = await requireWorkspaceAuthz(deps, request, "send_message");
-
-        const [existing] = await repo
-          .select()
-          .from(messages)
-          .where(
-            and(
-              eq(messages.id, request.params.messageId),
-              eq(messages.workspaceId, workspaceId),
-              isNull(messages.deletedAt),
-            ),
-          )
-          .limit(1);
-        if (!existing) {
-          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
-        }
-        await requireMessageChannelAccess(repo, { userId, role }, existing.channelId);
-        if (existing.authorUserId !== userId) {
-          throw new ApiHttpError(403, "FORBIDDEN", "You can only edit your own messages.");
-        }
-
-        const [updated] = await repo
-          .update(messages)
-          .set({
-            body: request.body.body,
-            editedAt: new Date(),
-            updatedAt: new Date(),
-          })
-          .where(eq(messages.id, existing.id))
-          .returning();
-
-        if (!updated) {
-          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
-        }
-
-        await publishChatEvent({
-          type: "message.updated",
-          workspaceId,
-          channelId: existing.channelId,
-          messageId: updated.id,
-          message: { ...updated, authorName: name },
-        });
-
-        return { message: updated };
-      },
-    );
-
-    app.delete(
-      "/api/v1/workspace/messages/:messageId",
-      {
-        schema: {
-          params: z.object({ messageId: z.string().min(1) }),
-        },
-      },
-      async (request) => {
-        const { repo, workspaceId, userId, role, require: requirePermission } = await requireWorkspaceAuthz(deps, request, "send_message");
-
-        const [existing] = await repo
-          .select()
-          .from(messages)
-          .where(
-            and(
-              eq(messages.id, request.params.messageId),
-              eq(messages.workspaceId, workspaceId),
-              isNull(messages.deletedAt),
-            ),
-          )
-          .limit(1);
-        if (!existing) {
-          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
-        }
-        await requireMessageChannelAccess(repo, { userId, role }, existing.channelId);
-        if (existing.authorUserId !== userId) requirePermission("moderate_messages");
-
-        const deletedAt = new Date();
-        await repo
-          .update(messages)
-          .set({ deletedAt, updatedAt: deletedAt })
-          .where(eq(messages.id, existing.id));
-
-        await publishChatEvent({
-          type: "message.deleted",
-          workspaceId,
-          channelId: existing.channelId,
-          messageId: existing.id,
-          mutation: { deletedAt: deletedAt.toISOString() },
-        });
-
-        return { ok: true, id: existing.id };
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/messages/:messageId/reactions",
-      {
-        schema: {
-          params: z.object({ messageId: z.string().min(1) }),
-          body: toggleReactionSchema,
-        },
-      },
-      async (request) => {
-        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "send_message");
-
-        const [existingMsg] = await repo
-          .select({ id: messages.id, channelId: messages.channelId })
-          .from(messages)
-          .where(
-            and(
-              eq(messages.id, request.params.messageId),
-              eq(messages.workspaceId, workspaceId),
-              isNull(messages.deletedAt),
-            ),
-          )
-          .limit(1);
-        if (!existingMsg) {
-          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
-        }
-        await requireMessageChannelAccess(repo, { userId, role }, existingMsg.channelId);
-
-        const [existingReaction] = await repo
-          .select({ id: messageReactions.id })
-          .from(messageReactions)
-          .where(
-            and(
-              eq(messageReactions.messageId, existingMsg.id),
-              eq(messageReactions.userId, userId),
-              eq(messageReactions.emoji, request.body.emoji),
-            ),
-          )
-          .limit(1);
-
-        if (existingReaction) {
-          await repo
-            .delete(messageReactions)
-            .where(eq(messageReactions.id, existingReaction.id));
-          await publishChatEvent({
-            type: "message.reaction",
-            workspaceId,
-            channelId: existingMsg.channelId,
-            messageId: existingMsg.id,
-            mutation: { emoji: request.body.emoji, userId: userId, added: false },
-          });
-          return { added: false, emoji: request.body.emoji };
-        }
-
-        await repo.insert(messageReactions).values({
+    app.post("/api/v1/workspace/channels", { schema: { body: createChannelSchema } }, async (request, reply) => {
+      const { repo, userId } = await requireWorkspaceAuthz(deps, request, "manage_channels");
+      const body = request.body;
+      if (body.projectId) {
+        const [project] = await repo.select({ id: projects.id, clientId: projects.clientId, deletedAt: projects.deletedAt }).from(projects).where(eq(projects.id, body.projectId)).limit(1);
+        if (!project || project.deletedAt) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
+        if (body.kind === "client" && !project.clientId) throw new ApiHttpError(422, "PROJECT_HAS_NO_CLIENT", "This project has no client to talk to.");
+      }
+      const [created] = await repo
+        .insert(channels)
+        .values({
           id: generateId(),
-          workspaceId,
-          messageId: existingMsg.id,
-          userId: userId,
-          emoji: request.body.emoji,
-        });
-        await publishChatEvent({
-          type: "message.reaction",
-          workspaceId,
-          channelId: existingMsg.channelId,
-          messageId: existingMsg.id,
-          mutation: { emoji: request.body.emoji, userId: userId, added: true },
-        });
-        return { added: true, emoji: request.body.emoji };
-      },
-    );
+          kind: body.kind,
+          name: body.name,
+          description: body.description ?? null,
+          projectId: body.projectId ?? null,
+          createdById: userId,
+          // One channel per project is the client's.
+          isDefault: body.kind === "client",
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (!created) throw new ApiHttpError(409, "CHANNEL_EXISTS", "This project already has a client channel.");
+      return reply.status(201).send({ channel: channelWire(created) });
+    });
 
-    app.patch(
-      "/api/v1/workspace/messages/:messageId/pin",
-      {
-        schema: {
-          params: z.object({ messageId: z.string().min(1) }),
-          body: pinMessageSchema,
-        },
-      },
-      async (request) => {
-        const { repo, workspaceId, userId, role } = await requireWorkspaceAuthz(deps, request, "moderate_messages");
-        
-        const [existing] = await repo
-          .select({ channelId: messages.channelId })
-          .from(messages)
-          .where(
-            and(
-              eq(messages.id, request.params.messageId),
-              eq(messages.workspaceId, workspaceId),
-              isNull(messages.deletedAt),
-            ),
-          )
-          .limit(1);
-        if (!existing) {
-          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+    app.patch("/api/v1/workspace/channels/:channelId", { schema: { params: channelParams, body: updateChannelSchema } }, async (request) => {
+      const { repo, authz } = await team(request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "manage_channel");
+      const [updated] = await repo.update(channels).set({ ...request.body, updatedAt: new Date() }).where(eq(channels.id, channelId)).returning();
+      return { channel: channelWire(updated!) };
+    });
+
+    app.post("/api/v1/workspace/channels/:channelId/archive", { schema: { params: channelParams } }, async (request) => {
+      const { repo, authz } = await team(request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "archive");
+      const [updated] = await repo.update(channels).set({ isArchived: true, updatedAt: new Date() }).where(eq(channels.id, channelId)).returning();
+      return { channel: channelWire(updated!) };
+    });
+
+    app.post("/api/v1/workspace/dms", { schema: { body: createDmSchema } }, async (request, reply) => {
+      const { repo, userId, role, name } = await requireWorkspaceAuthz(deps, request, "send_message");
+      const wanted = [...new Set(request.body.userIds ?? [request.body.recipientUserId!])];
+      if (wanted.includes(userId)) throw new ApiHttpError(400, "INVALID_RECIPIENT", "Cannot DM yourself.");
+
+      const found = await repo
+        .select({ memberId: workspaceMembers.id, userId: workspaceMembers.userId, role: workspaceMembers.role, name: users.name })
+        .from(workspaceMembers)
+        .innerJoin(users, eq(workspaceMembers.userId, users.id))
+        .where(inArray(workspaceMembers.userId, [userId, ...wanted]));
+      const byUser = new Map(found.map((member) => [member.userId, member]));
+      const everyone = [userId, ...wanted].flatMap((id) => byUser.get(id) ?? []);
+      if (everyone.length !== wanted.length + 1) throw new ApiHttpError(404, "MEMBER_NOT_FOUND", "Recipient not in workspace.");
+
+      const assigned = await repo
+        .select({ memberId: projectMemberAssignments.memberId, projectId: projectMemberAssignments.projectId })
+        .from(projectMemberAssignments)
+        .where(inArray(projectMemberAssignments.memberId, everyone.map((member) => member.memberId)));
+      const projectsOf = (memberId: string) => new Set(assigned.filter((row) => row.memberId === memberId).map((row) => row.projectId));
+      for (const [at, one] of everyone.entries()) {
+        for (const two of everyone.slice(at + 1)) {
+          const shared = [...projectsOf(one.memberId)].some((projectId) => projectsOf(two.memberId).has(projectId));
+          if (!canSendDirectMessage(one.userId === userId ? role : one.role, two.role, shared)) {
+            throw new ApiHttpError(403, "DM_POLICY_BLOCKED", "Direct messages between editors/scriptwriters require a shared project.");
+          }
         }
-        await requireMessageChannelAccess(repo, { userId, role }, existing.channelId);
+      }
 
-        const [updated] = await repo
-          .update(messages)
-          .set({
-            isPinned: request.body.pinned,
-            pinnedByUserId: request.body.pinned ? userId : null,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(messages.id, request.params.messageId),
-              eq(messages.workspaceId, workspaceId),
-              isNull(messages.deletedAt),
-            ),
-          )
+      const dmKey = everyone.map((member) => member.userId).sort().join(",");
+      const { channel, created } = await repo.transaction(async (tx) => {
+        const [made] = await tx
+          .insert(channels)
+          .values({ id: generateId(), kind: "dm", name: everyone.map((member) => member.name).join(" · ").slice(0, 80), createdById: userId, dmKey })
+          .onConflictDoNothing()
           .returning();
-        if (!updated) {
-          throw new ApiHttpError(404, "MESSAGE_NOT_FOUND", "Message not found.");
+        if (made) {
+          await tx.insert(channelMembers).values(everyone.map((member) => ({ id: generateId(), channelId: made.id, userId: member.userId })));
+          return { channel: made, created: true };
         }
-        await publishChatEvent({
-          type: "message.pinned",
-          workspaceId,
-          channelId: existing.channelId,
-          messageId: updated.id,
-          mutation: {
-            isPinned: updated.isPinned,
-            pinnedByUserId: updated.pinnedByUserId,
-          },
-        });
-        return { message: updated };
-      },
-    );
+        const [existing] = await tx.select().from(channels).where(eq(channels.dmKey, dmKey)).limit(1);
+        // Whoever had left is back in it by opening it again.
+        await tx.update(channelMembers).set({ leftAt: null }).where(and(eq(channelMembers.channelId, existing!.id), eq(channelMembers.userId, userId)));
+        return { channel: existing!, created: false };
+      });
+      return reply.status(created ? 201 : 200).send({ channel: channelWire(channel) });
+    });
+
+    app.get("/api/v1/workspace/channels/:channelId/messages", { schema: { params: channelParams, querystring: staffPageQuery } }, async (request) => {
+      const { repo, userId, authz } = await team(request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "view");
+      const channel = await channelRow(repo, channelId);
+      const { rows, hasMore } = await pageMessages(repo, channel.id, request.query);
+      const oldest = rows[0];
+      return {
+        channel: channelWire(channel),
+        messages: await staffMessages(repo, authz.load, userId, rows),
+        hasMore,
+        nextCursor: oldest ? { createdAt: oldest.createdAt.toISOString(), id: oldest.id } : null,
+      };
+    });
+
+    app.get("/api/v1/workspace/channels/:channelId/mention-candidates", { schema: { params: channelParams, querystring: candidatesQuery } }, async (request) => {
+      const { repo, author, authz } = await team(request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "post");
+      return candidates(repo, await channelRow(repo, channelId), author, request.query.q);
+    });
+
+    app.post("/api/v1/workspace/channels/:channelId/read", { schema: { params: channelParams, body: readBody } }, async (request) => {
+      const { repo, userId, authz } = await team(request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "view");
+      const channel = await channelRow(repo, channelId);
+      return { ok: true, ...(await markRead(repo, channel, userId, request.body?.seq)) };
+    });
+
+    app.post("/api/v1/workspace/channels/:channelId/messages", { schema: { params: channelParams, body: createMessageSchema } }, async (request, reply) => {
+      await requireWorkspaceAuthz(deps, request, "send_message");
+      const { repo, name, userId, author, authz } = await team(request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "post");
+      const channel = await channelRow(repo, channelId);
+      const sent = await send(authz, channel, author, request.body);
+      const shown = (await staffMessages(repo, authz.load, userId, [sent.row]))[0]!;
+      const wire = {
+        ...messageWire(sent.row),
+        authorName: name,
+        reactions: shown.reactions,
+        replyCount: shown.replyCount,
+        seq: sent.row.seq,
+        ...(shown.mentions ? { mentions: shown.mentions } : {}),
+      };
+      // What a reference shows is judged for each reader, so it goes only to the sender.
+      const own = { ...wire, ...(shown.references ? { references: shown.references } : {}) };
+      if (!sent.created) return reply.status(200).send({ message: own });
+      await publish(channel, { type: "message.created", messageId: sent.row.id, threadParentId: sent.row.threadParentId ?? null, seq: sent.row.seq, message: wire });
+      return reply.status(201).send({ message: own });
+    });
+
+    app.patch("/api/v1/workspace/messages/:messageId", { schema: { params: messageParams, body: editSchema } }, async (request) => {
+      await requireWorkspaceAuthz(deps, request, "send_message");
+      const { author, name, authz } = await team(request);
+      const { message, channel } = await liveMessage(authz, request.params.messageId);
+      await authz.authorize({ kind: "message", id: message.id }, "edit_message");
+      const { row, mentions } = await editMessage(authz.repo, channel, message, author, request.body);
+      await publish(channel, { type: "message.updated", messageId: row.id, seq: row.seq, message: { ...messageWire(row), authorName: name } });
+      return { message: { ...messageWire(row), seq: row.seq, ...(mentions.length > 0 ? { mentions } : {}) } };
+    });
+
+    app.delete("/api/v1/workspace/messages/:messageId", { schema: { params: messageParams } }, async (request) => {
+      await requireWorkspaceAuthz(deps, request, "send_message");
+      const { authz } = await team(request);
+      const { message, channel } = await liveMessage(authz, request.params.messageId);
+      await authz.authorize({ kind: "message", id: message.id }, "delete_message");
+      return remove(authz, channel, message);
+    });
+
+    app.post("/api/v1/workspace/messages/:messageId/reactions", { schema: { params: messageParams, body: toggleReactionSchema } }, async (request) => {
+      await requireWorkspaceAuthz(deps, request, "send_message");
+      const { userId, authz } = await team(request);
+      const { message, channel } = await liveMessage(authz, request.params.messageId);
+      await authz.authorize({ kind: "message", id: message.id }, "react");
+      return react(authz, channel, message, userId, request.body.emoji);
+    });
+
+    app.patch("/api/v1/workspace/messages/:messageId/pin", { schema: { params: messageParams, body: pinMessageSchema } }, async (request) => {
+      await requireWorkspaceAuthz(deps, request, "moderate_messages");
+      const { userId, authz } = await team(request);
+      const { message, channel } = await liveMessage(authz, request.params.messageId);
+      await authz.authorize({ kind: "message", id: message.id }, "pin_message");
+      const [updated] = await authz.repo
+        .update(messages)
+        .set({ isPinned: request.body.pinned, pinnedByUserId: request.body.pinned ? userId : null, updatedAt: new Date() })
+        .where(eq(messages.id, message.id))
+        .returning();
+      await publish(channel, { type: "message.pinned", messageId: message.id, seq: message.seq, mutation: { isPinned: updated!.isPinned, pinnedByUserId: updated!.pinnedByUserId } });
+      return { message: { ...messageWire(updated!), seq: updated!.seq } };
+    });
+
+    // ---- The portal: the client's channels and nothing of the team's (§3B). ----
+
+    app.get("/api/v1/workspace/portal/channels", async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo, actor } = authz;
+      await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "view");
+      if (actor.kind !== "client") return { channels: [] };
+      const userId = actorUserId(actor)!;
+      const rows = await repo
+        .select()
+        .from(channels)
+        .where(and(eq(channels.kind, "client"), eq(channels.isArchived, false)))
+        .orderBy(asc(channels.createdAt), asc(channels.id));
+      const visible = await filterAccessibleChatChannels(repo, { userId, role: "client_reviewer" }, rows);
+      const { marks, unread } = await readState(repo, userId, visible.map((channel) => channel.id));
+      return {
+        channels: visible.map((channel) => ({
+          id: channel.id,
+          name: channel.name,
+          description: channel.description,
+          projectId: channel.projectId,
+          unreadCount: unread.get(channel.id) ?? 0,
+          lastSeq: channel.lastSeq,
+          lastReadSeq: marks.get(channel.id) ?? 0,
+        })),
+      };
+    });
+
+    app.get("/api/v1/workspace/portal/channels/:channelId/messages", { schema: { params: channelParams, querystring: clientPageQuery } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "view");
+      const reader = client(authz);
+      const channel = await channelRow(authz.repo, channelId);
+      const { rows, hasMore } = await pageMessages(authz.repo, channel.id, request.query);
+      return { messages: await clientMessages(authz.repo, channel, reader.userId, rows), hasMore };
+    });
+
+    app.get("/api/v1/workspace/portal/channels/:channelId/mention-candidates", { schema: { params: channelParams, querystring: candidatesQuery } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "post");
+      const author = client(authz);
+      return candidates(authz.repo, await channelRow(authz.repo, channelId), author, request.query.q);
+    });
+
+    app.post("/api/v1/workspace/portal/channels/:channelId/read", { schema: { params: channelParams, body: readBody } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "view");
+      const reader = client(authz);
+      const channel = await channelRow(authz.repo, channelId);
+      return { ok: true, ...(await markRead(authz.repo, channel, reader.userId, request.body?.seq)) };
+    });
+
+    app.post("/api/v1/workspace/portal/channels/:channelId/messages", { schema: { params: channelParams, body: createMessageSchema } }, async (request, reply) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { channelId } = request.params;
+      await authz.authorize({ kind: "channel", id: channelId }, "post");
+      const author = client(authz);
+      const channel = await channelRow(authz.repo, channelId);
+      const sent = await send(authz, channel, author, request.body);
+      const [message] = await clientMessages(authz.repo, channel, author.userId, [sent.row]);
+      if (sent.created) await publish(channel, { type: "message.created", messageId: sent.row.id, threadParentId: sent.row.threadParentId ?? null, seq: sent.row.seq });
+      return reply.status(sent.created ? 201 : 200).send({ message });
+    });
+
+    app.patch("/api/v1/workspace/portal/messages/:messageId", { schema: { params: messageParams, body: editSchema } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { message, channel } = await liveMessage(authz, request.params.messageId);
+      await authz.authorize({ kind: "message", id: message.id }, "edit_message");
+      const author = client(authz);
+      const { row } = await editMessage(authz.repo, channel, message, author, request.body);
+      await publish(channel, { type: "message.updated", messageId: row.id, seq: row.seq });
+      const [shown] = await clientMessages(authz.repo, channel, author.userId, [row]);
+      return { message: shown };
+    });
+
+    app.delete("/api/v1/workspace/portal/messages/:messageId", { schema: { params: messageParams } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { message, channel } = await liveMessage(authz, request.params.messageId);
+      await authz.authorize({ kind: "message", id: message.id }, "delete_message");
+      client(authz);
+      return remove(authz, channel, message);
+    });
+
+    app.post("/api/v1/workspace/portal/messages/:messageId/reactions", { schema: { params: messageParams, body: toggleReactionSchema } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { message, channel } = await liveMessage(authz, request.params.messageId);
+      await authz.authorize({ kind: "message", id: message.id }, "react");
+      const { userId } = client(authz);
+      return react(authz, channel, message, userId, request.body.emoji);
+    });
   };
 }

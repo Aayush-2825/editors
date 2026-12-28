@@ -144,8 +144,8 @@ describe("chat", () => {
     const room = await channel("project");
     const id = await say("pm", room, "@editor and @writer, look");
     const [event] = await eventRows(handle, [id]);
-    // Named by id; who may open the room is asked when it is delivered.
-    expect(event!.payload).toEqual({ messageId: id, channelId: room, mentionedUserIds: [ids.editor, ids.writer].sort() });
+    // Only who may open the room is named at all (P6-A); they are asked again when it is delivered.
+    expect(event!.payload).toEqual({ messageId: id, channelId: room, mentionedUserIds: [ids.editor] });
     expect(await toldOf(id)).toEqual([{ to: "editor", type: "mention", title: "pm mentioned you in #cutting", body: "@editor and @writer, look", linkUrl: `/chat?channelId=${room}` }]);
   });
 
