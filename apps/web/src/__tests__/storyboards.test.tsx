@@ -1,12 +1,15 @@
 /** Storyboards on the web (STORYBOARDS-PLAN §7, §8). */
 import * as React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GuestBoard } from "@/components/guest/guest-board";
 import { GuestReview } from "@/components/guest/guest-review";
+import { BoardNotes } from "@/components/storyboards/board-notes";
 import { FrameGrid } from "@/components/storyboards/frame-grid";
+import { FrameLinks } from "@/components/storyboards/frame-links";
 import { FramePanel } from "@/components/storyboards/frame-panel";
-import { ApiClientError, type ShareViewResponse } from "@/lib/api-client";
+import { api, ApiClientError, type ShareViewResponse } from "@/lib/api-client";
 import { differsFromVersion, moveTarget, parseSeconds } from "@/lib/storyboard-frames";
 import { uploadFrameImage } from "@/lib/storyboard-upload";
 import type { Frame } from "@/lib/storyboard-wire";
@@ -14,7 +17,7 @@ import { GuestShareProvider } from "@/lib/use-guest-share";
 import { renderWithTooltips } from "./render";
 
 const mocks = vi.hoisted(() => ({
-  board: { updateFrame: vi.fn(), startImage: vi.fn(), completeImage: vi.fn(), draftNotes: vi.fn(), shareExport: vi.fn(), getShareExport: vi.fn() },
+  board: { updateFrame: vi.fn(), startImage: vi.fn(), completeImage: vi.fn(), draftNotes: vi.fn(), versionNotes: vi.fn(), setLinks: vi.fn(), shareExport: vi.fn(), getShareExport: vi.fn() },
   push: vi.fn(),
 }));
 vi.mock("@/lib/storyboard-api", () => ({ boardApi: mocks.board }));
@@ -131,5 +134,59 @@ describe("a board on a share link", () => {
     });
     expect(mocks.board.shareExport).toHaveBeenCalledWith("tok", "v1", 4);
     await waitFor(() => expect(screen.getByRole("link", { name: "Download PDF" }).getAttribute("href")).toBe("https://storage.test/a.pdf"));
+  });
+});
+
+const withClient = (children: React.ReactNode) => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>;
+const panelOf = (value: Frame, kept?: Map<string, unknown>) =>
+  withClient(<FramePanel storyboardId="s1" projectId="p1" ratio="16:9" frame={value} editable mayComment={false} refresh={async () => {}} onDeleted={() => {}} kept={kept} />);
+
+describe("what the end review found on a board", () => {
+  it("keeps what was typed on a frame when its panel is closed and opened again", () => {
+    const kept = new Map<string, unknown>();
+    const first = renderWithTooltips(panelOf(frame(), kept));
+    fireEvent.change(screen.getByLabelText("Notes for the team"), { target: { value: "Half a thought" } });
+    first.unmount();
+    renderWithTooltips(panelOf(frame(), kept));
+    expect((screen.getByLabelText("Notes for the team") as HTMLTextAreaElement).value).toBe("Half a thought");
+  });
+
+  it("attaches a picture over the frame as it is when the upload ends", async () => {
+    let finish!: () => void;
+    mocks.board.startImage.mockResolvedValue({ image: { id: "img" }, uploadUrl: "https://storage.test/put" });
+    mocks.board.completeImage.mockReturnValue(new Promise<void>((done) => (finish = done)));
+    mocks.board.updateFrame.mockResolvedValue({});
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    const view = renderWithTooltips(panelOf(frame()));
+    await act(async () => {
+      fireEvent.change(view.container.querySelector("input[type=file]")!, { target: { files: [new File(["x"], "a.png", { type: "image/png" })] } });
+    });
+    view.rerender(panelOf(frame({ rowVersion: 4 })));
+    await act(async () => finish());
+    expect(mocks.board.updateFrame).toHaveBeenCalledWith("s1", "f1", { imageId: "img", expectedRowVersion: 4 });
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the frame again when a chosen link is refused", async () => {
+    vi.spyOn(api, "listTasks").mockResolvedValue({ tasks: [{ id: "t1", title: "Grade" }] } as never);
+    mocks.board.setLinks.mockRejectedValue(new ApiClientError(409, "STALE_RESOURCE", "server words"));
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    renderWithTooltips(withClient(<FrameLinks storyboardId="s1" projectId="p1" frame={frame()} editable refresh={refresh} />));
+    fireEvent.click(screen.getByRole("button", { name: "Choose task" }));
+    await screen.findByRole("option", { name: "Grade" });
+    fireEvent.change(screen.getByLabelText("Task"), { target: { value: "t1" } });
+    await act(async () => {
+      fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+    });
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("says which frame each comment of a version is on", async () => {
+    mocks.board.versionNotes.mockResolvedValue({
+      comments: [{ id: "c1", parentId: null, frameId: "f7", body: "Change this colour", authorDisplayName: "Gale", createdAt: "2026-12-01T00:00:00Z", resolvedAt: null, visibility: "client" }],
+      nextCursor: null,
+    });
+    renderWithTooltips(withClient(<BoardNotes storyboardId="s1" versionId="v1" frameId={null} mayWrite={false} frameName={(id) => (id === "f7" ? "Shot 7" : undefined)} />));
+    expect(await screen.findByText(/Shot 7/)).toBeTruthy();
   });
 });

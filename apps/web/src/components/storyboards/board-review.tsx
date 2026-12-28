@@ -18,8 +18,9 @@ import { boardApi } from "@/lib/storyboard-api";
 import type { BoardVersionRow } from "@/lib/storyboard-wire";
 import { BoardNotes } from "./board-notes";
 import { PdfExport } from "./board-export";
+import type { Kept } from "@/lib/use-kept";
 
-export function BoardReview({ version, isArchived, refresh }: { version: BoardVersionRow; isArchived: boolean; refresh: () => Promise<unknown> }) {
+export function BoardReview({ version, isArchived, refresh, kept }: { version: BoardVersionRow; isArchived: boolean; refresh: () => Promise<unknown>; kept?: Kept }) {
   const { push } = useToast();
   const read = useQuery({ queryKey: ["storyboard", version.storyboardId, "version", version.id], queryFn: () => boardApi.getVersion(version.id) });
   if (read.error) return <ErrorState flat message={errorCopy(read.error, "Could not load this version.")} onRetry={() => void read.refetch()} />;
@@ -28,6 +29,10 @@ export function BoardReview({ version, isArchived, refresh }: { version: BoardVe
   const perm = { ...detail._perm, rowVersion: detail.rowVersion };
   const reviewed = { ...detail, _perm: perm };
   const request = detail.openRequest;
+  const frameName = (frameId: string) => {
+    const at = read.data.frames.findIndex((frame) => frame.id === frameId);
+    return at < 0 ? undefined : `Shot ${read.data.frames[at]!.shotNumber || at + 1}`;
+  };
   const available = !request && !isArchived;
 
   const change = async (work: () => Promise<unknown>, said: string) => {
@@ -109,6 +114,8 @@ export function BoardReview({ version, isArchived, refresh }: { version: BoardVe
           storyboardId={version.storyboardId}
           versionId={detail.id}
           frameId={null}
+          frameName={frameName}
+          kept={kept}
           mayWrite={["comment", "comment_internal", "comment_client"].some((action) => detail._perm.actions.includes(action))}
           mayChoose={detail._perm.actions.includes("comment_client")}
         />

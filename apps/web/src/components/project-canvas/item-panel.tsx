@@ -15,6 +15,7 @@ import { useToast } from "@/components/ui/toast";
 import { canvasApi } from "@/lib/canvas-api";
 import { errorCopy } from "@/lib/reason-copy";
 import { fetchAll } from "@/lib/use-cursor-list";
+import { useKept, type Kept } from "@/lib/use-kept";
 
 const NOTE_CHANGED = "Someone changed this note. Your text is kept; save again to put it over theirs.";
 
@@ -34,9 +35,11 @@ export interface ItemPanelProps {
   mayEdit: boolean;
   mayComment: boolean;
   onSaveNote: (noteText: string, expectedRowVersion: number) => Promise<"ok" | "stale" | "gone" | undefined>;
+  /** Where what was typed waits while another card is open. */
+  kept?: Kept;
 }
 
-export function ItemPanel({ projectId, wire, item, mayEdit, mayComment, onSaveNote }: ItemPanelProps) {
+export function ItemPanel({ projectId, wire, item, mayEdit, mayComment, onSaveNote, kept }: ItemPanelProps) {
   const href = item.view ? pageOf(wire, projectId) : null;
   return (
     <div className="flex flex-col gap-4">
@@ -50,15 +53,15 @@ export function ItemPanel({ projectId, wire, item, mayEdit, mayComment, onSaveNo
           </Link>
         ) : null}
       </div>
-      {item.kind === "note" ? <NoteText key={wire.id} saved={wire.noteText ?? ""} rowVersion={wire.rowVersion} mayEdit={mayEdit} onSave={onSaveNote} /> : null}
-      <CanvasNotes key={`notes ${wire.id}`} projectId={projectId} itemId={wire.id} mayWrite={mayComment} />
+      {item.kind === "note" ? <NoteText key={wire.id} saved={wire.noteText ?? ""} rowVersion={wire.rowVersion} mayEdit={mayEdit} onSave={onSaveNote} kept={kept} keptAs={`text:${wire.id}`} /> : null}
+      <CanvasNotes key={`notes ${wire.id}`} projectId={projectId} itemId={wire.id} mayWrite={mayComment} kept={kept} />
     </div>
   );
 }
 
-function NoteText({ saved, rowVersion, mayEdit, onSave }: { saved: string; rowVersion: number; mayEdit: boolean; onSave: ItemPanelProps["onSaveNote"] }) {
+function NoteText({ saved, rowVersion, mayEdit, onSave, kept, keptAs }: { saved: string; rowVersion: number; mayEdit: boolean; onSave: ItemPanelProps["onSaveNote"]; kept?: Kept; keptAs: string }) {
   // What was typed, once something was: a change from elsewhere does not take it away.
-  const [typed, setTyped] = React.useState<{ text: string; over: number } | null>(null);
+  const [typed, setTyped] = useKept<{ text: string; over: number } | null>(kept, keptAs, null);
   const [changed, setChanged] = React.useState(false);
   if (!mayEdit) return <p className="whitespace-pre-wrap break-words text-body-sm text-fg-primary">{saved}</p>;
   const text = typed?.text ?? saved;
@@ -89,7 +92,20 @@ function NoteText({ saved, rowVersion, mayEdit, onSave }: { saved: string; rowVe
 }
 
 /** The team's comments on the live board: on one card, or with none, on the board. */
-export function CanvasNotes({ projectId, itemId, mayWrite }: { projectId: string; itemId: string | null; mayWrite: boolean }) {
+export function CanvasNotes({
+  projectId,
+  itemId,
+  mayWrite,
+  kept,
+  cardName,
+}: {
+  projectId: string;
+  itemId: string | null;
+  mayWrite: boolean;
+  kept?: Kept;
+  /** For the list of the whole board: what to call the card a note is on. */
+  cardName?: (itemId: string) => string | undefined;
+}) {
   const { push } = useToast();
   const client = useQueryClient();
   const key = ["canvas", projectId, "notes"];
@@ -97,7 +113,7 @@ export function CanvasNotes({ projectId, itemId, mayWrite }: { projectId: string
     queryKey: key,
     queryFn: async () => (await fetchAll((page) => canvasApi.notes(projectId, page), (page) => page.comments, Number.POSITIVE_INFINITY)).items,
   });
-  const [body, setBody] = React.useState("");
+  const [body, setBody] = useKept(kept, `comment:${itemId ?? "canvas"}`, "");
   const [sending, setSending] = React.useState(false);
 
   if (list.error) return <ErrorState flat message={errorCopy(list.error, "Could not load the comments.")} onRetry={() => void list.refetch()} />;
@@ -134,7 +150,9 @@ export function CanvasNotes({ projectId, itemId, mayWrite }: { projectId: string
       <ul className="flex flex-col divide-y divide-subtle">
         {threads.map((note) => (
           <li key={note.id} className={note.parentId ? "py-2 pl-4" : "py-2"}>
-            <p className="text-caption text-fg-muted">{note.author?.name ?? "Someone"}</p>
+            <p className="text-caption text-fg-muted">
+              {`${note.author?.name ?? "Someone"}${itemId === null && note.itemId && !note.parentId ? ` · on ${cardName?.(note.itemId) ?? "a card"}` : ""}`}
+            </p>
             <p className="whitespace-pre-wrap break-words text-body-sm text-fg-primary">{note.plainText}</p>
           </li>
         ))}

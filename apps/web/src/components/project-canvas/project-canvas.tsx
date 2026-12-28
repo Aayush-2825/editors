@@ -47,6 +47,7 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
   const [panel, setPanel] = React.useState<Panel | null>(null);
   const [publishing, setPublishing] = React.useState(false);
   const centre = React.useRef<() => { x: number; y: number }>(null);
+  const [kept] = React.useState(() => new Map<string, unknown>());
   const people = useCanvasRoom(projectId, canvas.sync);
   const { board, items, edges } = canvas;
 
@@ -85,7 +86,17 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
       <AddPanel projectId={projectId} full={full} onAdd={(spec) => add(spec)} />
     ) : panel?.name === "comments" ? (
       <div className="flex flex-col gap-4">
-        <CanvasNotes projectId={projectId} itemId={null} mayWrite={actions.has("comment_internal")} />
+        <CanvasNotes
+          projectId={projectId}
+          itemId={null}
+          mayWrite={actions.has("comment_internal")}
+          kept={kept}
+          cardName={(id) => {
+            const card = items.find((item) => item.id === id);
+            if (!card?.view) return undefined;
+            return card.view.title || card.view.text?.slice(0, 40);
+          }}
+        />
         {board.data.canvas?.publication ? (
           <div className="flex flex-col gap-2 border-t border-subtle pt-3">
             <h3 className="text-body-sm font-semibold text-fg-strong">From the client</h3>
@@ -102,6 +113,7 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
         mayEdit={mayEdit}
         mayComment={actions.has("comment_internal")}
         onSaveNote={(text, over) => canvas.saveNote(open.id, text, over)}
+        kept={kept}
       />
     ) : (
       <p className="text-body-sm text-fg-muted">This card is not on the canvas any more.</p>

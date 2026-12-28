@@ -168,6 +168,13 @@ describe("the Shares panel", () => {
     }
   };
 
+  it("names a link to a canvas, a board or a script as what it is", async () => {
+    const to = (id: string, type: string, name: string) => link({ id, target: { type, name, projectId: "p1", projectName: "Spring film" } });
+    api.listShareLinks.mockResolvedValue({ _perm: { actions: ["view"] }, shareLinks: [to("c", "canvas", "Spring film"), to("b", "storyboard", "Opening"), to("s", "script", "Voiceover")], nextCursor: null });
+    renderWithTooltips(<ProjectSharesPanel projectId="p1" />);
+    for (const name of ["Canvas of Spring film", "Storyboard: Opening", "Script: Voiceover"]) expect(await screen.findByText(name)).toBeTruthy();
+  });
+
   it("says of each link what it shows, allows, when it was opened and ends, and who made it", async () => {
     await mount([link(), link({ id: "l2", label: "For the board", status: "revoked", lastOpenedAt: null, guestCount: 0, undeliveredCount: 1 })]);
     const [first, second] = within(screen.getByRole("list", { name: "Share links" })).getAllByRole("listitem");

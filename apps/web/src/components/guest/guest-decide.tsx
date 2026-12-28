@@ -70,8 +70,8 @@ export function GuestDecide({ version }: { version: DecidedVersion }) {
     const read = await reload().catch(() => null);
     // The code was right, but not what may be done with it now: nothing is decided on a guess.
     if (!read) return push({ message: "Your email is confirmed. Reload the page to continue.", tone: "neutral" });
-    const now: DecidedVersion | undefined =
-      read.script?.version.id === version.id ? read.script.version : read.versions.find(({ id }) => id === version.id);
+    // A script's and a board's version are not among the videos.
+    const now: DecidedVersion | undefined = [read.script?.version, read.storyboard?.version, ...read.versions].find((one) => one?.id === version.id);
     if (!now?.openRequest) return push({ message: "This review is closed.", tone: "neutral" });
     // Never why: that would tell who else was asked.
     if (!now._perm.actions.includes(wish)) {

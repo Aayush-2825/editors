@@ -16,6 +16,7 @@ import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { boardApi } from "@/lib/storyboard-api";
 import { fetchAll } from "@/lib/use-cursor-list";
+import { useKept, type Kept } from "@/lib/use-kept";
 import { CLIENT_WARNING } from "@/components/scripts/script-notes";
 
 const when = (at: string) => new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -29,9 +30,12 @@ export interface BoardNotesProps {
   mayWrite: boolean;
   /** `comment_client` of the version. */
   mayChoose?: boolean;
+  /** For a list of the whole board: what to call the frame a note is on. */
+  frameName?: (frameId: string) => string | undefined;
+  kept?: Kept;
 }
 
-export function BoardNotes({ storyboardId, versionId, frameId, mayWrite, mayChoose = false }: BoardNotesProps) {
+export function BoardNotes({ storyboardId, versionId, frameId, mayWrite, mayChoose = false, frameName, kept }: BoardNotesProps) {
   const { push } = useToast();
   const client = useQueryClient();
   const key = ["storyboard", storyboardId, "notes", versionId ?? "draft"];
@@ -46,7 +50,7 @@ export function BoardNotes({ storyboardId, versionId, frameId, mayWrite, mayChoo
         )
       ).items,
   });
-  const [body, setBody] = React.useState("");
+  const [body, setBody] = useKept(kept, `note:${versionId ?? "draft"}:${frameId ?? "board"}`, "");
   const [replyTo, setReplyTo] = React.useState<string | null>(null);
   const [forClient, setForClient] = React.useState(false);
   const [sending, setSending] = React.useState(false);
@@ -114,6 +118,7 @@ export function BoardNotes({ storyboardId, versionId, frameId, mayWrite, mayChoo
           <li key={note.id} className={note.parentId ? "py-3 pl-4" : "py-3"}>
             <p className="text-caption text-fg-muted">
               <span className="text-fg-primary">{note.authorDisplayName}</span>
+              {frameId === null && note.frameId && !note.parentId ? ` · ${frameName?.(note.frameId) ?? "On a frame"}` : null}
               {` · ${when(note.createdAt)}`}
               {versionId ? (note.visibility === "client" ? " · Client can see" : " · Team only") : null}
               {note.resolvedAt ? " · Resolved" : null}

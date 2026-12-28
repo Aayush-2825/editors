@@ -296,3 +296,29 @@ describe("where a new card goes", () => {
     }
   });
 });
+
+describe("comments and notes of a card", () => {
+  const open = async (title: string) => {
+    (await item(title)).focus();
+    press("Enter");
+  };
+
+  it("keeps a half-written comment when another card is opened", async () => {
+    stubBoardDom({ width: 1440 });
+    setUp();
+    await open("Keep the pause");
+    fireEvent.change(await screen.findByLabelText("Comment on this card"), { target: { value: "Half a thought" } });
+    await open("Grade reel 2");
+    expect((screen.getByLabelText("Comment on this card") as HTMLTextAreaElement).value).toBe("");
+    await open("Keep the pause");
+    expect((screen.getByLabelText("Comment on this card") as HTMLTextAreaElement).value).toBe("Half a thought");
+  });
+
+  it("says which card each comment on the whole canvas is about", async () => {
+    mocks.canvas.notes.mockResolvedValue({ comments: [{ id: "n1", itemId: "i1", parentId: null, plainText: "Warmer", author: { name: "Maya" }, createdAt: "2026-12-01T00:00:00Z" }], nextCursor: null });
+    setUp();
+    await item("Grade reel 2");
+    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+    expect(await screen.findByText("Maya · on Grade reel 2")).toBeTruthy();
+  });
+});

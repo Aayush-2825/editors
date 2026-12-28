@@ -52,8 +52,12 @@ export function FrameLinks({ storyboardId, projectId, frame, editable, refresh }
   });
 
   const save = async (change: Partial<FrameLinksInput>) => {
-    await boardApi.setLinks(storyboardId, frame.id, { ...current(frame), ...change, expectedRowVersion: frame.rowVersion });
-    await refresh();
+    // Read again after a refusal too, so that the next try is not over the same old version.
+    try {
+      await boardApi.setLinks(storyboardId, frame.id, { ...current(frame), ...change, expectedRowVersion: frame.rowVersion });
+    } finally {
+      await refresh();
+    }
   };
   const act = async (work: () => Promise<unknown>, failure: string) => {
     try {

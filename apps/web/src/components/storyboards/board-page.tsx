@@ -76,6 +76,8 @@ function BoardWorkspace({ board }: { board: Board }) {
   const [link, setLink] = React.useState<string | null>(null);
   const [said, setSaid] = React.useState("");
   const [adding, setAdding] = React.useState(false);
+  const [kept] = React.useState(() => new Map<string, unknown>());
+  const moving = React.useRef(false);
   const perm = board._perm;
   const editable = perm.actions.includes("update") && !board.archivedAt;
   const id = board.id;
@@ -119,7 +121,7 @@ function BoardWorkspace({ board }: { board: Board }) {
   /** One frame for each picture, in the order they were given. */
   const addPictures = async (files: readonly File[]) => {
     const pictures = files.filter((file) => file.type.startsWith("image/"));
-    if (!editable || pictures.length === 0) return;
+    if (!editable || viewed || pictures.length === 0) return;
     setAdding(true);
     for (const file of pictures) {
       const added = await act(async () => {
@@ -149,7 +151,9 @@ function BoardWorkspace({ board }: { board: Board }) {
   const move = async (frameId: string, to: number) => {
     const target = moveTarget(list, frameId, to);
     const frame = list.find((one) => one.id === frameId);
-    if (!target || !frame) return;
+    // One at a time: the next is counted from what the server says after this one.
+    if (!target || !frame || moving.current) return;
+    moving.current = true;
     // Shown where it goes at once, then read back.
     client.setQueryData<Frame[]>(["storyboard", id, "frames"], (now) => {
       const others = (now ?? []).filter((one) => one.id !== frameId);
@@ -159,6 +163,7 @@ function BoardWorkspace({ board }: { board: Board }) {
     if (await act(() => boardApi.moveFrame(id, frameId, { ...target, expectedRowVersion: frame.rowVersion }), "The frame could not be moved.")) {
       setSaid(`Frame moved to position ${to + 1} of ${list.length}.`);
     }
+    moving.current = false;
   };
 
   const panelTitle = panel === "review" ? "Review and history" : "Frame";
@@ -166,13 +171,22 @@ function BoardWorkspace({ board }: { board: Board }) {
     panel === "review" ? (
       <div className="flex flex-col gap-6">
         {viewed ?? latest ? (
-          <BoardReview key={(viewed ?? latest)!.id} version={(viewed ?? latest)!} isArchived={board.archivedAt !== null} refresh={refresh} />
+          <BoardReview key={(viewed ?? latest)!.id} version={(viewed ?? latest)!} isArchived={board.archivedAt !== null} refresh={refresh} kept={kept} />
         ) : (
           <p className="text-body-sm text-fg-muted">Publish a version to ask for a review.</p>
         )}
         <section aria-label="Draft comments" className="flex flex-col gap-2">
           <h3 className="text-section text-fg-strong">Draft comments</h3>
-          <BoardNotes storyboardId={id} frameId={null} mayWrite={perm.actions.includes("comment_internal")} />
+          <BoardNotes
+            storyboardId={id}
+            frameId={null}
+            mayWrite={perm.actions.includes("comment_internal")}
+            frameName={(frameId) => {
+              const at = list.findIndex((frame) => frame.id === frameId);
+              return at < 0 ? undefined : `Shot ${list[at]!.shotNumber || at + 1}`;
+            }}
+            kept={kept}
+          />
         </section>
       </div>
     ) : selected ? (
@@ -186,6 +200,7 @@ function BoardWorkspace({ board }: { board: Board }) {
         mayComment={perm.actions.includes("comment_internal")}
         refresh={refresh}
         onDeleted={() => setPanel(null)}
+        kept={kept}
       />
     ) : null;
   const open = panel === "review" || selected !== undefined;

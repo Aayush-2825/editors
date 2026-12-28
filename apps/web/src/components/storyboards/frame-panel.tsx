@@ -13,6 +13,7 @@ import { errorCopy } from "@/lib/reason-copy";
 import { boardApi } from "@/lib/storyboard-api";
 import { parseSeconds } from "@/lib/storyboard-frames";
 import { uploadFrameImage } from "@/lib/storyboard-upload";
+import { useKept, type Kept } from "@/lib/use-kept";
 import type { Frame } from "@/lib/storyboard-wire";
 import { BoardNotes } from "./board-notes";
 import { FrameLinks } from "./frame-links";
@@ -29,14 +30,21 @@ export interface FramePanelProps {
   mayComment: boolean;
   refresh: () => Promise<unknown>;
   onDeleted: () => void;
+  /** Where what was typed waits while the panel is elsewhere. */
+  kept?: Kept;
 }
 
 /** Only what was typed: a field left alone follows the server, so one person's save does not undo another's. */
 type Edits = Partial<Record<"shotNumber" | "caption" | "notes" | "seconds", string>>;
 
-export function FramePanel({ storyboardId, projectId, ratio, frame, editable, mayComment, refresh, onDeleted }: FramePanelProps) {
+export function FramePanel({ storyboardId, projectId, ratio, frame, editable, mayComment, refresh, onDeleted, kept }: FramePanelProps) {
   const { push } = useToast();
-  const [edits, setEdits] = React.useState<Edits>({});
+  const [edits, setEdits] = useKept<Edits>(kept, `frame:${frame.id}`, {});
+  // An upload takes a while: the picture is attached to the frame as it is by then.
+  const rowVersion = React.useRef(frame.rowVersion);
+  React.useEffect(() => {
+    rowVersion.current = frame.rowVersion;
+  }, [frame.rowVersion]);
   const [saving, setSaving] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const saved = {
@@ -89,7 +97,7 @@ export function FramePanel({ storyboardId, projectId, ratio, frame, editable, ma
     setUploading(true);
     await act(async () => {
       const imageId = await uploadFrameImage(storyboardId, file);
-      await boardApi.updateFrame(storyboardId, frame.id, { imageId, expectedRowVersion: frame.rowVersion });
+      await boardApi.updateFrame(storyboardId, frame.id, { imageId, expectedRowVersion: rowVersion.current });
     }, "The picture could not be uploaded.");
     setUploading(false);
   };
@@ -144,7 +152,7 @@ export function FramePanel({ storyboardId, projectId, ratio, frame, editable, ma
       <FrameLinks storyboardId={storyboardId} projectId={projectId} frame={frame} editable={editable} refresh={refresh} />
       <section aria-label="Frame comments" className="flex flex-col gap-2">
         <h3 className="text-section text-fg-strong">Comments</h3>
-        <BoardNotes storyboardId={storyboardId} frameId={frame.id} mayWrite={mayComment} />
+        <BoardNotes storyboardId={storyboardId} frameId={frame.id} mayWrite={mayComment} kept={kept} />
       </section>
       {editable ? (
         <ConfirmButton

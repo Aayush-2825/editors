@@ -721,7 +721,7 @@ export interface ShareLinkRow {
   createdAt: string;
   label: string | null;
   target: {
-    type: "deliverable" | "folder" | "project";
+    type: "deliverable" | "folder" | "project" | "script" | "storyboard" | "canvas";
     name: string | null;
     projectId: string | null;
     projectName: string | null;
