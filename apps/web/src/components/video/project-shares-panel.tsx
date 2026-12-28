@@ -46,8 +46,13 @@ const STATUS: Record<ShareLinkRow["status"], { label: string; tone: StatusName }
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 /** What it shows, by the name of the thing. */
-const targetOf = ({ target }: ShareLinkRow) =>
-  target.type === "project" ? "Everything the client can see" : (target.name ?? (target.type === "folder" ? "A group" : "A video"));
+const targetOf = ({ target }: ShareLinkRow) => {
+  if (target.type === "project") return "Everything the client can see";
+  if (target.type === "canvas") return target.name ? `Canvas of ${target.name}` : "A canvas";
+  if (target.type === "script") return target.name ? `Script: ${target.name}` : "A script";
+  if (target.type === "storyboard") return target.name ? `Storyboard: ${target.name}` : "A storyboard";
+  return target.name ?? (target.type === "folder" ? "A group" : "A video");
+};
 const nameOf = (link: ShareLinkRow) => link.label ?? targetOf(link);
 
 const factsOf = (link: ShareLinkRow) =>

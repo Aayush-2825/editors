@@ -16,6 +16,8 @@ import { ICON_STROKE } from "@/lib/icon-stroke";
 import { CLIENT_REVIEW_STATUS, WAITING_FOR_YOU } from "@/lib/review-status";
 import { useCopy } from "@/lib/use-copy";
 import { useGuestShare } from "@/lib/use-guest-share";
+import { GuestBoard } from "./guest-board";
+import { GuestCanvas } from "@/components/canvas-outside/guest-canvas";
 import { GuestDecide } from "./guest-decide";
 import { GuestScript } from "./guest-script";
 import { EntryDialog, PasscodeEntry } from "./guest-entry";
@@ -29,6 +31,9 @@ export function GuestReview() {
 
   if (share.requiresPasscode) return <PasscodeEntry />;
   if (share.scope === "script") return <GuestScript />;
+  // The server calls a board link's scope "folder"; only its `storyboard` field (null or not) says it is one.
+  if (share.scope === "storyboard" || share.storyboard !== undefined) return <GuestBoard />;
+  if (share.scope === "canvas") return <GuestCanvas />;
 
   const version =
     share.versions.find(({ id }) => id === chosenId) ??

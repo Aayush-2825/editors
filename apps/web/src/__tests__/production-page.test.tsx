@@ -58,6 +58,7 @@ vi.mock("@/lib/api-client", async (importOriginal) => {
 });
 vi.mock("@/lib/video-upload", () => ({ uploadFile: mocks.uploadFile }));
 vi.mock("@/lib/pick-files", () => ({ pickFiles: mocks.pickFiles }));
+vi.mock("@/components/project-canvas/project-canvas", () => ({ default: ({ projectId }: { projectId: string }) => <div data-testid="canvas">{projectId}</div> }));
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router, usePathname: () => "/projects/p1" }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: mocks.toast }) }));
 vi.mock("@/components/studio/app-studio-frame", () => ({
@@ -208,6 +209,22 @@ describe("the header", () => {
     expect(await screen.findAllByRole("button", { name: "New video" })).toHaveLength(1);
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(document.body.textContent).not.toMatch(/canvas/i);
+  });
+
+  it("has a Canvas view when the server names it, kept in the address", async () => {
+    mocks.api.getProjectWorkspace.mockResolvedValue(header({ tabs: ["normal", "canvas"] }));
+    const onUrlUpdate = view();
+    const tab = await screen.findByRole("tab", { name: "Canvas" });
+    expect(screen.queryByTestId("canvas")).toBeNull();
+    fireEvent.mouseDown(tab, { button: 0 });
+    expect((await screen.findByTestId("canvas")).textContent).toBe("p1");
+    await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledWith(expect.objectContaining({ queryString: "?tab=canvas" })));
+  });
+
+  it("opens on the Canvas view from a link to it", async () => {
+    mocks.api.getProjectWorkspace.mockResolvedValue(header({ tabs: ["normal", "canvas"] }));
+    view("?tab=canvas");
+    expect(await screen.findByTestId("canvas")).toBeTruthy();
   });
 
   it("changes the status in place", async () => {
