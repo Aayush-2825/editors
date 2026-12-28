@@ -10,11 +10,12 @@ import {
   inArray,
   isNull,
   isWorkspaceSlugActive,
+  projects,
   users,
   workspaceMembers,
   workspaces,
 } from "@repo/db";
-import { findWorkspaceBySlug } from "@repo/db/lookups";
+import { findWorkspaceBySlug, liveSessionIds } from "@repo/db/lookups";
 import {
   canConnectToWorkspaceRealtime,
   CHAT_EVENTS_CHANNEL,
@@ -23,6 +24,9 @@ import {
   chatServerEventSchema,
   chatTypingEventSchema,
   notificationServerEventSchema,
+  WORKSPACE_EVENTS_CHANNEL,
+  workspaceEventSchema,
+  type ChatServerEvent,
   type WorkspaceRole,
   type WorkspaceStatus,
 } from "@repo/shared";
@@ -30,6 +34,7 @@ import { createAdapter } from "@socket.io/redis-adapter";
 import { Server, type Socket } from "socket.io";
 
 import { startAccessEviction } from "./access-eviction.js";
+import { createLiveAccess } from "./live-access.js";
 import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
 import { validateRealtimeEnv } from "./env.js";
 import { startScriptLive } from "./script-live.js";
@@ -56,6 +61,8 @@ export interface RealtimeSocketData {
   workspaceSlug: string;
   role: WorkspaceRole;
   workspaceStatus: string;
+  /** The session the handshake came with; revoked, its row is gone while its cookie is still believed. */
+  sessionId: string;
 }
 
 export function createRealtimeServer(options?: {
@@ -69,6 +76,8 @@ export function createRealtimeServer(options?: {
   yjsLimits?: Partial<YjsLimits>;
   /** How often the workspaces and scripts open here are checked again (tests use a short one). */
   statusSweepMs?: number;
+  /** How often every open socket is asked again who it is and what it may hear. */
+  accessSweepMs?: number;
 }) {
   const effectiveEnv = {
     ...process.env,
@@ -156,6 +165,34 @@ export function createRealtimeServer(options?: {
 
   io.adapter(createAdapter(pubClient, subClient));
 
+  const access = createLiveAccess({ io, db: dbHandle.db, repository });
+  // Deliveries of one room go out in the order they came in, although each is checked first.
+  const queues = new Map<string, Promise<void>>();
+  const inTurn = (key: string, deliver: () => Promise<void>) => {
+    const next = (queues.get(key) ?? Promise.resolve())
+      .then(deliver)
+      // Nothing is sent when the check cannot be made: a reader fetches on reconnect and focus.
+      .catch((error: unknown) => console.error("[realtime] Could not deliver an event:", error instanceof Error ? error.message : String(error)))
+      .finally(() => {
+        if (queues.get(key) === next) queues.delete(key);
+      });
+    queues.set(key, next);
+  };
+  let checkingAccess = false;
+  const accessSweep = setInterval(() => {
+    if (checkingAccess) return;
+    checkingAccess = true;
+    access
+      .sweep()
+      .catch((error: unknown) => console.error("[realtime] Could not check open sockets:", error instanceof Error ? error.message : String(error)))
+      .finally(() => (checkingAccess = false));
+  }, options?.accessSweepMs ?? 5_000);
+  /** A client is told only that something is there to fetch: no words, no reaction, no name. */
+  const forSocket = (role: WorkspaceRole, event: ChatServerEvent) =>
+    role === "client_reviewer"
+      ? { type: event.type, workspaceId: event.workspaceId, channelId: event.channelId, messageId: event.messageId, seq: event.seq }
+      : event;
+
   // Server-authoritative notification events published by the API.
   subscribed("notifications", notificationEventsClient.subscribe(NOTIFICATIONS_CHANNEL));
   notificationEventsClient.on("message", (channel, raw) => {
@@ -169,9 +206,10 @@ export function createRealtimeServer(options?: {
     const parsed = notificationServerEventSchema.safeParse(parsedJson);
     if (!parsed.success) return;
     const event = parsed.data;
-    io.local
-      .to(`ws:${event.workspaceId}:user:${event.userId}`)
-      .emit("notification:new", event.notification);
+    const room = `ws:${event.workspaceId}:user:${event.userId}`;
+    inTurn(room, async () => {
+      for (const socket of await access.inRoom(event.workspaceId, room)) socket.emit("notification:new", event.notification);
+    });
   });
 
   const statusOf = async (workspaceId: string): Promise<WorkspaceStatus> => {
@@ -233,12 +271,25 @@ export function createRealtimeServer(options?: {
 
   // Server-authoritative chat events published by the API.
   subscribed("chat events", chatEventsClient.subscribe(CHAT_EVENTS_CHANNEL));
+  subscribed("workspace events", chatEventsClient.subscribe(WORKSPACE_EVENTS_CHANNEL));
   chatEventsClient.on("message", (channel, raw) => {
-    if (channel !== CHAT_EVENTS_CHANNEL) return;
+    if (channel !== CHAT_EVENTS_CHANNEL && channel !== WORKSPACE_EVENTS_CHANNEL) return;
     let parsedJson: unknown;
     try {
       parsedJson = JSON.parse(raw);
     } catch {
+      return;
+    }
+    if (channel === WORKSPACE_EVENTS_CHANNEL) {
+      const change = workspaceEventSchema.safeParse(parsedJson);
+      if (!change.success) return;
+      const { workspaceId, projectIds, resource } = change.data;
+      inTurn(`ws:${workspaceId}:staff`, async () => {
+        for (const reader of await access.team(workspaceId, projectIds)) {
+          if (!reader.manager && reader.projectIds.length === 0) continue;
+          reader.socket.emit("workspace:invalidate", { queryKeys: [[resource], ...reader.projectIds.map((id) => ["projects", id])] });
+        }
+      });
       return;
     }
     const parsed = chatServerEventSchema.safeParse(parsedJson);
@@ -246,10 +297,11 @@ export function createRealtimeServer(options?: {
     const event = parsed.data;
     // Every realtime node consumes the API Redis event. Emit only to local
     // sockets so the Redis adapter does not rebroadcast it from every node.
-    io.local.to(`ws:${event.workspaceId}:channel:${event.channelId}`).emit(
-      "chat:event",
-      event,
-    );
+    inTurn(`ws:${event.workspaceId}:channel:${event.channelId}`, async () => {
+      for (const socket of await access.readers(event.workspaceId, event.channelId)) {
+        socket.emit("chat:event", forSocket((socket.data as RealtimeSocketData).role, event));
+      }
+    });
   });
 
   /**
@@ -300,7 +352,13 @@ export function createRealtimeServer(options?: {
         return next(new Error("FORBIDDEN"));
       }
 
+      const sessionId = sessionResult.session.id;
+      if (!(await liveSessionIds(dbHandle.db, [sessionId])).has(sessionId)) {
+        return next(new Error("UNAUTHORIZED"));
+      }
+
       (socket.data as RealtimeSocketData) = {
+        sessionId,
         userId: sessionResult.user.id,
         userName: sessionResult.user.name,
         workspaceId: ws.workspaceId,
@@ -315,10 +373,13 @@ export function createRealtimeServer(options?: {
   });
 
   const onlineByWorkspace = new Map<string, Map<string, number>>();
+  // Who is online is the team's to know.
   const emitPresence = (workspaceId: string) => {
-    const map = onlineByWorkspace.get(workspaceId);
-    const onlineUserIds = map ? Array.from(map.keys()) : [];
-    io.to(`ws:${workspaceId}`).emit("presence:update", { onlineUserIds });
+    const room = `ws:${workspaceId}:staff`;
+    inTurn(`${room}:presence`, async () => {
+      const onlineUserIds = Array.from(onlineByWorkspace.get(workspaceId)?.keys() ?? []);
+      for (const socket of await access.inRoom(workspaceId, room)) socket.emit("presence:update", { onlineUserIds });
+    });
   };
 
   io.on("connection", (socket: Socket) => {
@@ -326,6 +387,7 @@ export function createRealtimeServer(options?: {
     const wsRoom = `ws:${data.workspaceId}`;
     void socket.join(wsRoom);
     void socket.join(`${wsRoom}:user:${data.userId}`);
+    if (data.role !== "client_reviewer") void socket.join(`${wsRoom}:staff`);
     // A change between the handshake's check and this moment found no socket here to put out.
     memberOf(data.workspaceId, data.userId).then(
       (member) => {
@@ -362,8 +424,6 @@ export function createRealtimeServer(options?: {
       const [channel] = await repo
         .select({
           id: channels.id,
-          workspaceId: channels.workspaceId,
-          kind: channels.kind,
           projectId: channels.projectId,
         })
         .from(channels)
@@ -375,8 +435,13 @@ export function createRealtimeServer(options?: {
           ),
         )
         .limit(1);
+      // Nothing is sent as it happens in an archived project's channel.
+      const [archived] = channel?.projectId
+        ? await repo.select({ id: projects.id }).from(projects).where(and(eq(projects.id, channel.projectId), eq(projects.status, "archived"))).limit(1)
+        : [];
       if (
         !channel ||
+        archived ||
         !(await canUserAccessChatChannel(
           repo,
           {
@@ -436,12 +501,13 @@ export function createRealtimeServer(options?: {
           socket.emit("chat:error", { code: "FORBIDDEN" });
           return;
         }
-        socket.to(room).emit("chat:typing", {
-          channelId: channel.id,
-          userId: data.userId,
-          userName: data.userName,
-          isTyping: parsed.data.isTyping,
-        });
+        // A sender who has since lost the channel says nothing in it; no client is told who types.
+        const readers = await access.readers(data.workspaceId, channel.id);
+        if (!readers.some((reader) => reader.id === socket.id)) return;
+        for (const reader of readers) {
+          if (reader.id === socket.id || (reader.data as RealtimeSocketData).role === "client_reviewer") continue;
+          reader.emit("chat:typing", { channelId: channel.id, userId: data.userId, userName: data.userName, isTyping: parsed.data.isTyping });
+        }
       } catch (error) {
         console.error("Could not authorize chat typing event.", error);
         socket.emit("chat:error", { code: "SERVER_ERROR" });
@@ -465,7 +531,9 @@ export function createRealtimeServer(options?: {
           socket.emit("chat:error", { code: "FORBIDDEN" });
           return;
         }
-        socket.to(room).emit("chat:refresh", { channelId: channel.id });
+        const readers = await access.readers(data.workspaceId, channel.id);
+        if (!readers.some((reader) => reader.id === socket.id)) return;
+        for (const reader of readers) if (reader.id !== socket.id) reader.emit("chat:refresh", { channelId: channel.id });
       } catch (error) {
         console.error("Could not authorize chat refresh event.", error);
         socket.emit("chat:error", { code: "SERVER_ERROR" });
@@ -480,6 +548,7 @@ export function createRealtimeServer(options?: {
 
   async function close() {
     clearInterval(sweep);
+    clearInterval(accessSweep);
     scriptSync.close();
     await io.close();
     await pubClient.quit().catch(() => undefined);

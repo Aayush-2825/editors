@@ -84,3 +84,24 @@ export async function chatChannelReaders(
       ),
     );
 }
+
+/**
+ * Which of these people are on each of these projects now: owners and project managers on every
+ * one, editors and scriptwriters by assignment or a task in it. Clients are on none.
+ */
+export async function staffOnProjects(repo: ScopedRepository, projectIds: readonly string[], userIds: readonly string[]): Promise<{ userId: string; projectId: string }[]> {
+  if (projectIds.length === 0 || userIds.length === 0) return [];
+  const assigned = sql`EXISTS (SELECT 1 FROM ${projectMemberAssignments} WHERE ${projectMemberAssignments.workspaceId} = ${projects.workspaceId} AND ${projectMemberAssignments.projectId} = ${projects.id} AND ${projectMemberAssignments.memberId} = ${workspaceMembers.id})`;
+  const tasked = sql`EXISTS (SELECT 1 FROM ${tasks} WHERE ${tasks.workspaceId} = ${projects.workspaceId} AND ${tasks.projectId} = ${projects.id} AND ${tasks.assigneeId} = ${workspaceMembers.userId})`;
+  return repo
+    .select({ userId: workspaceMembers.userId, projectId: projects.id })
+    .from(workspaceMembers)
+    .innerJoin(projects, eq(projects.workspaceId, workspaceMembers.workspaceId))
+    .where(
+      and(
+        inArray(workspaceMembers.userId, [...userIds]),
+        inArray(projects.id, [...projectIds]),
+        sql`(${workspaceMembers.role} IN ('agency_owner', 'project_manager') OR (${workspaceMembers.role} IN ('editor', 'scriptwriter') AND (${assigned} OR ${tasked})))`,
+      ),
+    );
+}

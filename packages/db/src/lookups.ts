@@ -12,6 +12,7 @@ import {
   invitations,
   notificationPreferences,
   scripts,
+  sessions,
   uploadSessions,
   shareLinks,
   workspaceInvoices,
@@ -259,4 +260,17 @@ export async function listUncleanedUploadSessions(
     )
     .orderBy(sql`${uploadSessions.cleanupNextAttemptAt} ASC NULLS FIRST`, asc(uploadSessions.id))
     .limit(limit);
+}
+
+/**
+ * Exempt: a session belongs to a person, not a workspace. Which of these sessions still stand,
+ * as the database has them now: a cached session cookie outlives a revoked one.
+ */
+export async function liveSessionIds(db: Database, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await rawDatabase(db)
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(and(inArray(sessions.id, [...ids]), gt(sessions.expiresAt, new Date())));
+  return new Set(rows.map((row) => row.id));
 }

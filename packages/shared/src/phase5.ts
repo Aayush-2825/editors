@@ -383,3 +383,13 @@ export function canSendDirectMessage(
   }
   return shareActiveProject;
 }
+
+/** The API says here what a successful change touched (ARCHITECTURE §6.3); realtime passes it to the team. */
+export const WORKSPACE_EVENTS_CHANNEL = "codec:workspace-events";
+export const workspaceEventSchema = z.object({
+  workspaceId: z.string().min(1),
+  /** The projects it touched; none means only owners and project managers are told. */
+  projectIds: z.array(z.string().min(1)).max(50),
+  resource: z.string().regex(/^[a-z-]{1,40}$/),
+});
+export type WorkspaceEvent = z.infer<typeof workspaceEventSchema>;
