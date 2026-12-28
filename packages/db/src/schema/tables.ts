@@ -8,6 +8,12 @@ import {
   CANVAS_SIZE_MAX,
   CANVAS_SIZE_MIN,
   CANVAS_TONES,
+  CHANNEL_KINDS,
+  CHANNEL_NOTIFY,
+  CHAT_REACTION_EMOJIS,
+  CLIENT_MESSAGE_ID_LENGTH,
+  MESSAGE_BODY_LENGTH,
+  MESSAGE_REFERENCES_LIMIT,
   type CanvasEdgeStyle,
   type CanvasItemKind,
   type CanvasPinSpace,
@@ -118,6 +124,8 @@ import {
   type BillingProviderName,
   type CommentAudience,
   type ChannelKind,
+  type ChannelNotify,
+  type MessageReferenceKind,
   type GuideCategory,
   type InvoicePaymentMethod,
   type InvoiceStatus,
@@ -2185,6 +2193,8 @@ export const dashboardLayouts = pgTable(
   ],
 );
 
+const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
+
 export const channels = pgTable(
   "channels",
   {
@@ -2199,13 +2209,29 @@ export const channels = pgTable(
     projectId: text("project_id").references(() => projects.id, {
       onDelete: "cascade",
     }),
+    /** The company a client channel was made for, and the only one that reads it. Its project may move. */
+    clientId: text("client_id"),
     createdById: text("created_by_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    /** The `seq` of the newest message: moved by the `messages_assign_seq` trigger (raw SQL, 0031). */
+    lastSeq: bigint("last_seq", { mode: "number" }).notNull().default(0),
+    /** The one default channel of its kind for a project. */
+    isDefault: boolean("is_default").notNull().default(false),
+    /** The sorted user ids of a direct message, so that two people have one. */
+    dmKey: text("dm_key"),
+    permissionEpoch: integer("permission_epoch").notNull().default(0),
+    ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    check("channels_kind_check", sql`${table.kind} IN (${oneOf(CHANNEL_KINDS)})`),
+    check("channels_project_check", sql`(${table.kind} IN ('project', 'client')) = (${table.projectId} IS NOT NULL)`),
+    check("channels_client_check", sql`(${table.kind} = 'client') = (${table.clientId} IS NOT NULL)`),
+    check("channels_dm_key_check", sql`${table.dmKey} IS NULL OR ${table.kind} = 'dm'`),
+    uniqueIndex("channels_ws_dm_key_uidx").on(table.workspaceId, table.dmKey).where(sql`${table.dmKey} IS NOT NULL`),
+    uniqueIndex("channels_default_uidx").on(table.workspaceId, table.projectId, table.kind, sql`coalesce(${table.clientId}, '')`).where(sql`${table.isDefault}`),
     index("channels_ws_kind_idx").on(table.workspaceId, table.kind),
     index("channels_ws_project_idx").on(table.workspaceId, table.projectId),
     unique("channels_ws_id_key").on(table.workspaceId, table.id),
@@ -2214,6 +2240,11 @@ export const channels = pgTable(
       columns: [table.workspaceId, table.projectId],
       foreignColumns: [projects.workspaceId, projects.id],
     }).onDelete("cascade"),
+    foreignKey({
+      name: "channels_ws_client_fk",
+      columns: [table.workspaceId, table.clientId],
+      foreignColumns: [clients.workspaceId, clients.id],
+    }),
   ],
 );
 
@@ -2231,6 +2262,10 @@ export const channelMembers = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+    /** Never goes back. */
+    lastReadSeq: bigint("last_read_seq", { mode: "number" }).notNull().default(0),
+    notify: text("notify").$type<ChannelNotify>().notNull().default("mentions"),
+    leftAt: timestamp("left_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -2238,6 +2273,8 @@ export const channelMembers = pgTable(
       table.channelId,
       table.userId,
     ),
+    index("channel_members_ws_user_idx").on(table.workspaceId, table.userId),
+    check("channel_members_notify_check", sql`${table.notify} IN (${oneOf(CHANNEL_NOTIFY)})`),
     foreignKey({
       name: "channel_members_ws_channel_fk",
       columns: [table.workspaceId, table.channelId],
@@ -2261,6 +2298,13 @@ export const messages = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     threadParentId: text("thread_parent_id"),
     body: text("body").notNull(),
+    /** Its place in the channel. 0 on insert: the trigger takes the channel row and gives the next. */
+    seq: bigint("seq", { mode: "number" }).notNull().default(0),
+    /** The sender's own id for it, so that a repeated send makes one message. */
+    clientMessageId: text("client_message_id"),
+    /** The body with its mentions as ids; null on rows written before 0031. */
+    bodyJson: jsonb("body_json").$type<Record<string, unknown>>(),
+    search: tsvector("search").generatedAlwaysAs(sql`to_tsvector('simple', body)`),
     attachments: jsonb("attachments")
       .$type<MessageAttachment[]>()
       .notNull()
@@ -2280,6 +2324,12 @@ export const messages = pgTable(
       table.createdAt,
     ),
     index("messages_ws_created_idx").on(table.workspaceId, table.createdAt),
+    unique("messages_channel_seq_key").on(table.channelId, table.seq),
+    unique("messages_channel_author_client_key").on(table.channelId, table.authorUserId, table.clientMessageId),
+    index("messages_search_idx").using("gin", table.search),
+    index("messages_ws_thread_idx").on(table.workspaceId, table.channelId, table.threadParentId).where(sql`${table.threadParentId} IS NOT NULL`),
+    check("messages_body_check", sql`char_length(${table.body}) <= ${sql.raw(String(MESSAGE_BODY_LENGTH))}`),
+    check("messages_client_message_id_check", sql`char_length(${table.clientMessageId}) BETWEEN 1 AND ${sql.raw(String(CLIENT_MESSAGE_ID_LENGTH))}`),
     unique("messages_ws_id_key").on(table.workspaceId, table.id),
     unique("messages_ws_channel_id_id_key").on(table.workspaceId, table.channelId, table.id),
     foreignKey({
@@ -2414,6 +2464,7 @@ export const messageReactions = pgTable(
       table.emoji,
     ),
     index("message_reactions_msg_idx").on(table.messageId),
+    check("message_reactions_emoji_check", sql`${table.emoji} IN (${oneOf(CHAT_REACTION_EMOJIS)})`),
     foreignKey({
       name: "message_reactions_ws_message_fk",
       columns: [table.workspaceId, table.messageId],
@@ -3537,6 +3588,77 @@ export const userViewPreferences = pgTable(
     check(
       "user_view_preferences_prefs_check",
       sql`jsonb_typeof(${table.prefs}) = 'object' AND pg_column_size(${table.prefs}) <= ${sql.raw(String(VIEW_PREFERENCE_BYTES))}`,
+    ),
+  ],
+);
+
+/** Who a message names. The row is why they are told; it gives no access to anything. */
+export const messageMentions = pgTable(
+  "message_mentions",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    messageId: text("message_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.messageId, table.userId] }),
+    foreignKey({
+      name: "message_mentions_ws_message_fk",
+      columns: [table.workspaceId, table.messageId],
+      foreignColumns: [messages.workspaceId, messages.id],
+    }).onDelete("cascade"),
+    index("message_mentions_ws_user_created_idx").on(table.workspaceId, table.userId, table.createdAt),
+  ],
+);
+
+/** What a message points at: ids only, never a title, status or URL. Who may see a target is judged on each read. */
+export const messageReferences = pgTable(
+  "message_references",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    messageId: text("message_id").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    kind: text("kind").$type<MessageReferenceKind>().notNull(),
+    taskId: text("task_id"),
+    commentId: text("comment_id"),
+    projectFileId: text("project_file_id"),
+    deliverableId: text("deliverable_id"),
+    versionId: text("version_id"),
+    scriptId: text("script_id"),
+    scriptBlockId: text("script_block_id"),
+    storyboardId: text("storyboard_id"),
+    storyboardFrameId: text("storyboard_frame_id"),
+    frame: integer("frame"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.messageId, table.ordinal] }),
+    foreignKey({ name: "message_references_ws_message_fk", columns: [table.workspaceId, table.messageId], foreignColumns: [messages.workspaceId, messages.id] }).onDelete("cascade"),
+    foreignKey({ name: "message_references_ws_task_fk", columns: [table.workspaceId, table.taskId], foreignColumns: [tasks.workspaceId, tasks.id] }).onDelete("cascade"),
+    foreignKey({ name: "message_references_ws_comment_fk", columns: [table.workspaceId, table.commentId], foreignColumns: [comments.workspaceId, comments.id] }).onDelete("cascade"),
+    foreignKey({ name: "message_references_ws_file_fk", columns: [table.workspaceId, table.projectFileId], foreignColumns: [projectFiles.workspaceId, projectFiles.id] }).onDelete("cascade"),
+    foreignKey({ name: "message_references_ws_deliverable_fk", columns: [table.workspaceId, table.deliverableId], foreignColumns: [deliverables.workspaceId, deliverables.id] }).onDelete("cascade"),
+    foreignKey({ name: "message_references_ws_version_fk", columns: [table.workspaceId, table.versionId], foreignColumns: [versions.workspaceId, versions.id] }).onDelete("cascade"),
+    foreignKey({ name: "message_references_ws_script_fk", columns: [table.workspaceId, table.scriptId], foreignColumns: [scripts.workspaceId, scripts.id] }).onDelete("cascade"),
+    foreignKey({ name: "message_references_ws_frame_fk", columns: [table.workspaceId, table.storyboardId, table.storyboardFrameId], foreignColumns: [storyboardFrames.workspaceId, storyboardFrames.storyboardId, storyboardFrames.id] }).onDelete("cascade"),
+    check("message_references_ordinal_check", sql`${table.ordinal} BETWEEN 0 AND ${sql.raw(String(MESSAGE_REFERENCES_LIMIT - 1))}`),
+    // Exactly the columns of the kind are set.
+    check(
+      "message_references_kind_check",
+      sql`CASE ${table.kind}
+        WHEN 'task' THEN ${table.taskId} IS NOT NULL AND num_nonnulls(${table.commentId}, ${table.projectFileId}, ${table.deliverableId}, ${table.versionId}, ${table.scriptId}, ${table.scriptBlockId}, ${table.storyboardId}, ${table.storyboardFrameId}, ${table.frame}) = 0
+        WHEN 'comment' THEN ${table.commentId} IS NOT NULL AND num_nonnulls(${table.taskId}, ${table.projectFileId}, ${table.deliverableId}, ${table.versionId}, ${table.scriptId}, ${table.scriptBlockId}, ${table.storyboardId}, ${table.storyboardFrameId}, ${table.frame}) = 0
+        WHEN 'project_file' THEN ${table.projectFileId} IS NOT NULL AND num_nonnulls(${table.taskId}, ${table.commentId}, ${table.deliverableId}, ${table.versionId}, ${table.scriptId}, ${table.scriptBlockId}, ${table.storyboardId}, ${table.storyboardFrameId}, ${table.frame}) = 0
+        WHEN 'deliverable' THEN ${table.deliverableId} IS NOT NULL AND (${table.frame} IS NULL OR (${table.versionId} IS NOT NULL AND ${table.frame} >= 0)) AND num_nonnulls(${table.taskId}, ${table.commentId}, ${table.projectFileId}, ${table.scriptId}, ${table.scriptBlockId}, ${table.storyboardId}, ${table.storyboardFrameId}) = 0
+        WHEN 'script' THEN ${table.scriptId} IS NOT NULL AND (${table.scriptBlockId} IS NULL OR char_length(${table.scriptBlockId}) BETWEEN 1 AND ${sql.raw(String(SCRIPT_BLOCK_ID_LENGTH))}) AND num_nonnulls(${table.taskId}, ${table.commentId}, ${table.projectFileId}, ${table.deliverableId}, ${table.versionId}, ${table.storyboardId}, ${table.storyboardFrameId}, ${table.frame}) = 0
+        WHEN 'storyboard_frame' THEN num_nonnulls(${table.storyboardId}, ${table.storyboardFrameId}) = 2 AND num_nonnulls(${table.taskId}, ${table.commentId}, ${table.projectFileId}, ${table.deliverableId}, ${table.versionId}, ${table.scriptId}, ${table.scriptBlockId}, ${table.frame}) = 0
+        ELSE false END`,
     ),
   ],
 );

@@ -1829,6 +1829,31 @@ it("permission-matrix.md matches the rules", async () => {
     table("Canvas publication: current (CANVAS-MODE-PLAN §5)", "The one the canvas shows now.", CANVAS_PUBLICATION_ACTIONS, PUBLICATION, canvasWorld("assigned")),
     table("Canvas publication: replaced or withdrawn (CANVAS-MODE-PLAN §5)", "The team's history; nobody outside opens it.", CANVAS_PUBLICATION_ACTIONS, PUBLICATION, canvasWorld("assigned", "active", DEFAULT_LINK, false)),
     ...actionTables(),
+    ...(["workspace", "project", "client", "dm"] as const).flatMap((kind) =>
+      (kind === "dm" ? [true, false] : [false]).map((isMember) =>
+        table(
+          `Chat: ${kind} channel${kind === "dm" ? (isMember ? ", a member" : ", not a member") : ""} (CONVERSATIONS-PLAN §3B)`,
+          "Channel actions. `create_channel` is `manage_channels` and `create_dm` is `send_message`, in the workspace table.",
+          ["view", "post", "manage_channel", "archive"],
+          { kind: "channel", id: "ch-1" },
+          () => (w) => {
+            Object.assign(w.channels[0]!, { kind, isMember, projectId: kind === "project" || kind === "client" ? "p-1" : null, clientId: kind === "client" ? "c-1" : null });
+          },
+        ),
+      ),
+    ),
+    ...(["project", "client", "dm"] as const).map((kind) =>
+      table(
+        `Chat: another person's message in a ${kind} channel`,
+        "The actor is a member of the direct message and did not write the message.",
+        ["view", "edit_message", "delete_message", "react", "pin_message"],
+        { kind: "message", id: "msg-1" },
+        () => (w) => {
+          Object.assign(w.channels[0]!, { kind, isMember: true, projectId: kind === "dm" ? null : "p-1", clientId: kind === "client" ? "c-1" : null });
+          w.messages[0]!.authorUserId = "u-someone-else";
+        },
+      ),
+    ),
     table(
       "Version: read-only workspace",
       "As the first table, with the workspace in `read_only` (§5.7).",

@@ -1327,6 +1327,97 @@ Owner only; D13 for an owner's own request. The request is someone else's unless
 | pending, own request, two owners | separation_of_duties → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 | pending, read_only | read_only → 403 FORBIDDEN | role → 403 FORBIDDEN | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND | visibility → 404 NOT_FOUND |
 
+### Chat: workspace channel (CONVERSATIONS-PLAN §3B)
+
+Channel actions. `create_channel` is `manage_channels` and `create_dm` is `send_message`, in the workspace table.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| post | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_channel | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Chat: project channel (CONVERSATIONS-PLAN §3B)
+
+Channel actions. `create_channel` is `manage_channels` and `create_dm` is `send_message`, in the workspace table.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| post | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_channel | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Chat: client channel (CONVERSATIONS-PLAN §3B)
+
+Channel actions. `create_channel` is `manage_channels` and `create_dm` is `send_message`, in the workspace table.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND |
+| post | ✅ | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND |
+| manage_channel | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+| archive | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+
+### Chat: dm channel, a member (CONVERSATIONS-PLAN §3B)
+
+Channel actions. `create_channel` is `manage_channels` and `create_dm` is `send_message`, in the workspace table.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| post | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_channel | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Chat: dm channel, not a member (CONVERSATIONS-PLAN §3B)
+
+Channel actions. `create_channel` is `manage_channels` and `create_dm` is `send_message`, in the workspace table.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| post | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| manage_channel | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| archive | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Chat: another person's message in a project channel
+
+The actor is a member of the direct message and did not write the message.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| edit_message | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete_message | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| react | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| pin_message | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
+### Chat: another person's message in a client channel
+
+The actor is a member of the direct message and did not write the message.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND |
+| edit_message | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+| delete_message | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+| react | ✅ | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND |
+| pin_message | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND |
+
+### Chat: another person's message in a dm channel
+
+The actor is a member of the direct message and did not write the message.
+
+| Action | owner | pm | editor | scriptwriter | client | guest |
+|---|---|---|---|---|---|---|
+| view | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| edit_message | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| delete_message | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| react | ✅ | ✅ | ✅ | ✅ | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+| pin_message | ✅ | ✅ | role → 403 FORBIDDEN | role → 403 FORBIDDEN | not_found → 404 NOT_FOUND | not_found → 404 NOT_FOUND |
+
 ### Version: read-only workspace
 
 As the first table, with the workspace in `read_only` (§5.7).

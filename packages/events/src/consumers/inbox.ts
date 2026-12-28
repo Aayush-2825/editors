@@ -74,7 +74,7 @@ export async function consumeInbox(deps: InboxDeps, event: ConsumerEvent): Promi
     const deliveries = await resolveDeliveries(repo, event);
     // Two events about one thing take turns, or each would miss the other's item.
     await lockRecipients(repo, deliveries.map((d) => d.userId));
-    const stored: { userId: string; payload: Record<string, unknown> }[] = [];
+    const stored: { userId: string; channelId?: string; payload: Record<string, unknown> }[] = [];
     const sent = await sentSince(repo, deliveries);
     for (const d of deliveries) {
       if (d.type === "send_to_client_ready" && sent.has(d.versionId!)) continue;
@@ -111,6 +111,7 @@ export async function consumeInbox(deps: InboxDeps, event: ConsumerEvent): Promi
       }
       stored.push({
         userId: d.userId,
+        ...(d.targetType === "channel" ? { channelId: d.targetId } : {}),
         payload: { id, type: d.type, title: d.title, body: d.body, linkUrl: d.linkUrl, isRead: false, createdAt: createdAt.toISOString() },
       });
     }
@@ -124,7 +125,7 @@ export async function consumeInbox(deps: InboxDeps, event: ConsumerEvent): Promi
       try {
         await deps.publish(
           NOTIFICATIONS_CHANNEL,
-          JSON.stringify({ workspaceId: event.workspaceId, userId: item.userId, notification: item.payload }),
+          JSON.stringify({ workspaceId: event.workspaceId, userId: item.userId, channelId: item.channelId, notification: item.payload }),
         );
       } catch (error) {
         log(`[worker] Inbox badge update failed for event ${event.eventId}: ${error instanceof Error ? error.message : String(error)}`);

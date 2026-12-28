@@ -205,7 +205,7 @@ describe("one refusal per route", () => {
     ["client", "POST", "/dms", 403, () => ({ recipientUserId: "user-a" })],
     ["client", "PATCH", "/messages/message-a", 403, () => MESSAGE],
     ["client", "DELETE", "/messages/message-a", 403],
-    ["client", "POST", "/messages/message-a/reactions", 403, () => ({ emoji: "+1" })],
+    ["client", "POST", "/messages/message-a/reactions", 403, () => ({ emoji: "👍" })],
     ["editor", "PATCH", "/messages/message-a/pin", 403, () => ({ pinned: true })],
     ["editor", "DELETE", "/messages/message-a", 403],
     ["editor", "POST", "/channels", 403, () => ({ kind: "workspace", name: "mine" })],
@@ -374,7 +374,7 @@ describe("chat and scripts stay inside the caller's projects", () => {
     for (const who of ["editor", "tasked", "outsider"] as const) {
       expect(await ids(who, "/channels", "channels")).not.toContain("channel-other");
       expect(await ids(who, "/scripts", "scripts")).not.toContain("script-other");
-      expect((await as(who, "GET", "/channels/channel-other/messages")).statusCode).toBe(403);
+      expect((await as(who, "GET", "/channels/channel-other/messages")).statusCode).toBe(404);
       expect((await as(who, "GET", "/scripts/script-other")).statusCode).toBe(404);
     }
     expect(await ids("pm", "/channels", "channels")).toContain("channel-other");

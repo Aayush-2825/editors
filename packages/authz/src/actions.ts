@@ -97,6 +97,13 @@ export const ACTIONS = [
   "save_dashboard",
   "manage_library",
   "manage_guides",
+  // Chat (CONVERSATIONS-PLAN §3B). Making a channel or a direct message is `manage_channels` and `send_message`.
+  "post",
+  "manage_channel",
+  "edit_message",
+  "delete_message",
+  "react",
+  "pin_message",
   // Chat and scripts (parity).
   "send_message",
   "manage_channels",
@@ -135,6 +142,8 @@ export const RESOURCE_KINDS = [
   "storyboard_version",
   "canvas",
   "canvas_publication",
+  "channel",
+  "message",
   "own_view",
   "workspace",
 ] as const;
@@ -278,6 +287,9 @@ export const RESOURCE_ACTIONS = {
   canvas: ["view", "update", "publish_version", "comment_internal", "share_link_create"],
   /** What was published of it: all a client or guest is shown. */
   canvas_publication: ["view", "comment", "comment_internal", "comment_client", "resolve"],
+  /** A chat channel. A direct message is its members' alone, managers included. */
+  channel: ["view", "post", "manage_channel", "archive"],
+  message: ["view", "edit_message", "delete_message", "react", "pin_message"],
   /**
    * The caller's own saved view of the lists (`id` is the workspace id). A kind
    * of its own, so that no `_perm` of the workspace grows by it.
@@ -360,7 +372,8 @@ export const DENY_STATUS = {
  * deliverable (thrown by the upload command from A7). `LEDGER_ENTRIES_EXIST`
  * refuses deleting what a permanent ledger row points at (Invariant 14, A8);
  * `SCRIPT_HAS_REVIEW_HISTORY` refuses deleting a script that was reviewed,
- * `HAS_REVIEW_HISTORY` a board.
+ * `HAS_REVIEW_HISTORY` a board. `CHANNEL_COMPANY_CHANGED` refuses writing into the client
+ * channel of a company the project has since left.
  */
 export const STATE_DENY_CODES = [
   "INVALID_TRANSITION",
@@ -370,6 +383,7 @@ export const STATE_DENY_CODES = [
   "LEDGER_ENTRIES_EXIST",
   "SCRIPT_HAS_REVIEW_HISTORY",
   "HAS_REVIEW_HISTORY",
+  "CHANNEL_COMPANY_CHANGED",
 ] as const;
 export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
 

@@ -9,20 +9,20 @@
  * the recipient's audience: a client never sees internal review states, and
  * people appear as a name only (D1).
  */
-import { anonymousGuest, authorize, loadActor, loadPolicyContext, type ResourceRef } from "@repo/authz";
+import { anonymousGuest, authorize, loadActor, loadPolicyContext, shownName, type ResourceRef } from "@repo/authz";
 import {
   and,
   channelMembers,
   canvases,
   canvasPublications,
   channels,
+  chatChannelReaders,
   clientProjectAccess,
   commentMentions,
   comments,
   deliverables,
   desc,
   eq,
-  filterUsersWhoCanAccessChatChannel,
   inArray,
   invoiceLocksAt,
   isNotNull,
@@ -193,7 +193,8 @@ async function userName(repo: ScopedRepository, userId: string | null): Promise<
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(eq(workspaceMembers.userId, userId))
     .limit(1);
-  return row?.name ?? "Someone";
+  // An account may be named by its address, and what carries this name reaches clients.
+  return row ? shownName(row.name) : "Someone";
 }
 
 /** The name a guest gave when they decided, which only staff read. */
@@ -843,27 +844,27 @@ async function chatDeliveries(repo: ScopedRepository, event: ConsumerEvent<"chat
   const dm = channel.kind === "dm";
   const peers = dm ? await repo.select({ userId: channelMembers.userId }).from(channelMembers).where(eq(channelMembers.channelId, channel.id)) : [];
   const meant = (dm ? peers.map((peer) => peer.userId) : mentionedUserIds).filter((userId) => userId !== authorId);
-  const people = await repo
-    .select({ userId: workspaceMembers.userId, role: workspaceMembers.role })
-    .from(workspaceMembers)
-    .where(inArray(workspaceMembers.userId, meant));
-  const readers = await filterUsersWhoCanAccessChatChannel(repo, channel, people);
+  const readers = meant.length === 0 ? [] : await chatChannelReaders(repo, channel.id, { userIds: meant });
   const author = await userName(repo, authorId);
   const text = { title: dm ? `New message from ${author}` : `${author} mentioned you in #${channel.name}`, body: excerpt(row.body) };
-  return readers.map(({ userId }) => ({
-    userId,
-    type: dm ? "dm" : "mention",
-    email: true,
-    projectId: channel.projectId,
-    versionId: null,
-    targetType: "channel",
-    targetId: channel.id,
-    groupKey: conversationOf(event)!,
-    audience: "staff",
-    ...text,
-    text: () => text,
-    linkUrl: `/chat?channelId=${encodeURIComponent(channel.id)}`,
-  }));
+  return readers.map(({ userId, role }) => {
+    // The client has the portal; `/chat` is the team's page.
+    const client = role === "client_reviewer";
+    return {
+      userId,
+      type: dm ? "dm" : "mention",
+      email: true,
+      projectId: channel.projectId,
+      versionId: null,
+      targetType: "channel",
+      targetId: channel.id,
+      groupKey: conversationOf(event)!,
+      audience: client ? "client" : "staff",
+      ...text,
+      text: () => text,
+      linkUrl: `${client ? "/portal" : "/chat"}?channelId=${encodeURIComponent(channel.id)}`,
+    };
+  });
 }
 
 function refsFor({ kind, id }: ResourceRef) {

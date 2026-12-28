@@ -286,7 +286,21 @@ const withoutScriptFields = (answer: string): string => {
 };
 /** Last on a review request: what it is about (STORYBOARDS-PLAN §5.1); a video's says again what `versionId` says. */
 const SUBJECT = /(?<="reviewRequest":\{[^\n]*"versionId":"([^"]+)"[^\n]*"rowVersion":\d+),"subject":\{"kind":"version","id":"\1","containerId":"[^"]+","title":"Cut film \d+"\}(?=\})/;
+/** On each chat channel and message (P6-A). */
+const CHANNEL = ["lastSeq", "lastReadSeq", "_perm"];
+const withoutChatFields = (url: string, answer: string): string => {
+  const body = JSON.parse(answer.slice(4)) as Record<string, object[]>;
+  const [key, added] = url.includes("/messages") ? (["messages", ["seq"]] as const) : (["channels", CHANNEL] as const);
+  const rows = body[key]!.map((row) => {
+    expect(Object.keys(row).slice(-added.length)).toEqual(added);
+    return Object.fromEntries(Object.entries(row).filter(([name]) => !(added as readonly string[]).includes(name)));
+  });
+  return `200 ${JSON.stringify({ ...body, [key]: rows })}`;
+};
+/** A sent message's place in its channel, last on the answer (P6-A). */
+const SEQ = /,"seq":\d+(?=\}\}$)/;
 const withoutAdditions = (url: string, answer: string): string => {
+  if (url.startsWith("/channels") && answer.startsWith("200 ")) return withoutChatFields(url, answer);
   if (url.startsWith("/scripts") && answer.startsWith("200 ")) return withoutScriptFields(answer);
   if (AUDIT_LISTS.includes(url) && answer.startsWith("200 ")) return withoutAuditView(answer);
   if (url.startsWith("/share/") && answer.startsWith("200 ")) {
@@ -485,7 +499,7 @@ describe("the frozen writes", () => {
     const response = await call(who, method, url, payload);
     const answer = steady(`${response.statusCode} ${response.body}`);
     if (commit) golden.writes[name] = answer;
-    else expect(answer.replace(SUBJECT, ""), name).toBe(golden.writes[name]);
+    else expect(answer.replace(SUBJECT, "").replace(SEQ, ""), name).toBe(golden.writes[name]);
     return response;
   }
 

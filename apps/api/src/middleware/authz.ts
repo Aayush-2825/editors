@@ -78,6 +78,8 @@ const REF_KEYS = {
   project_container: "containerIds",
   raw_folder: "rawFolderIds",
   project_file: "projectFileIds",
+  channel: "channelIds",
+  message: "messageIds",
   deleted_item: "deletedIds",
   own_view: null,
   workspace: null, // Every context carries the workspace.
@@ -88,6 +90,8 @@ export interface RequestAuthz {
   /** The signed-in account and its tenant; absent for a share-link guest. */
   readonly signedIn?: { readonly user: AuthenticatedActor; readonly tenant: TenantContext };
   readonly repo: ScopedRepository;
+  /** The projects the decisions of this request were about: what a change there touched (§6.3). */
+  readonly projectsSeen: ReadonlySet<string>;
   /** For pages: load once, then decide each row from the returned context. */
   load: (refs: PolicyRefs) => Promise<PolicyContext>;
   /** For one resource: loads it and throws `AuthzDeniedError` unless allowed. */
@@ -104,13 +108,19 @@ export interface RequestAuthz {
 }
 
 function bind(repo: ScopedRepository, actor: Actor, signedIn?: RequestAuthz["signedIn"]): RequestAuthz {
-  const load = (refs: PolicyRefs) => loadPolicyContext(repo, actor, refs);
+  const projectsSeen = new Set<string>();
+  const load = async (refs: PolicyRefs) => {
+    const policy = await loadPolicyContext(repo, actor, refs);
+    for (const id of policy.projects.keys()) projectsSeen.add(id);
+    return policy;
+  };
   const assert: RequestAuthz["assert"] = (policy, resource, action) =>
     assertAllowed(authorize(policy, resource, action));
   return {
     actor,
     ...(signedIn ? { signedIn } : {}),
     repo,
+    projectsSeen,
     load,
     assert,
     allowedActions,
@@ -139,6 +149,9 @@ function once(request: FastifyRequest, resolve: () => Promise<RequestAuthz>): Pr
   }
   return pending;
 }
+
+/** What this request was authorised as, if it asked; for hooks that run after the handler. */
+export const authzOfRequest = (request: FastifyRequest): Promise<RequestAuthz> | undefined => byRequest.get(request);
 
 /**
  * The signed-in caller of a tenant route. Someone with no membership gets 403,

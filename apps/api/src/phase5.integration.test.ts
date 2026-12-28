@@ -224,7 +224,8 @@ describe("apps/api Phase 5 integration tests (Chat, DM Policy, Notifications & F
       url: `/api/v1/workspace/channels/${projectChannelId}/messages`,
       headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
     });
-    expect(editorProjectMessagesBeforeAssignment.statusCode).toBe(403);
+    // A channel the caller cannot see is not there (P6-A).
+    expect(editorProjectMessagesBeforeAssignment.statusCode).toBe(404);
 
     const editorSearchBeforeAssignment = await app.inject({
       method: "GET",

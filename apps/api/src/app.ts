@@ -13,7 +13,8 @@ import { loadShareTokens, type ShareTokens } from "@repo/commands";
 import { InvalidCursorError, pingDatabase, type Database } from "@repo/db";
 import { isInvitationOpenForEmail } from "@repo/db/lookups";
 import type { AuthMethodsSummary } from "@repo/shared";
-import { CANVAS_EVENTS_CHANNEL, CHAT_EVENTS_CHANNEL } from "@repo/shared";
+import { CANVAS_EVENTS_CHANNEL, CHAT_EVENTS_CHANNEL, WORKSPACE_EVENTS_CHANNEL } from "@repo/shared";
+import { registerLiveBroadcast } from "./lib/live-broadcast.js";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import {
   hasZodFastifySchemaValidationErrors,
@@ -120,6 +121,8 @@ export interface BuildApiServerDeps {
   liveScripts?: LiveScripts;
   videoQueue?: VideoQueueHandle;
   publishChatEvent?: (event: import("@repo/shared").ChatServerEvent) => void | Promise<void>;
+  /** Tests listen here; else it goes to Redis. */
+  publishWorkspaceEvent?: (event: import("@repo/shared").WorkspaceEvent) => Promise<unknown>;
   /** Sees every route as it is registered; the tenant fuzz suite collects them. */
   onRoute?: (route: { method: string | string[]; url: string }) => void;
 }
@@ -156,6 +159,8 @@ export async function buildApiServer(
   });
 
   if (deps.onRoute) app.addHook("onRoute", deps.onRoute);
+  // Before the routes, so that it stands for all of them.
+  registerLiveBroadcast(app, deps.publishWorkspaceEvent ?? (async (event) => deps.redis?.publish(WORKSPACE_EVENTS_CHANNEL, JSON.stringify(event))));
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
