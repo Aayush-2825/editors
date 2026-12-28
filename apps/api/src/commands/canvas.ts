@@ -70,6 +70,7 @@ export interface CanvasCaller {
 export const canvasGone = () => new ApiHttpError(404, "CANVAS_NOT_FOUND", "Canvas not found.");
 export const publicationGone = () => new ApiHttpError(404, "PUBLICATION_NOT_FOUND", "Publication not found.");
 export const cardGone = () => new ApiHttpError(404, "CANVAS_ITEM_NOT_FOUND", "Card not found.");
+export const cardChanged = () => new ApiHttpError(409, "CANVAS_CARD_CHANGED", "This card changed. Reload and try again.");
 const arrowGone = () => new ApiHttpError(404, "CANVAS_EDGE_NOT_FOUND", "Arrow not found.");
 /** One answer whatever is wrong with a target, so that naming one tells nothing about it. */
 const targetGone = () => new ApiHttpError(404, "CANVAS_TARGET_NOT_FOUND", "Something you are adding is not available.");
@@ -141,10 +142,14 @@ async function lockTargets(tx: ScopedRepository, { actor }: CanvasCaller, projec
     fileIds.length === 0
       ? []
       : await tx.select({ id: projectFiles.id }).from(projectFiles).where(and(inArray(projectFiles.id, fileIds), eq(projectFiles.projectId, projectId), isNull(projectFiles.deletedAt))).orderBy(asc(textId(projectFiles.id))).for("key share");
+  // A note on a script goes where the script goes, so its card holds the script too: a move
+  // clears only the cards it can see, and takes the script before any canvas.
+  const noted = commentIds.length === 0 ? [] : await tx.select({ scriptId: comments.scriptId }).from(comments).where(inArray(comments.id, commentIds));
+  const heldScripts = unique([...scriptIds, ...noted.map((row) => row.scriptId)]);
   const ownScripts =
-    scriptIds.length === 0
+    heldScripts.length === 0
       ? []
-      : await tx.select({ id: scripts.id }).from(scripts).where(and(inArray(scripts.id, scriptIds), eq(scripts.projectId, projectId), isNull(scripts.deletedAt))).orderBy(asc(textId(scripts.id))).for("key share");
+      : await tx.select({ id: scripts.id }).from(scripts).where(and(inArray(scripts.id, heldScripts), eq(scripts.projectId, projectId), isNull(scripts.deletedAt))).orderBy(asc(textId(scripts.id))).for("key share");
   const ownBoards =
     boardIds.length === 0
       ? []
@@ -323,14 +328,14 @@ export const canvasCommands = {
     }),
 
   /** Cards and the arrows on them. One already gone is gone. */
-  removeItems: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, ids: readonly string[]): Promise<string[]> =>
+  removeItems: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, ids: readonly string[]): Promise<{ canvasId: string; removed: string[] }> =>
     repo.transaction(async (tx) => {
       const canvas = await lockCanvas(tx, caller, projectId, "update", "share");
       const gone = await removeCards(tx, and(eq(canvasItems.canvasId, canvas.id), inArray(canvasItems.id, [...ids]))!);
-      if (gone.length === 0) return [];
+      if (gone.length === 0) return { canvasId: canvas.id, removed: gone };
       await writeAuditLog(tx, { ...caller.audit, workspaceId: tx.workspaceId, action: "canvas.items_deleted", targetType: "project", targetId: projectId, metadata: { count: gone.length } });
       await changed(tx, caller, canvas);
-      return gone;
+      return { canvasId: canvas.id, removed: gone };
     }),
 
   addEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, { fromItemId, toItemId, label, style }: AddCanvasEdgeInput): Promise<CanvasEdgeRow> =>
@@ -367,13 +372,15 @@ export const canvasCommands = {
       return updated!;
     }),
 
-  removeEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, edgeId: string, expectedRowVersion: number): Promise<void> =>
+  /** Answers with the board it was on. */
+  removeEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, edgeId: string, expectedRowVersion: number): Promise<string> =>
     repo.transaction(async (tx) => {
       const canvas = await lockCanvas(tx, caller, projectId, "update", "share");
       const edge = await edgeOf(tx, canvas.id, edgeId);
       assertFresh("canvas_edge", edge, expectedRowVersion, (current) => current);
       await tx.delete(canvasEdges).where(eq(canvasEdges.id, edgeId));
       await changed(tx, caller, canvas);
+      return canvas.id;
     }),
 
   /** Keeps only what a client can see now, with the arrows that still have both ends. */

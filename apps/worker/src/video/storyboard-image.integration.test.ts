@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq, projects, storyboardFrames, storyboardImages, storyboards, users, workspaces } from "@repo/db";
-import { createTestDatabase, type TestDatabase } from "@repo/db/testing";
+import { createTestDatabase, waitForLockWaits, type TestDatabase } from "@repo/db/testing";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeStorage } from "@repo/storage/testing";
@@ -156,6 +156,58 @@ describe("a late retry beside a delivery that finished", () => {
   });
 });
 
+describe("two live deliveries of one image", () => {
+  /** A late delivery on its last attempt that cannot read the upload, and a good one, on the same row. */
+  async function pair() {
+    const source = await picture(100, 50).png().toBuffer();
+    const { id } = await run(source);
+    const keys = ["display.webp", "thumb.webp"].map((name) => `workspaces/w/storyboards/${board}/${id}/${name}`);
+    const start = (store: typeof storage, attemptsMade: number) =>
+      createStoryboardImageProcessor({ db: database.runtime.db, storage: store, tmpRootDir: tmp })({ id: `${id}-${attemptsMade}`, data: { workspaceId: "w", imageId: id }, attemptsMade, opts: { attempts: 3 } });
+    const unreadable = { ...storage, getObjectToFile: async () => Promise.reject(new Error("SlowDown")) };
+    return { id, keys, start, unreadable };
+  }
+  /** Until the other delivery is done or is waiting for this one. */
+  const settledOrWaiting = (other: Promise<unknown>) => Promise.race([other.catch(() => undefined), waitForLockWaits(database.runtime.pool, 1).catch(() => undefined)]);
+  const bothThere = async (id: string, keys: string[]) => {
+    expect((await rowOf(id)).status).toBe("ready");
+    expect(keys.filter((key) => stored.has(key))).toEqual(keys);
+  };
+
+  it("keeps the renditions when the late one fails after the good one uploaded them", async () => {
+    const { id, keys, start, unreadable } = await pair();
+    let late: Promise<unknown> | undefined;
+    const good = {
+      ...storage,
+      async putObjectFromFile(key: string, from: string) {
+        await storage.putObjectFromFile(key, from);
+        if (key !== keys[1]) return;
+        late = start(unreadable, 2);
+        await settledOrWaiting(late);
+      },
+    };
+    await start(good, 0);
+    await expect(late).rejects.toThrow("SlowDown");
+    await bothThere(id, keys);
+  });
+
+  it("keeps the renditions when the good one arrives while the late one is removing them", async () => {
+    const { id, keys, start, unreadable } = await pair();
+    let good: Promise<unknown> | undefined;
+    const late = {
+      ...unreadable,
+      async deleteObjects(gone: string[]) {
+        good = start(storage, 0);
+        await settledOrWaiting(good);
+        await storage.deleteObjects(gone);
+      },
+    };
+    await expect(start(late, 2)).rejects.toThrow("SlowDown");
+    await good;
+    await bothThere(id, keys);
+  });
+});
+
 describe("the purge and frame images", () => {
   const add = async (boardId: string, status: "uploading" | "ready" | "failed", createdAt: Date) => {
     const id = randomUUID();
@@ -179,7 +231,7 @@ describe("the purge and frame images", () => {
   });
 
   it("takes every object of a purged project's boards", async () => {
-    await database.migrator.db.insert(projects).values({ id: "gone", workspaceId: "w", name: "Gone", deletedAt: new Date(), purgeAfter: new Date(Date.now() - 1000) });
+    await database.migrator.db.insert(projects).values({ id: "gone", workspaceId: "w", name: "Gone", deletedAt: new Date(), purgeAfter: new Date(Date.now() - 2 * 3_600_000) });
     const boardId = randomUUID();
     await database.migrator.db.insert(storyboards).values({ id: boardId, workspaceId: "w", projectId: "gone", title: "B" });
     const image = await add(boardId, "ready", new Date());

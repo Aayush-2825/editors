@@ -29,7 +29,7 @@ import { RAW_FOLDER_LIMITS } from "@repo/shared";
 import { ApiHttpError, isUniqueViolation } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
-import { assertFresh, NOT_DELETED, restoreConflict, versioned, type AuditSource } from "./support.js";
+import { assertFresh, NOT_DELETED, pastPurge, restoreConflict, versioned, type AuditSource } from "./support.js";
 
 type FolderRow = typeof rawFolders.$inferSelect;
 type FileRow = typeof projectFiles.$inferSelect;
@@ -312,7 +312,7 @@ async function restoreFile(repo: ScopedRepository, input: { projectId: string; f
       .from(projectFiles)
       .where(and(eq(projectFiles.id, fileId), eq(projectFiles.projectId, projectId), isNotNull(projectFiles.deletedAt), isNull(projectFiles.rawFolderId)))
       .for("update");
-    if (!row) throw itemGone();
+    if (!row || pastPurge(row.purgeAfter)) throw itemGone();
     // A folder delete holds the project against the share lock above, so this stays true.
     const [folder] =
       row.deletedFromId === null
@@ -344,12 +344,14 @@ async function restoreFolder(repo: ScopedRepository, input: { projectId: string;
       if (!root) throw itemGone();
       const deletionId = root.deletionId!;
       const gone = await tx
-        .select({ depth: rawFolders.depth })
+        .select({ depth: rawFolders.depth, purgeAfter: rawFolders.purgeAfter })
         .from(rawFolders)
         .where(eq(rawFolders.deletionId, deletionId))
         .orderBy(rawFolders.id)
         .for("update");
       await tx.select({ id: projectFiles.id }).from(projectFiles).where(eq(projectFiles.deletionId, deletionId)).orderBy(projectFiles.id).for("update");
+      // Read again here: `root` was read before the lock. None left means the purge took them.
+      if (gone.length === 0 || gone.some((row) => pastPurge(row.purgeAfter))) throw itemGone();
 
       const live = await tx
         .select({ id: rawFolders.id, parentId: rawFolders.parentId, depth: rawFolders.depth, name: rawFolders.name })

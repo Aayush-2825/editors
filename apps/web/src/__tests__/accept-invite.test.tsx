@@ -140,17 +140,35 @@ describe("accept-invite email verification", () => {
     await join(/i've verified my email/i);
 
     await waitFor(() => {
-      expect(mocks.acceptInvitation).toHaveBeenCalledWith("inv-1");
+      expect(mocks.acceptInvitation).toHaveBeenCalledWith("inv-1", { granted: true, policyVersion: "2026-11" });
     });
   });
 
-  it("takes the consent down once they are in the workspace, which has no record of anybody else", async () => {
+  const CONSENT = { granted: true, policyVersion: "2026-11" };
+
+  it("sends the consent with the accept, in one call", async () => {
     mocks.getMe.mockResolvedValue(me(true));
     render(<AcceptInvitePage />);
     await join(/accept invitation/i);
-    await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(1));
-    expect(mocks.recordConsent.mock.invocationCallOrder[0]!).toBeGreaterThan(mocks.acceptInvitation.mock.invocationCallOrder[0]!);
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+    expect(mocks.acceptInvitation).toHaveBeenCalledExactlyOnceWith("inv-1", CONSENT);
+    expect(mocks.recordConsent).not.toHaveBeenCalled();
+  });
+
+  it("stays when the accept fails, says so, and the next press tries again", async () => {
+    const { ApiClientError } = await import("@/lib/api-client");
+    mocks.getMe.mockResolvedValue({ ...me(true), memberships: [] });
+    mocks.acceptInvitation.mockRejectedValueOnce(new ApiClientError(500, "INTERNAL_ERROR", "server text"));
+    render(<AcceptInvitePage />);
+    await join(/accept invitation/i);
+    expect(await screen.findByText("Action failed")).toBeTruthy();
+    expect(screen.queryByText(/server text/i)).toBeNull();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    expect(mocks.recordConsent).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /accept invitation/i }));
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/"));
+    expect(mocks.acceptInvitation).toHaveBeenCalledTimes(2);
   });
 
   it("takes no consent down when the invitation was refused", async () => {
@@ -163,10 +181,16 @@ describe("accept-invite email verification", () => {
     expect(mocks.recordConsent).not.toHaveBeenCalled();
   });
 
-  describe("when the consent could not be taken down", () => {
-    const FAILED = "You joined Acme, but your consent was not recorded. Retry to go in.";
+  // Already a member: this accept wrote nothing, so the consent is recorded on its own.
+  describe("when somebody already in could not have the consent taken down", () => {
+    const FAILED = "You are a member of Acme, but your consent was not recorded. Retry to go in.";
     const accept = async () => {
-      mocks.getMe.mockResolvedValue(me(true));
+      const { ApiClientError } = await import("@/lib/api-client");
+      mocks.getMe.mockResolvedValue({
+        ...me(true),
+        memberships: [{ workspaceId: "ws-1", workspaceSlug: "acme", workspaceName: "Acme", role: "editor" }],
+      });
+      mocks.acceptInvitation.mockRejectedValue(new ApiClientError(409, "ALREADY_WORKSPACE_MEMBER", "server text"));
       render(<AcceptInvitePage />);
       await join(/accept invitation/i);
     };
@@ -229,7 +253,7 @@ describe("accept-invite email verification", () => {
       await expectRefused();
       await join(/accept invitation/i);
       expect(screen.queryByText(CONSENT_NEEDED)).toBeNull();
-      await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mocks.acceptInvitation).toHaveBeenCalledTimes(1));
     });
 
     it("does not go on after the email was verified", async () => {
@@ -250,7 +274,7 @@ describe("accept-invite email verification", () => {
       fireEvent.click(screen.getByRole("button", { name: /sign in & accept/i }));
       await expectRefused();
       await join(/sign in & accept/i);
-      await waitFor(() => expect(mocks.recordConsent).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mocks.acceptInvitation).toHaveBeenCalledTimes(1));
       expect(mocks.signIn).toHaveBeenCalledTimes(1);
     });
 

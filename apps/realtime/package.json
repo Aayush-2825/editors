@@ -17,6 +17,7 @@
   "dependencies": {
     "@hocuspocus/server": "^4.10.0",
     "@repo/auth": "workspace:*",
+    "@repo/authz": "workspace:*",
     "@repo/db": "workspace:*",
     "@repo/shared": "workspace:*",
     "@socket.io/redis-adapter": "^8.3.0",
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@hocuspocus/provider": "^4.10.0",
+    "@repo/api": "workspace:*",
     "@repo/eslint-config": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.0.0",

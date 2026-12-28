@@ -16,7 +16,6 @@ import {
   eq,
   inArray,
   isNull,
-  not,
   scripts,
   storyboardExports,
   storyboardImages,
@@ -114,9 +113,17 @@ export function createStoryboardExportProcessor(deps: {
     const repo = createRepository(deps.db).systemScope(workspaceId, "storyboard export");
     const [wanted] = await repo.select().from(storyboardExports).where(eq(storyboardExports.id, exportId)).limit(1);
     if (!wanted || wanted.status === "ready" || wanted.expiresAt <= new Date()) return { exportId, skipped: true as const };
-    const settle = (set: Partial<typeof storyboardExports.$inferInsert>) =>
-      repo.update(storyboardExports).set(set).where(and(eq(storyboardExports.id, exportId), not(eq(storyboardExports.status, "ready"))));
-
+    /**
+     * Runs `work` with the row held, unless another delivery made it ready or it is gone. Both
+     * deliveries of a job write one key, so whoever puts or removes it holds the row from before
+     * the object until the status that goes with it is committed.
+     */
+    const unlessReady = (work: (settle: (set: Partial<typeof storyboardExports.$inferInsert>) => Promise<unknown>) => Promise<void>) =>
+      repo.transaction(async (tx) => {
+        const [now] = await tx.select({ status: storyboardExports.status }).from(storyboardExports).where(eq(storyboardExports.id, exportId)).for("no key update");
+        if (!now || now.status === "ready") return;
+        await work((set) => tx.update(storyboardExports).set(set).where(eq(storyboardExports.id, exportId)));
+      });
     const workDir = path.join(deps.tmpRootDir, `export-${exportId}-${job.id ?? "run"}`);
     try {
       const [version] = await repo.select().from(storyboardVersions).where(eq(storyboardVersions.id, wanted.storyboardVersionId)).limit(1);
@@ -162,14 +169,20 @@ export function createStoryboardExportProcessor(deps: {
         })),
       });
       const objectKey = buildStoryboardExportKey(workspaceId, wanted.storyboardId, exportId);
-      await deps.storage.putObjectFromFile(objectKey, file, "application/pdf");
-      await settle({ status: "ready", objectKey });
+      await unlessReady(async (settle) => {
+        await deps.storage.putObjectFromFile(objectKey, file, "application/pdf");
+        await settle({ status: "ready", objectKey });
+      });
       return { exportId };
     } catch (err) {
       if (job.attemptsMade + 1 >= (job.opts.attempts ?? 1)) {
-        const changed = await settle({ status: "failed" }).returning({ id: storyboardExports.id });
         // The upload may have landed and then failed; only a ready row would name it.
-        if (changed.length > 0) await deps.storage.deleteObjects([buildStoryboardExportKey(workspaceId, wanted.storyboardId, exportId)]);
+        let kept: unknown;
+        await unlessReady(async (settle) => {
+          await settle({ status: "failed" });
+          await deps.storage.deleteObjects([buildStoryboardExportKey(workspaceId, wanted.storyboardId, exportId)]).catch((error: unknown) => (kept = error));
+        });
+        if (kept) throw kept;
       }
       throw err;
     } finally {

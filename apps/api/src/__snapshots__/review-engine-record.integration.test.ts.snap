@@ -1837,7 +1837,7 @@ exports[`what a review command writes for a video > reopen: the task of a delive
   {
     "update tasks": {
       "id": "task",
-      "position": "Zz",
+      "position": "a1",
       "row_version": 3,
       "status_id": "status-a-in_progress",
       "updated_at": "<time>",

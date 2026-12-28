@@ -42,6 +42,8 @@ const newItemSchema = z
 
 export const CANVAS_ADD_LIMIT = 100;
 export const CANVAS_BATCH_LIMIT = 200;
+/** A card's token is a SHA-256 in hex. */
+export const CANVAS_CARD_TOKEN_LENGTH = 64;
 const unique = (ids: readonly string[]) => new Set(ids).size === ids.length;
 
 export const addCanvasItemsSchema = z.strictObject({ items: z.array(newItemSchema).min(1).max(CANVAS_ADD_LIMIT) });
@@ -95,6 +97,8 @@ export const createCanvasPublicationCommentSchema = z.strictObject({
   body: createVideoCommentSchema.shape.body,
   parentId: createVideoCommentSchema.shape.parentId,
   ordinal: z.number().int().min(0).nullable().optional(),
+  /** A client sends with `ordinal` the `cardToken` of the card as they were shown it. */
+  cardToken: z.string().length(CANVAS_CARD_TOKEN_LENGTH).optional(),
   pin: pin.nullable().optional(),
   visibility: commentVisibilitySchema.optional(),
 });
@@ -142,8 +146,29 @@ export interface CanvasExternalItem {
   readonly height: number;
   readonly view: CanvasExternalView;
 }
+/** A card as the client portal is shown it, where notes are written: a note names one by its place and this token. */
+export interface CanvasPortalItem extends CanvasExternalItem {
+  readonly cardToken: string;
+}
 export interface CanvasExternalEdge {
   readonly from: number;
   readonly to: number;
   readonly style: CanvasEdgeStyle;
 }
+
+/** Redis pub/sub channel the API publishes a board's changes to, after they commit. */
+export const CANVAS_EVENTS_CHANNEL = "codec:canvas-events";
+/**
+ * What a watcher of a board is told (CANVAS-MODE-PLAN §11): which cards to ask for again, and
+ * which are gone. Ids only, so that reading what they hold stays with the routes; a key that is
+ * not listed here is dropped.
+ */
+export const canvasChangeSchema = z.object({
+  projectId: id,
+  canvasId: id,
+  itemIds: z.array(id).max(CANVAS_BATCH_LIMIT),
+  removedIds: z.array(id).max(CANVAS_BATCH_LIMIT),
+});
+export const canvasChangeMessageSchema = canvasChangeSchema.extend({ workspaceId: id });
+export type CanvasChange = z.infer<typeof canvasChangeSchema>;
+export type CanvasChangeMessage = z.infer<typeof canvasChangeMessageSchema>;

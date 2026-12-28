@@ -313,6 +313,7 @@ describe("accepting an invitation", () => {
       method: "POST",
       url: `/api/v1/invitations/${invitation}/accept`,
       headers: { ...HEADERS, cookie },
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
 
   async function expectNotJoined(userId: string, invitation: string) {
