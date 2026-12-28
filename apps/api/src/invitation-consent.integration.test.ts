@@ -3,7 +3,7 @@
  * consent on record, and no consent from somebody who did not get in.
  */
 import { randomUUID } from "node:crypto";
-import { and, auditLogs, consentRecords, eq, invitations, workspaceMembers } from "@repo/db/testing";
+import { auditLogs, consentRecords, eq, invitations, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, inviteUser, ownerPool, startHarness, stopHarness } from "../test/fixtures.js";
 
