@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { WorkspaceRole } from "./roles.js";
+import { COMMENT_MENTIONS_LIMIT } from "./input.js";
 
-export const CHANNEL_KINDS = ["workspace", "project", "dm"] as const;
+export const CHANNEL_KINDS = ["workspace", "project", "dm", "client"] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
 export const NOTIFICATION_TYPES = [
@@ -145,6 +146,16 @@ export const emailAllowedByPreferences = (
   }
 };
 
+export const MESSAGE_BODY_LENGTH = 4000;
+export const CLIENT_MESSAGE_ID_LENGTH = 100;
+export const MESSAGE_REFERENCES_LIMIT = 10;
+export const CHANNEL_NOTIFY = ["all", "mentions", "none"] as const;
+export type ChannelNotify = (typeof CHANNEL_NOTIFY)[number];
+export const MESSAGE_REFERENCE_KINDS = ["task", "comment", "project_file", "deliverable", "script", "storyboard_frame"] as const;
+export type MessageReferenceKind = (typeof MESSAGE_REFERENCE_KINDS)[number];
+/** In a client channel a message may be corrected for this long (client question 6.3). */
+export const CLIENT_CHANNEL_EDIT_MS = 15 * 60_000;
+
 export const CHAT_REACTION_EMOJIS = ["👍", "❤️", "🔥", "🎬", "✅", "👀"] as const;
 
 export const messageAttachmentSchema = z.object({
@@ -156,13 +167,13 @@ export const messageAttachmentSchema = z.object({
 export type MessageAttachment = z.infer<typeof messageAttachmentSchema>;
 
 export const createChannelSchema = z.object({
-  kind: z.enum(["workspace", "project"]),
+  kind: z.enum(["workspace", "project", "client"]),
   name: z.string().trim().min(1).max(80),
   description: z.string().trim().max(240).optional(),
   projectId: z.string().trim().min(1).optional(),
   memberUserIds: z.array(z.string().trim().min(1)).max(50).optional(),
 }).superRefine((channel, context) => {
-  if (channel.kind === "project" && !channel.projectId) {
+  if (channel.kind !== "workspace" && !channel.projectId) {
     context.addIssue({
       code: "custom",
       path: ["projectId"],
@@ -179,24 +190,46 @@ export const createChannelSchema = z.object({
 });
 export type CreateChannelInput = z.infer<typeof createChannelSchema>;
 
-export const createDmSchema = z.object({
-  recipientUserId: z.string().trim().min(1),
-});
+/** `recipientUserId` is the two-person form; `userIds` takes a group. */
+export const createDmSchema = z
+  .object({
+    recipientUserId: z.string().trim().min(1).max(200).optional(),
+    userIds: z.array(z.string().trim().min(1).max(200)).min(1).max(8).optional(),
+  })
+  .refine((dm) => (dm.recipientUserId === undefined) !== (dm.userIds === undefined), "Name the people once.");
 export type CreateDmInput = z.infer<typeof createDmSchema>;
 
+const referenceId = z.string().trim().min(1).max(200);
+/** What a message may point at: ids only. */
+export const messageReferenceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("task"), id: referenceId }),
+  z.strictObject({ kind: z.literal("comment"), id: referenceId }),
+  z.strictObject({ kind: z.literal("project_file"), id: referenceId }),
+  z.strictObject({ kind: z.literal("deliverable"), id: referenceId, versionId: referenceId.optional(), frame: z.number().int().min(0).max(100_000_000).optional() }),
+  z.strictObject({ kind: z.literal("script"), id: referenceId, blockId: z.string().min(1).max(120).optional() }),
+  z.strictObject({ kind: z.literal("storyboard_frame"), id: referenceId }),
+]);
+export type MessageReference = z.infer<typeof messageReferenceSchema>;
+
 export const createMessageSchema = z.object({
-  body: z.string().trim().min(1).max(4000),
-  threadParentId: z.string().trim().min(1).optional(),
-  attachments: z.array(messageAttachmentSchema).max(5).optional(),
+  body: z.string().trim().min(1).max(MESSAGE_BODY_LENGTH),
+  threadParentId: z.string().trim().min(1).max(200).optional(),
+  /** The same id sent twice makes one message. */
+  clientMessageId: z.string().trim().min(1).max(CLIENT_MESSAGE_ID_LENGTH).optional(),
+  /** Who was picked from the candidate list. Absent: names typed as "@Name" are matched, as before. */
+  mentions: z.array(z.string().min(1).max(200)).max(COMMENT_MENTIONS_LIMIT).optional(),
+  references: z.array(messageReferenceSchema).max(MESSAGE_REFERENCES_LIMIT).optional(),
+  /** Gone (Invariant 16): a link or a title from the browser is never shown to others. */
+  attachments: z.array(z.unknown()).max(0, "Attach a project file as a reference.").optional(),
 });
 export type CreateMessageInput = z.infer<typeof createMessageSchema>;
 
 export const updateMessageSchema = z.object({
-  body: z.string().trim().min(1).max(4000),
+  body: z.string().trim().min(1).max(MESSAGE_BODY_LENGTH),
 });
 
 export const toggleReactionSchema = z.object({
-  emoji: z.string().trim().min(1).max(16),
+  emoji: z.enum(CHAT_REACTION_EMOJIS),
 });
 
 export const pinMessageSchema = z.object({
@@ -232,6 +265,7 @@ export const chatServerEventSchema = z.object({
   /** Canonical state produced by the REST mutation that triggered this event. */
   message: z.record(z.string(), z.unknown()).optional(),
   mutation: z.record(z.string(), z.unknown()).optional(),
+  seq: z.number().int().nonnegative().optional(),
 });
 export type ChatServerEvent = z.infer<typeof chatServerEventSchema>;
 
@@ -312,42 +346,6 @@ export function canAccessWorkspaceChat(role: WorkspaceRole | null | undefined): 
   );
 }
 
-/**
- * Roles that may open a realtime connection for a workspace.
- *
- * Chat stays restricted to internal roles, but client reviewers also need the
- * socket for review notifications and approvals, so they are allowed to
- * connect and are still blocked from every chat channel.
- */
-export function canConnectToWorkspaceRealtime(
-  role: WorkspaceRole | null | undefined,
-): boolean {
-  return canAccessWorkspaceChat(role) || role === "client_reviewer";
-}
-
-export function canAccessChatChannel(input: {
-  role: WorkspaceRole | null | undefined;
-  kind: ChannelKind;
-  hasProject?: boolean;
-  isProjectMember?: boolean;
-  isDmMember?: boolean;
-}): boolean {
-  if (!canAccessWorkspaceChat(input.role)) return false;
-  if (input.kind === "workspace") return true;
-  if (input.kind === "dm") return input.isDmMember === true;
-  if (!input.hasProject) return false;
-  if (input.role === "agency_owner" || input.role === "project_manager") {
-    return true;
-  }
-  return input.isProjectMember === true;
-}
-
-/**
- * DM Policy Engine:
- * - client_reviewer never participates in internal DMs.
- * - agency_owner and project_manager can DM any internal member.
- * - editor and scriptwriter cannot cold-DM outside a shared active project unless messaging an owner/PM.
- */
 export function canSendDirectMessage(
   senderRole: WorkspaceRole | null | undefined,
   recipientRole: WorkspaceRole | null | undefined,

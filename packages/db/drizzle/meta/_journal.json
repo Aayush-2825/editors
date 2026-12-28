@@ -218,6 +218,13 @@
       "when": 1798391900468,
       "tag": "0030_p5a_canvas",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798450243202,
+      "tag": "0031_p6a_chat",
+      "breakpoints": true
     }
   ]
 }

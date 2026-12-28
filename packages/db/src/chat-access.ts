@@ -1,157 +1,86 @@
-import { canAccessChatChannel, type WorkspaceRole } from "@repo/shared";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import type { WorkspaceRole } from "@repo/shared";
+import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { ScopedRepository } from "./repository/scoped.js";
-import {
-  channelMembers,
-  projectMemberAssignments,
-  projects,
-  tasks,
-  workspaceMembers,
-} from "./schema/tables.js";
+import { channelMembers, channels, clientProjectAccess, projectMemberAssignments, projects, tasks, users, workspaceMembers } from "./schema/tables.js";
 
 export interface ChatChannelAccessActor {
   userId: string;
   role: WorkspaceRole | null | undefined;
 }
 
-async function deletedProjects(repo: ScopedRepository, ids: readonly (string | null)[]): Promise<Set<string>> {
-  const asked = [...new Set(ids.filter((id) => id !== null))];
-  if (asked.length === 0) return new Set();
-  const rows = await repo.select({ id: projects.id }).from(projects).where(and(inArray(projects.id, asked), isNotNull(projects.deletedAt)));
-  return new Set(rows.map((row) => row.id));
-}
-
 export interface ChatChannelAccessTarget {
   id: string;
-  workspaceId: string;
-  kind: "workspace" | "project" | "dm";
-  projectId: string | null;
 }
 
 /**
- * The channels the actor may open, in at most four queries however many
- * channels there are: direct messages need membership; project channels need
- * the project (managers have every one) or a task in it. Those of a deleted
- * project are closed to everyone.
+ * Who may see a channel, as SQL over a `channels` row: the list form of `authorize(channel, "view")`
+ * (CONVERSATIONS-PLAN §3B). `chat-access.test.ts` of `@repo/authz` holds the two to the same answer.
+ * Both directions use it: the channels of a person, and the readers of a channel.
  */
+export function channelVisibleTo(userId: SQL | string, role: SQL): SQL {
+  const ws = channels.workspaceId;
+  const project = channels.projectId;
+  const live = sql`(${project} IS NULL OR EXISTS (SELECT 1 FROM ${projects} WHERE ${projects.workspaceId} = ${ws} AND ${projects.id} = ${project} AND ${projects.deletedAt} IS NULL))`;
+  const assigned = sql`EXISTS (SELECT 1 FROM ${projectMemberAssignments} JOIN ${workspaceMembers} AS holder ON holder.id = ${projectMemberAssignments.memberId} AND holder.workspace_id = ${projectMemberAssignments.workspaceId}
+    WHERE ${projectMemberAssignments.workspaceId} = ${ws} AND ${projectMemberAssignments.projectId} = ${project} AND holder.user_id = ${userId})`;
+  const tasked = sql`EXISTS (SELECT 1 FROM ${tasks} WHERE ${tasks.workspaceId} = ${ws} AND ${tasks.projectId} = ${project} AND ${tasks.assigneeId} = ${userId})`;
+  // A grant counts only while the project is still of the client's own company.
+  const granted = sql`EXISTS (SELECT 1 FROM ${clientProjectAccess} JOIN ${workspaceMembers} AS holder ON holder.id = ${clientProjectAccess.memberId} AND holder.workspace_id = ${clientProjectAccess.workspaceId}
+    JOIN ${projects} ON ${projects.id} = ${clientProjectAccess.projectId} AND ${projects.workspaceId} = ${clientProjectAccess.workspaceId}
+    WHERE ${clientProjectAccess.workspaceId} = ${ws} AND ${clientProjectAccess.projectId} = ${project} AND holder.user_id = ${userId} AND ${projects.clientId} = holder.client_id)`;
+  const inDm = sql`EXISTS (SELECT 1 FROM ${channelMembers} WHERE ${channelMembers.workspaceId} = ${ws} AND ${channelMembers.channelId} = ${channels.id} AND ${channelMembers.userId} = ${userId} AND ${channelMembers.leftAt} IS NULL)`;
+  const manager = sql`${role} IN ('agency_owner', 'project_manager')`;
+  const scoped = sql`${role} IN ('editor', 'scriptwriter')`;
+  const staff = sql`${role} IN ('agency_owner', 'project_manager', 'editor', 'scriptwriter')`;
+  return sql`(${live} AND CASE ${channels.kind}
+    WHEN 'workspace' THEN ${staff}
+    WHEN 'project' THEN ${manager} OR (${scoped} AND (${assigned} OR ${tasked}))
+    WHEN 'client' THEN ${manager} OR (${scoped} AND ${assigned}) OR (${role} = 'client_reviewer' AND ${granted})
+    WHEN 'dm' THEN ${staff} AND ${inDm}
+    ELSE false END)`;
+}
+
+/** The channels the actor may open, in one query however many there are. */
 export const filterAccessibleChatChannels = async <Channel extends ChatChannelAccessTarget>(
   repo: ScopedRepository,
   actor: ChatChannelAccessActor,
-  channels: readonly Channel[],
+  asked: readonly Channel[],
 ): Promise<Channel[]> => {
-  const may = (channel: Channel, facts: { isDmMember?: boolean; isProjectMember?: boolean }) =>
-    canAccessChatChannel({
-      role: actor.role,
-      kind: channel.kind,
-      hasProject: channel.projectId !== null,
-      ...facts,
-    });
-
-  const dmIds = channels.filter((c) => c.kind === "dm").map((c) => c.id);
-  const joined = new Set(
-    dmIds.length === 0
-      ? []
-      : (
-          await repo
-            .select({ channelId: channelMembers.channelId })
-            .from(channelMembers)
-            .where(and(inArray(channelMembers.channelId, dmIds), eq(channelMembers.userId, actor.userId)))
-        ).map((row) => row.channelId),
-  );
-
-  const deleted = await deletedProjects(repo, channels.map((c) => c.projectId));
-
-  // Only project channels a role alone does not open need the caller's projects.
-  const projectIds = channels
-    .filter((c) => c.kind === "project" && c.projectId !== null && !may(c, {}))
-    .map((c) => c.projectId!);
-  const mine = new Set<string>();
-  if (projectIds.length > 0) {
-    const assigned = await repo
-      .select({ projectId: projectMemberAssignments.projectId })
-      .from(projectMemberAssignments)
-      .innerJoin(workspaceMembers, eq(projectMemberAssignments.memberId, workspaceMembers.id))
-      .where(
-        and(eq(workspaceMembers.userId, actor.userId), inArray(projectMemberAssignments.projectId, projectIds)),
-      );
-    const tasked = await repo
-      .select({ projectId: tasks.projectId })
-      .from(tasks)
-      .where(and(eq(tasks.assigneeId, actor.userId), inArray(tasks.projectId, projectIds)));
-    for (const row of [...assigned, ...tasked]) mine.add(row.projectId);
-  }
-
-  return channels.filter((channel) =>
-    !(channel.projectId !== null && deleted.has(channel.projectId)) &&
-    may(channel, {
-      isDmMember: joined.has(channel.id),
-      isProjectMember: channel.projectId !== null && mine.has(channel.projectId),
-    }),
-  );
+  if (asked.length === 0 || !actor.role) return [];
+  const rows = await repo
+    .select({ id: channels.id })
+    .from(channels)
+    .where(and(inArray(channels.id, asked.map((channel) => channel.id)), channelVisibleTo(actor.userId, sql`${actor.role}::text`)));
+  const open = new Set(rows.map((row) => row.id));
+  return asked.filter((channel) => open.has(channel.id));
 };
 
-export const canUserAccessChatChannel = async (
-  repo: ScopedRepository,
-  actor: ChatChannelAccessActor,
-  channel: ChatChannelAccessTarget,
-): Promise<boolean> => (await filterAccessibleChatChannels(repo, actor, [channel])).length > 0;
+export const canUserAccessChatChannel = async (repo: ScopedRepository, actor: ChatChannelAccessActor, channel: ChatChannelAccessTarget): Promise<boolean> =>
+  (await filterAccessibleChatChannels(repo, actor, [channel])).length > 0;
 
 /**
- * Of `candidates`, the people who may open `channel`, in at most two queries
- * however many people there are: the same rule as `filterAccessibleChatChannels`
- * (`canAccessChatChannel`), asked per person. A direct message needs membership,
- * a project channel needs the project (managers have every one) or a task in it.
- * Used to decide who a mention in a channel may notify.
+ * Who may read a channel now, in one query: everyone, or those of `userIds`. `live` leaves out the
+ * channels of an archived project, where nothing is sent as it happens. A deleted account reads nothing.
  */
-export const filterUsersWhoCanAccessChatChannel = async <Person extends { userId: string; role: WorkspaceRole | null | undefined }>(
+export async function chatChannelReaders(
   repo: ScopedRepository,
-  channel: ChatChannelAccessTarget,
-  candidates: readonly Person[],
-): Promise<Person[]> => {
-  const may = (person: Person, facts: { isDmMember?: boolean; isProjectMember?: boolean }) =>
-    canAccessChatChannel({
-      role: person.role,
-      kind: channel.kind,
-      hasProject: channel.projectId !== null,
-      ...facts,
-    });
-
-  if (channel.projectId !== null && (await deletedProjects(repo, [channel.projectId])).size > 0) return [];
-
-  const members = new Set<string>();
-  if (channel.kind === "dm" && candidates.length > 0) {
-    const rows = await repo
-      .select({ userId: channelMembers.userId })
-      .from(channelMembers)
-      .where(
-        and(
-          eq(channelMembers.channelId, channel.id),
-          inArray(channelMembers.userId, candidates.map((person) => person.userId)),
-        ),
-      );
-    for (const row of rows) members.add(row.userId);
-  }
-
-  const projectPeople = new Set<string>();
-  const projectId = channel.projectId;
-  if (channel.kind === "project" && projectId !== null) {
-    // Only people a role alone does not admit need the project facts.
-    const needing = candidates.filter((person) => !may(person, {})).map((person) => person.userId);
-    if (needing.length > 0) {
-      const assigned = await repo
-        .select({ userId: workspaceMembers.userId })
-        .from(projectMemberAssignments)
-        .innerJoin(workspaceMembers, eq(projectMemberAssignments.memberId, workspaceMembers.id))
-        .where(and(eq(projectMemberAssignments.projectId, projectId), inArray(workspaceMembers.userId, needing)));
-      const tasked = await repo
-        .select({ userId: tasks.assigneeId })
-        .from(tasks)
-        .where(and(eq(tasks.projectId, projectId), inArray(tasks.assigneeId, needing)));
-      for (const row of [...assigned, ...tasked]) if (row.userId) projectPeople.add(row.userId);
-    }
-  }
-
-  return candidates.filter((person) =>
-    may(person, { isDmMember: members.has(person.userId), isProjectMember: projectPeople.has(person.userId) }),
-  );
-};
+  channelId: string,
+  options: { userIds?: readonly string[]; live?: boolean } = {},
+): Promise<{ userId: string; role: WorkspaceRole; name: string }[]> {
+  if (options.userIds?.length === 0) return [];
+  return repo
+    .select({ userId: workspaceMembers.userId, role: workspaceMembers.role, name: users.name })
+    .from(workspaceMembers)
+    .innerJoin(users, eq(users.id, workspaceMembers.userId))
+    .innerJoin(channels, and(eq(channels.workspaceId, workspaceMembers.workspaceId), eq(channels.id, channelId)))
+    .where(
+      and(
+        isNull(users.deletedAt),
+        channelVisibleTo(sql`${workspaceMembers.userId}`, sql`${workspaceMembers.role}`),
+        options.userIds ? inArray(workspaceMembers.userId, [...options.userIds]) : undefined,
+        options.live
+          ? sql`NOT EXISTS (SELECT 1 FROM ${projects} WHERE ${projects.workspaceId} = ${channels.workspaceId} AND ${projects.id} = ${channels.projectId} AND ${projects.status} = 'archived')`
+          : undefined,
+      ),
+    );
+}

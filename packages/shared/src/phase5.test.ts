@@ -1,62 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
-  canAccessChatChannel,
   chatServerEventSchema,
   createChannelSchema,
 } from "./phase5.js";
 
-describe("chat channel access", () => {
-  it("limits project channels to assigned members and workspace leads", () => {
-    expect(
-      canAccessChatChannel({
-        role: "editor",
-        kind: "project",
-        hasProject: true,
-        isProjectMember: false,
-      }),
-    ).toBe(false);
-    expect(
-      canAccessChatChannel({
-        role: "scriptwriter",
-        kind: "project",
-        hasProject: true,
-        isProjectMember: true,
-      }),
-    ).toBe(true);
-    expect(
-      canAccessChatChannel({
-        role: "project_manager",
-        kind: "project",
-        hasProject: true,
-      }),
-    ).toBe(true);
-  });
-
-  it("only allows DM participants and rejects malformed channel kinds", () => {
-    expect(
-      canAccessChatChannel({
-        role: "editor",
-        kind: "dm",
-        isDmMember: false,
-      }),
-    ).toBe(false);
-    expect(
-      canAccessChatChannel({
-        role: "editor",
-        kind: "dm",
-        isDmMember: true,
-      }),
-    ).toBe(true);
-    expect(
-      createChannelSchema.safeParse({ kind: "project", name: "Cuts" }).success,
-    ).toBe(false);
-    expect(
-      createChannelSchema.safeParse({
-        kind: "workspace",
-        name: "Announcements",
-        projectId: "project-1",
-      }).success,
-    ).toBe(false);
+describe("new channels", () => {
+  it("needs a project for a project or client channel, and none for a workspace one", () => {
+    expect(createChannelSchema.safeParse({ kind: "project", name: "Cuts" }).success).toBe(false);
+    expect(createChannelSchema.safeParse({ kind: "client", name: "Cuts" }).success).toBe(false);
+    expect(createChannelSchema.safeParse({ kind: "workspace", name: "Announcements", projectId: "project-1" }).success).toBe(false);
   });
 });
 
