@@ -17,8 +17,8 @@ vi.mock("@/lib/canvas-api", () => ({ canvasApi: mocks.canvas }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => ({ push: vi.fn() }) }));
 
 const items = [
-  { ordinal: 0, kind: "deliverable", x: 0, y: 0, width: 240, height: 184, view: { deliverableId: "secret-d", versionId: "secret-v", name: "Launch film", versionNumber: 2, posterUrl: null } },
-  { ordinal: 1, kind: "script_block", x: 320, y: 0, width: 240, height: 128, view: { versionId: "secret-s", type: "narration", text: "Before dawn" } },
+  { ordinal: 0, cardToken: "token-film", kind: "deliverable", x: 0, y: 0, width: 240, height: 184, view: { deliverableId: "secret-d", versionId: "secret-v", name: "Launch film", versionNumber: 2, posterUrl: null } },
+  { ordinal: 1, cardToken: "token-dawn", kind: "script_block", x: 320, y: 0, width: 240, height: 128, view: { versionId: "secret-s", type: "narration", text: "Before dawn" } },
 ];
 const publication = { id: "pub", number: 3, publishedAt: "2026-12-01T10:00:00Z", items, edges: [{ from: 0, to: 1, style: "arrow" }], _perm: { actions: ["view", "comment"] } };
 
@@ -65,7 +65,36 @@ describe("a client", () => {
     await open("Before dawn");
     fireEvent.change(await screen.findByRole("textbox", { name: "Comment on card 2" }), { target: { value: "  Slower  " } });
     fireEvent.click(screen.getByRole("button", { name: "Post" }));
-    await waitFor(() => expect(mocks.canvas.addPublicationNote).toHaveBeenCalledWith("pub", { body: "Slower", ordinal: 1 }));
+    await waitFor(() => expect(mocks.canvas.addPublicationNote).toHaveBeenCalledWith("pub", { body: "Slower", ordinal: 1, cardToken: "token-dawn" }));
+  });
+
+  const write = async () => {
+    wrap(<PortalCanvas projectId="p" />);
+    await open("Before dawn");
+    fireEvent.change(await screen.findByRole("textbox", { name: "Comment on card 2" }), { target: { value: "Slower" } });
+  };
+  const textbox = (name: string) => screen.getByRole("textbox", { name }) as HTMLTextAreaElement;
+  const changedCard = () => mocks.canvas.addPublicationNote.mockRejectedValueOnce(new ApiClientError(409, "CANVAS_CARD_CHANGED", "raw"));
+
+  it("reads the canvas again when the card moved, keeps the words, and posts them on the same card", async () => {
+    await write();
+    changedCard();
+    mocks.canvas.portal.mockResolvedValue({ ...publication, items: [{ ...items[1]!, ordinal: 0 }], edges: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Post" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The canvas changed while you were writing. Your text is kept; check the card and post again.");
+    await waitFor(() => expect(textbox("Comment on card 1").value).toBe("Slower"));
+    fireEvent.click(screen.getByRole("button", { name: "Post" }));
+    await waitFor(() => expect(mocks.canvas.addPublicationNote).toHaveBeenLastCalledWith("pub", { body: "Slower", ordinal: 0, cardToken: "token-dawn" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("says that the card has gone, and keeps the words", async () => {
+    await write();
+    changedCard();
+    mocks.canvas.portal.mockResolvedValue({ ...publication, items: [items[0]!], edges: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Post" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("That card is no longer shown. Your text is kept; choose a card, or post it on the whole canvas."));
+    expect(textbox("Comment on the canvas").value).toBe("Slower");
   });
 
   it("has a way in from a project only where something is published", async () => {

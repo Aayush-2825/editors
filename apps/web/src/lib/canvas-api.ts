@@ -1,6 +1,6 @@
 import type { AddCanvasEdgeInput, AddCanvasItemsInput, CanvasEdgeWire, CanvasItemWire, UpdateCanvasItemsInput } from "@repo/shared";
 import { apiRequest } from "./api-client";
-import type { CanvasBoardData, CanvasNote, CanvasUpdateResult, OutsideCanvas } from "./canvas-wire";
+import type { CanvasBoardData, CanvasNote, CanvasUpdateResult, OutsideCanvas, PortalCanvas } from "./canvas-wire";
 
 const WS = "/api/v1/workspace";
 const enc = encodeURIComponent;
@@ -30,10 +30,10 @@ export const canvasApi = {
   notes: (projectId: string, at: Page = {}) => apiRequest<{ comments: CanvasNote[]; nextCursor: string | null }>(canvas(projectId, `/comments${page(at)}`)),
   addNote: (projectId: string, input: { body: string; itemId?: string | null; parentId?: string }) => send(canvas(projectId, "/comments"), "POST", input),
 
-  portal: (projectId: string) => apiRequest<OutsideCanvas & { id: string; _perm: { actions: string[] } }>(`${WS}/portal/projects/${enc(projectId)}/canvas`),
+  portal: (projectId: string) => apiRequest<PortalCanvas & { id: string; _perm: { actions: string[] } }>(`${WS}/portal/projects/${enc(projectId)}/canvas`),
   publicationNotes: (publicationId: string, at: Page = {}) =>
     apiRequest<{ comments: CanvasNote[]; nextCursor: string | null }>(`${WS}/canvas-publications/${enc(publicationId)}/comments${page(at)}`),
-  addPublicationNote: (publicationId: string, input: { body: string; ordinal?: number | null; parentId?: string }) =>
+  addPublicationNote: (publicationId: string, input: { body: string; ordinal?: number | null; cardToken?: string; parentId?: string }) =>
     send(`${WS}/canvas-publications/${enc(publicationId)}/comments`, "POST", input),
 
   createShareLink: (projectId: string) =>

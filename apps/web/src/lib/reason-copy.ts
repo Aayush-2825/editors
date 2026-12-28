@@ -148,6 +148,7 @@ const BY_CODE: Record<string, string> = {
   CANVAS_EDGE_NOT_FOUND: "That arrow is no longer there.",
   CANVAS_TARGET_NOT_FOUND: "What you tried to add is not available.",
   CANVAS_PUBLICATION_LIMIT: "This canvas has been published as often as it can be.",
+  CANVAS_CARD_CHANGED: "The canvas changed while you were writing. Your text is kept; check the card and post again.",
   NOT_A_NOTE: "Only a note has text to change.",
   SCRIPT_NOT_ARCHIVED: "This script is not archived.",
   SCRIPT_NOT_FOUND: "This script is no longer available.",

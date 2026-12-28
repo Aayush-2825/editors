@@ -29,14 +29,17 @@ export function PortalCanvasLink({ projectId }: { projectId: string }) {
 export function PortalCanvas({ projectId }: { projectId: string }) {
   const read = usePublication(projectId);
   const { errorCopy } = useCopy();
-  const [card, setCard] = React.useState<number | null>(null);
+  // By its token, which stays with the card when its number moves.
+  const [chosen, setChosen] = React.useState<string | null>(null);
 
   // Nothing published, withdrawn, or not theirs: one answer, whichever it is.
   if (read.error instanceof ApiClientError && [403, 404].includes(read.error.status)) return <p className="py-6 text-body text-fg-secondary">Not available</p>;
   if (read.error) return <ErrorState flat message={errorCopy(read.error, "The canvas could not be loaded.")} onRetry={() => void read.refetch()} />;
   if (!read.data) return <SkeletonRows />;
   const { id, publishedAt, _perm } = read.data;
-  const chosen = read.data.items.some((item) => item.ordinal === card) ? card : null;
+  const found = read.data.items.find((item) => item.cardToken === chosen);
+  const card = found ? { ordinal: found.ordinal, cardToken: found.cardToken } : null;
+  const choose = (ordinal: number) => setChosen(read.data.items.find((item) => item.ordinal === ordinal)?.cardToken ?? null);
 
   return (
     <div className="flex flex-col gap-4 py-4">
@@ -44,13 +47,19 @@ export function PortalCanvas({ projectId }: { projectId: string }) {
         <h1 className="text-h2 text-fg-strong">Canvas</h1>
         {publishedAt ? <p className="text-body-sm text-fg-muted">{`Published ${new Date(publishedAt).toLocaleDateString([], { dateStyle: "medium" })}`}</p> : null}
       </header>
-      <OutsideCanvasView canvas={read.data} playUrl={versionPlaylist} onOpen={setCard} />
+      <OutsideCanvasView canvas={read.data} playUrl={versionPlaylist} onOpen={choose} />
       {chosen !== null ? (
-        <button type="button" className={flatButtonVariants({ variant: "ghost", size: "sm", className: "min-h-11 self-start" })} onClick={() => setCard(null)}>
+        <button type="button" className={flatButtonVariants({ variant: "ghost", size: "sm", className: "min-h-11 self-start" })} onClick={() => setChosen(null)}>
           Comment on the whole canvas instead
         </button>
       ) : null}
-      <PublicationNotes publicationId={id} ordinal={chosen} mayWrite={_perm.actions.includes("comment")} />
+      <PublicationNotes
+        publicationId={id}
+        card={card}
+        cardGone={chosen !== null && !card}
+        onStale={() => read.refetch()}
+        mayWrite={_perm.actions.includes("comment")}
+      />
     </div>
   );
 }

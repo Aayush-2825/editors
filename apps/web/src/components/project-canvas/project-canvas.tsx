@@ -90,7 +90,7 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
           <div className="flex flex-col gap-2 border-t border-subtle pt-3">
             <h3 className="text-body-sm font-semibold text-fg-strong">From the client</h3>
             <p className="text-body-sm text-status-attention-fg">A reply here is seen by the client.</p>
-            <PublicationNotes publicationId={board.data.canvas.publication.id} ordinal={null} mayWrite repliesOnly />
+            <PublicationNotes publicationId={board.data.canvas.publication.id} card={null} mayWrite repliesOnly />
           </div>
         ) : null}
       </div>

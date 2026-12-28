@@ -1,5 +1,5 @@
 /** What the canvas routes answer (CANVAS-MODE-PLAN §10). The team's board holds ids; outsiders get views. */
-import type { CanvasEdgeStyle, CanvasEdgeWire, CanvasExternalItem, CanvasItemWire, CanvasPinSpace } from "@repo/shared";
+import type { CanvasEdgeStyle, CanvasEdgeWire, CanvasExternalItem, CanvasItemWire, CanvasPinSpace, CanvasPortalItem } from "@repo/shared";
 import type { Perm } from "./api-client";
 
 export interface CanvasBoardData {
@@ -16,6 +16,9 @@ export interface OutsideCanvas {
   items: CanvasExternalItem[];
   edges: { from: number; to: number; style: CanvasEdgeStyle }[];
 }
+
+/** The client portal's: each card with the token a comment on it has to carry. */
+export type PortalCanvas = Omit<OutsideCanvas, "items"> & { items: CanvasPortalItem[] };
 
 export type CanvasPin = { x: number; y: number; space: CanvasPinSpace } | null;
 
