@@ -46,6 +46,15 @@ import type { YjsLimits, YjsOriginConfig } from "./yjs-guard.js";
 const port = Number(process.env.REALTIME_PORT ?? process.env.PORT ?? 4001);
 const host = process.env.HOST ?? "0.0.0.0";
 
+const CHAT_SIGNALS_CHANNEL = "codec:chat-signals";
+interface ChatSignal {
+  workspaceId: string;
+  channelId: string;
+  from: string;
+  /** Absent for "fetch again". */
+  typing?: { userId: string; userName: string; isTyping: boolean };
+}
+
 export const realtimeChannels: readonly WorkspaceRole[] = [
   "agency_owner",
   "project_manager",
@@ -165,7 +174,7 @@ export function createRealtimeServer(options?: {
 
   io.adapter(createAdapter(pubClient, subClient));
 
-  const access = createLiveAccess({ io, db: dbHandle.db, repository });
+  const access = createLiveAccess({ io, repository });
   // Deliveries of one room go out in the order they came in, although each is checked first.
   const queues = new Map<string, Promise<void>>();
   const inTurn = (key: string, deliver: () => Promise<void>) => {
@@ -207,8 +216,17 @@ export function createRealtimeServer(options?: {
     if (!parsed.success) return;
     const event = parsed.data;
     const room = `ws:${event.workspaceId}:user:${event.userId}`;
+    const { channelId, notification } = event;
     inTurn(room, async () => {
-      for (const socket of await access.inRoom(event.workspaceId, room)) socket.emit("notification:new", event.notification);
+      const sockets = await io.local.in(room).fetchSockets();
+      if (sockets.length === 0) return;
+      const { standing, may } = await access.check(event.workspaceId, sockets, channelId ? [channelId] : []);
+      for (const socket of standing) {
+        if (channelId && !may(socket, channelId)) continue;
+        // A chat notice quotes the message and names its channel: a client is told neither by socket.
+        const quiet = channelId && (socket.data as RealtimeSocketData).role === "client_reviewer";
+        socket.emit("notification:new", quiet ? { ...notification, title: "New chat message", body: "Open the chat to read it." } : notification);
+      }
     });
   });
 
@@ -268,6 +286,24 @@ export function createRealtimeServer(options?: {
   });
 
   subscribed("requests about scripts", startScriptLive({ subscriber: scriptEventsClient, redis: pubClient, scripts: scriptSync }));
+
+  // Typing and "fetch again" come from one socket, on one node: each node tells its own readers.
+  const signalsClient = pubClient.duplicate();
+  signalsClient.on("error", (error: Error) => console.error(`[realtime] Redis (signals) cannot be reached: ${error.message}`));
+  subscribed("chat signals", signalsClient.subscribe(CHAT_SIGNALS_CHANNEL));
+  signalsClient.on("message", (_channel, raw) => {
+    // Only realtime nodes publish here.
+    const signal = JSON.parse(raw) as ChatSignal;
+    inTurn(`ws:${signal.workspaceId}:channel:${signal.channelId}`, async () => {
+      for (const reader of await access.readers(signal.workspaceId, signal.channelId)) {
+        if (reader.id === signal.from) continue;
+        if (!signal.typing) reader.emit("chat:refresh", { channelId: signal.channelId });
+        // No client is told who types.
+        else if ((reader.data as RealtimeSocketData).role !== "client_reviewer") reader.emit("chat:typing", { channelId: signal.channelId, ...signal.typing });
+      }
+    });
+  });
+  const signal = (message: ChatSignal) => pubClient.publish(CHAT_SIGNALS_CHANNEL, JSON.stringify(message));
 
   // Server-authoritative chat events published by the API.
   subscribed("chat events", chatEventsClient.subscribe(CHAT_EVENTS_CHANNEL));
@@ -501,13 +537,10 @@ export function createRealtimeServer(options?: {
           socket.emit("chat:error", { code: "FORBIDDEN" });
           return;
         }
-        // A sender who has since lost the channel says nothing in it; no client is told who types.
+        // A sender who has since lost the channel says nothing in it.
         const readers = await access.readers(data.workspaceId, channel.id);
         if (!readers.some((reader) => reader.id === socket.id)) return;
-        for (const reader of readers) {
-          if (reader.id === socket.id || (reader.data as RealtimeSocketData).role === "client_reviewer") continue;
-          reader.emit("chat:typing", { channelId: channel.id, userId: data.userId, userName: data.userName, isTyping: parsed.data.isTyping });
-        }
+        await signal({ workspaceId: data.workspaceId, channelId: channel.id, from: socket.id, typing: { userId: data.userId, userName: data.userName, isTyping: parsed.data.isTyping } });
       } catch (error) {
         console.error("Could not authorize chat typing event.", error);
         socket.emit("chat:error", { code: "SERVER_ERROR" });
@@ -533,7 +566,7 @@ export function createRealtimeServer(options?: {
         }
         const readers = await access.readers(data.workspaceId, channel.id);
         if (!readers.some((reader) => reader.id === socket.id)) return;
-        for (const reader of readers) if (reader.id !== socket.id) reader.emit("chat:refresh", { channelId: channel.id });
+        await signal({ workspaceId: data.workspaceId, channelId: channel.id, from: socket.id });
       } catch (error) {
         console.error("Could not authorize chat refresh event.", error);
         socket.emit("chat:error", { code: "SERVER_ERROR" });
@@ -554,6 +587,7 @@ export function createRealtimeServer(options?: {
     await pubClient.quit().catch(() => undefined);
     await subClient.quit().catch(() => undefined);
     await chatEventsClient.quit().catch(() => undefined);
+    await signalsClient.quit().catch(() => undefined);
     await notificationEventsClient.quit().catch(() => undefined);
     await accessEventsClient.quit().catch(() => undefined);
     await scriptEventsClient.quit().catch(() => undefined);

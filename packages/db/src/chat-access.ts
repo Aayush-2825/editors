@@ -1,7 +1,7 @@
 import type { WorkspaceRole } from "@repo/shared";
-import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { ScopedRepository } from "./repository/scoped.js";
-import { channelMembers, channels, clientProjectAccess, projectMemberAssignments, projects, tasks, users, workspaceMembers } from "./schema/tables.js";
+import { channelMembers, channels, clientProjectAccess, projectMemberAssignments, projects, sessions, tasks, users, workspaceMembers, workspaces } from "./schema/tables.js";
 
 export interface ChatChannelAccessActor {
   userId: string;
@@ -83,6 +83,29 @@ export async function chatChannelReaders(
           : undefined,
       ),
     );
+}
+
+/**
+ * For the realtime server, in one statement and so one snapshot: which of these sessions still
+ * stand (not revoked, its owner a member not deleted, the workspace not suspended), with the
+ * member's role now, and which of `channelIds` that member may be sent, archived projects aside.
+ * A row for each session and readable channel; one with `channelId` null where there is none.
+ */
+export async function liveAccess(repo: ScopedRepository, sessionIds: readonly string[], channelIds: readonly string[]) {
+  if (sessionIds.length === 0) return [];
+  const readable = and(
+    eq(channels.workspaceId, workspaceMembers.workspaceId),
+    channelIds.length > 0 ? inArray(channels.id, [...channelIds]) : sql`false`,
+    channelVisibleTo(sql`${workspaceMembers.userId}`, sql`${workspaceMembers.role}`),
+    sql`NOT EXISTS (SELECT 1 FROM ${projects} WHERE ${projects.workspaceId} = ${channels.workspaceId} AND ${projects.id} = ${channels.projectId} AND ${projects.status} = 'archived')`,
+  );
+  return repo
+    .select({ userId: workspaceMembers.userId, role: workspaceMembers.role, sessionId: sessions.id, channelId: channels.id })
+    .from(workspaceMembers)
+    .innerJoin(users, and(eq(users.id, workspaceMembers.userId), isNull(users.deletedAt)))
+    .innerJoin(workspaces, and(eq(workspaces.id, workspaceMembers.workspaceId), sql`${workspaces.status} <> 'suspended'`))
+    .innerJoin(sessions, and(eq(sessions.userId, workspaceMembers.userId), inArray(sessions.id, [...sessionIds]), gt(sessions.expiresAt, new Date())))
+    .leftJoin(channels, readable);
 }
 
 /**

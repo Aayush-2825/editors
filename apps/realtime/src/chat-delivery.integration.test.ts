@@ -242,6 +242,80 @@ describe("a channel's room", () => {
   });
 });
 
+describe("a chat notice", () => {
+  const notice = (userId: string, channelId: string, body: string) =>
+    redis.publish(
+      NOTIFICATIONS_CHANNEL,
+      JSON.stringify({ workspaceId: ids.workspace, userId, channelId, notification: { id: randomUUID(), type: "mention", title: `pm mentioned you: ${body}`, body, linkUrl: `/chat?channelId=${channelId}`, isRead: false, createdAt: new Date().toISOString() } }),
+    );
+
+  it("does not reach one who has lost the channel and is still a member", async () => {
+    const victim = await open(editor);
+    const witness = await open(owner);
+    await notice(editor.userId, ids.team, "before");
+    await until(() => victim.of("notification:new").length === 1, "the notice while assigned");
+    await database.migrator.db.delete(projectMemberAssignments).where(eq(projectMemberAssignments.memberId, editor.memberId));
+    await notice(editor.userId, ids.team, "after the removal");
+    await notice(owner.userId, ids.team, "for the owner");
+    await until(() => witness.of("notification:new").length === 1, "the owner's notice");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(victim.of("notification:new")).toHaveLength(1);
+    expect(victim.socket.connected).toBe(true);
+  });
+
+  it("tells a client that something came, and none of its words", async () => {
+    const theirs = await open(client);
+    await notice(client.userId, ids.client, "words of the client channel");
+    await until(() => theirs.of("notification:new").length === 1, "the client's notice");
+    expect(JSON.stringify(theirs.frames)).not.toContain("words of");
+    expect(theirs.of("notification:new")[0]).toMatchObject({ type: "mention", linkUrl: `/chat?channelId=${ids.client}` });
+  });
+});
+
+describe("the sweep, on a socket nothing is sent to", () => {
+  it("takes it out of the one room it lost, and puts it out when it is removed", async () => {
+    const swept = await serve(100);
+    try {
+      const socket = await open(editor, swept);
+      for (const channelId of [ids.team, ids.all]) expect(await socket.join(channelId)).toMatchObject({ ok: true });
+      const rooms = () => [...(swept.io.sockets.sockets.get(socket.socket.id!)?.rooms ?? [])].filter((room) => room.includes(":channel:")).sort();
+      const both = [`ws:${ids.workspace}:channel:${ids.team}`, `ws:${ids.workspace}:channel:${ids.all}`].sort();
+      // Settled: several sweeps have passed and nothing moved.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(rooms()).toEqual(both);
+      await database.migrator.db.delete(projectMemberAssignments).where(eq(projectMemberAssignments.memberId, editor.memberId));
+      await until(() => rooms().length === 1, "the sweep of the room");
+      expect(rooms()).toEqual([`ws:${ids.workspace}:channel:${ids.all}`]);
+      expect(socket.socket.connected).toBe(true);
+      await database.migrator.db.delete(workspaceMembers).where(eq(workspaceMembers.id, editor.memberId));
+      await until(() => socket.socket.disconnected, "the sweep of the socket");
+    } finally {
+      await swept.close();
+    }
+  });
+});
+
+describe("two nodes", () => {
+  it("carry typing and a refresh from one to the readers on the other, and to no client", async () => {
+    const second = await serve(600_000);
+    try {
+      const witness = await inRoom(owner, ids.client);
+      const theirs = await inRoom(client, ids.client);
+      const typist = await open(editor, second);
+      expect(await typist.join(ids.client)).toMatchObject({ ok: true });
+      typist.socket.emit("chat:typing", { channelId: ids.client, isTyping: true });
+      typist.socket.emit("chat:refresh", { channelId: ids.client });
+      await until(() => witness.of("chat:typing").length > 0 && theirs.of("chat:refresh").length > 0, "the other node's signals");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(theirs.of("chat:typing")).toEqual([]);
+      expect(typist.of("chat:typing")).toEqual([]);
+      expect(typist.of("chat:refresh")).toEqual([]);
+    } finally {
+      await second.close();
+    }
+  });
+});
+
 describe("presence, typing and notices", () => {
   it("tell a client neither who is online nor who is typing", async () => {
     const theirs = await inRoom(client, ids.client);

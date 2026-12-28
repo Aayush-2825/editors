@@ -298,6 +298,8 @@ export type WorkspaceStatusMessage = z.infer<typeof workspaceStatusMessageSchema
 export const notificationServerEventSchema = z.object({
   workspaceId: z.string().trim().min(1),
   userId: z.string().trim().min(1),
+  /** The chat channel a notice is about, so that it is sent only to one who may still read it. */
+  channelId: z.string().trim().min(1).optional(),
   notification: z.object({
     id: z.string().trim().min(1),
     type: z.enum(NOTIFICATION_TYPES),
