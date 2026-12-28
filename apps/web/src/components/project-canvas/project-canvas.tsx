@@ -15,7 +15,7 @@ import { Drawer, DrawerContent } from "@/components/ui/drawer";
 import { ErrorState } from "@/components/ui/error-state";
 import { SidePanel } from "@/components/ui/side-panel";
 import { SkeletonRows } from "@/components/ui/skeleton";
-import { ToolbarItem } from "@/components/ui/toolbar";
+import { Toolbar, ToolbarItem } from "@/components/ui/toolbar";
 import { api } from "@/lib/api-client";
 import { rawPlayback, versionPlaylist } from "@/lib/playback";
 import { errorCopy } from "@/lib/reason-copy";
@@ -146,19 +146,13 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           {items.length === 0 ? (
-            <div className="flex flex-col items-start gap-2 p-4">
-              <p className="text-body-sm text-fg-secondary">Nothing on the canvas yet.</p>
-              {mayEdit ? (
-                <div className="flex gap-2">
-                  <Button flat variant="primary" onClick={() => setPanel({ name: "add" })}>
-                    Add from project
-                  </Button>
-                  <Button flat variant="ghost" onClick={() => add({ kind: "note", noteText: "New note" }, { x: 0, y: 0 })}>
-                    Add note
-                  </Button>
-                </div>
-              ) : null}
-            </div>
+            <>
+              {/* Undo, the comments and the client's copy are still there with no card left. */}
+              <Toolbar aria-label="Canvas" className="border-b border-subtle px-4 py-1">
+                {tools}
+              </Toolbar>
+              <p className="p-4 text-body-sm text-fg-secondary">Nothing on the canvas yet.</p>
+            </>
           ) : (
             <CanvasView
               items={items}

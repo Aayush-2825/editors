@@ -145,6 +145,17 @@ describe("changing the canvas", () => {
     expect(mocks.canvas.addItems.mock.calls[0]![1]).toEqual([{ kind: "task", ref: { id: "t1" }, x: 0, y: 0, width: 240, height: 128, tone: "neutral" }]);
   });
 
+  it("keeps Undo and the client preview when the last card is gone", async () => {
+    mocks.canvas.get.mockResolvedValue(board([task()]));
+    mocks.canvas.removeItems.mockResolvedValue({ removed: ["i1"] });
+    setUp();
+    (await item("Grade reel 2")).focus();
+    press("Delete");
+    expect(await screen.findByText("Nothing on the canvas yet.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Client preview" })).toBeTruthy();
+  });
+
   it("stops adding at 2,000 cards and says why", async () => {
     mocks.canvas.get.mockResolvedValue(board(Array.from({ length: 2000 }, (_, i) => ({ ...note, id: `n${i}`, x: (i % 50) * 320, y: Math.floor(i / 50) * 200 }))));
     setUp();
