@@ -30,7 +30,7 @@ import type { StorageClient } from "@repo/storage";
 import { consumeEmail, consumeInbox, type OutgoingEmail } from "@repo/events/consumers";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { consumerEventOf } from "../test/consume.js";
-import { app, handle } from "../test/fixtures.js";
+import { app, handle, ownerPool } from "../test/fixtures.js";
 import { Browser } from "../test/guest-browser.js";
 import { inOrder } from "../test/in-order.js";
 import { queriesOf } from "../test/queries.js";
@@ -336,6 +336,45 @@ describe("the live board", () => {
       expect(moved!.statusCode, moved!.body).toBe(200);
       expect(outcome(added_!)[0]).toBe(addLeads ? 201 : 404);
       expect((await read()).items.map((item: { kind: string }) => item.kind)).toEqual(["note"]);
+    }
+  });
+
+  /**
+   * `first` runs until it is about to write `table`, which is held against writes; `second` then
+   * runs until it is done or is waiting for `first`. Both commit once the table is let go.
+   */
+  async function heldAt<A, B>(table: "canvas_items" | "audit_logs", first: () => PromiseLike<A>, second: () => PromiseLike<B>): Promise<[A, B]> {
+    // Only the owner may lock the audit log, which the app may only add to.
+    const client = await ownerPool().connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`LOCK TABLE ${table} IN SHARE MODE`);
+      const a = Promise.resolve(first());
+      await waitForLockWaits(handle.pool, 1);
+      const b = Promise.resolve(second());
+      await Promise.race([b, waitForLockWaits(handle.pool, 2)]);
+      await client.query("COMMIT");
+      return await Promise.all([a, b]);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  }
+
+  it("never leaves the card of a note on a script behind when the script is moved as it is added", async () => {
+    for (const addLeads of ORDERS) {
+      await clear();
+      await added([note("stays")]);
+      const s = await script();
+      const said = ok(await as("pm", "POST", `/scripts/${s.scriptId}/comments`, { body: "Tighten this", blockId: "block-1" }), 201);
+      const [row] = await handle.db.select().from(scripts).where(eq(scripts.id, s.scriptId));
+      const adding = () => add([{ kind: "comment", ref: { id: said.comment.id } }]);
+      const moving = () => as("pm", "PATCH", `/scripts/${s.scriptId}`, { projectId: null, expectedRowVersion: row!.rowVersion });
+      // The add is held before its card is written; the move, after it has cleared the boards.
+      const [added_, moved] = addLeads ? await heldAt("canvas_items", adding, moving) : (await heldAt("audit_logs", moving, adding)).reverse();
+      expect(moved!.statusCode, moved!.body).toBe(200);
+      expect(added_!.statusCode, added_!.body).toBe(addLeads ? 201 : 404);
+      expect((await read()).items.map((item: { kind: string }) => item.kind), `add leads: ${addLeads}`).toEqual(["note"]);
     }
   });
 

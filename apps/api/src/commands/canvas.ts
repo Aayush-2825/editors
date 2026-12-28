@@ -142,10 +142,14 @@ async function lockTargets(tx: ScopedRepository, { actor }: CanvasCaller, projec
     fileIds.length === 0
       ? []
       : await tx.select({ id: projectFiles.id }).from(projectFiles).where(and(inArray(projectFiles.id, fileIds), eq(projectFiles.projectId, projectId), isNull(projectFiles.deletedAt))).orderBy(asc(textId(projectFiles.id))).for("key share");
+  // A note on a script goes where the script goes, so its card holds the script too: a move
+  // clears only the cards it can see, and takes the script before any canvas.
+  const noted = commentIds.length === 0 ? [] : await tx.select({ scriptId: comments.scriptId }).from(comments).where(inArray(comments.id, commentIds));
+  const heldScripts = unique([...scriptIds, ...noted.map((row) => row.scriptId)]);
   const ownScripts =
-    scriptIds.length === 0
+    heldScripts.length === 0
       ? []
-      : await tx.select({ id: scripts.id }).from(scripts).where(and(inArray(scripts.id, scriptIds), eq(scripts.projectId, projectId), isNull(scripts.deletedAt))).orderBy(asc(textId(scripts.id))).for("key share");
+      : await tx.select({ id: scripts.id }).from(scripts).where(and(inArray(scripts.id, heldScripts), eq(scripts.projectId, projectId), isNull(scripts.deletedAt))).orderBy(asc(textId(scripts.id))).for("key share");
   const ownBoards =
     boardIds.length === 0
       ? []
