@@ -31,7 +31,8 @@ export function GuestReview() {
 
   if (share.requiresPasscode) return <PasscodeEntry />;
   if (share.scope === "script") return <GuestScript />;
-  if (share.scope === "storyboard") return <GuestBoard />;
+  // The server calls a board link's scope "folder"; only its `storyboard` field (null or not) says it is one.
+  if (share.scope === "storyboard" || share.storyboard !== undefined) return <GuestBoard />;
   if (share.scope === "canvas") return <GuestCanvas />;
 
   const version =

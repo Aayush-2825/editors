@@ -3,6 +3,7 @@ import * as React from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GuestBoard } from "@/components/guest/guest-board";
+import { GuestReview } from "@/components/guest/guest-review";
 import { FrameGrid } from "@/components/storyboards/frame-grid";
 import { FramePanel } from "@/components/storyboards/frame-panel";
 import { ApiClientError, type ShareViewResponse } from "@/lib/api-client";
@@ -109,6 +110,16 @@ describe("a board on a share link", () => {
     cleanup();
     mount(share(["view", "download"], false));
     expect(screen.queryByRole("button", { name: "Make PDF" })).toBeNull();
+  });
+
+  it("is shown for what the server sends a board's link, which calls its scope a folder", () => {
+    const value = { ...share(["view"], true), scope: "folder", deliverables: [], versions: [], comments: [] } as ShareViewResponse;
+    renderWithTooltips(
+      <GuestShareProvider value={{ token: "tok", share: value, reload: async () => value }}>
+        <GuestReview />
+      </GuestShareProvider>,
+    );
+    expect(screen.getByText("Door opens")).toBeTruthy();
   });
 
   it("makes the PDF on the link's own route", async () => {
