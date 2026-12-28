@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { parseAsStringLiteral, useQueryState } from "nuqs";
 import type { ProjectStatus } from "@repo/shared";
 import { useHierarchy, usePlace, type Place } from "@/components/hierarchy/hierarchy-context";
 import { isHidden, LoadFailure } from "@/components/hierarchy/not-available";
@@ -10,6 +12,7 @@ import { RequestAccessState } from "@/components/projects/request-access-state";
 import { ProjectMembersPanel } from "@/components/projects/project-members-panel";
 import { Button, InlineSelect, OwnerStack, PagePanel, SkeletonRows, StatusLabel, useToast } from "@/components/ui";
 import { flatButtonVariants } from "@/components/ui/button";
+import { UnderlineTabs, UnderlineTabsContent, UnderlineTabsList, UnderlineTabsTrigger } from "@/components/ui/underline-tabs";
 import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { api } from "@/lib/api-client";
 import { crumbHref, dueText, HIERARCHY_KEY, PROJECT_STATUS } from "@/lib/hierarchy";
@@ -23,6 +26,10 @@ import { RawSection } from "./raw-section";
 import { ScriptBridgeProvider } from "./script-bridge";
 import { ScriptSection } from "./script-section";
 
+/** With the board and its library, only for who opens it. */
+const ProjectCanvas = dynamic(() => import("@/components/project-canvas/project-canvas"), { loading: () => <SkeletonRows /> });
+const VIEW = parseAsStringLiteral(["normal", "canvas"] as const).withDefault("normal");
+
 export type ProjectPanel = { name: "members" | "shares" | "archived"; group?: string };
 
 const PANEL_TITLE = { members: "Members", shares: "Shares", archived: "Archived videos" };
@@ -30,9 +37,8 @@ const STATUS_OPTIONS = Object.entries(PROJECT_STATUS).map(([value, option]) => (
 
 /**
  * `/projects/[projectId]`: a header over one scrolling page, whose sections the server names.
- *
- * It is the `Normal` view. `Canvas` comes in P5-B as a second one: the server lists the
- * views in `tabs`, and from two on a strip goes between the header and the sections.
+ * The server lists its views in `tabs`; from two on a strip goes between the header and the
+ * sections, which are the `Normal` view, and `?tab=canvas` is the other.
  */
 export function ProjectPage({ projectId }: { projectId: string }) {
   const { push } = useToast();
@@ -40,6 +46,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   const { hasTree, perm: workspacePerm } = useHierarchy();
   const [panel, setPanel] = React.useState<ProjectPanel | null>(null);
   const [planning, setPlanning] = React.useState(false);
+  const [tab, setTab] = useQueryState("tab", VIEW);
   const { data, error, refetch } = useQuery({
     queryKey: [...HIERARCHY_KEY, "project", projectId],
     queryFn: ({ signal }) => api.getProjectWorkspace(projectId, signal),
@@ -90,6 +97,14 @@ export function ProjectPage({ projectId }: { projectId: string }) {
     // Who can be given raw items, and who still has them.
     void queryClient.invalidateQueries({ queryKey: ["raw", projectId] });
   };
+
+  const normal = (
+    <ScriptBridgeProvider projectId={projectId} enabled={sections.includes("script")}>
+      {sections.includes("edited") ? <EditedSection projectId={projectId} perm={perm} canShare={canManageShares} onOpenPanel={setPanel} /> : null}
+      {sections.includes("raw") ? <RawSection projectId={projectId} perm={perm} limited={limited} /> : null}
+      {sections.includes("script") ? <ScriptSection projectId={projectId} /> : null}
+    </ScriptBridgeProvider>
+  );
 
   return (
     <div className="flex gap-6">
@@ -157,13 +172,22 @@ export function ProjectPage({ projectId }: { projectId: string }) {
             ) : null}
           </div>
         </header>
-        <ScriptBridgeProvider projectId={projectId} enabled={sections.includes("script")}>
-          {sections.includes("edited") ? (
-            <EditedSection projectId={projectId} perm={perm} canShare={canManageShares} onOpenPanel={setPanel} />
-          ) : null}
-          {sections.includes("raw") ? <RawSection projectId={projectId} perm={perm} limited={limited} /> : null}
-          {sections.includes("script") ? <ScriptSection projectId={projectId} /> : null}
-        </ScriptBridgeProvider>
+        {data.tabs.includes("canvas") ? (
+          <UnderlineTabs value={tab} onValueChange={(next) => void setTab(next === "canvas" ? "canvas" : null)} className="flex min-w-0 flex-col gap-4">
+            <UnderlineTabsList aria-label="Project views">
+              <UnderlineTabsTrigger value="normal">Normal</UnderlineTabsTrigger>
+              <UnderlineTabsTrigger value="canvas">Canvas</UnderlineTabsTrigger>
+            </UnderlineTabsList>
+            <UnderlineTabsContent value="normal" className="flex flex-col gap-6">
+              {normal}
+            </UnderlineTabsContent>
+            <UnderlineTabsContent value="canvas">
+              <ProjectCanvas projectId={projectId} />
+            </UnderlineTabsContent>
+          </UnderlineTabs>
+        ) : (
+          normal
+        )}
       </div>
       {panel ? (
         <PagePanel title={PANEL_TITLE[panel.name]} onClose={() => setPanel(null)}>
