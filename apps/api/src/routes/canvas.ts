@@ -31,6 +31,7 @@ import {
   removeCanvasItemsSchema,
   updateCanvasEdgeSchema,
   updateCanvasItemsSchema,
+  type CanvasChangeMessage,
   type CanvasEdgeWire,
   type CanvasExternalItem,
   type CanvasItemWire,
@@ -52,6 +53,8 @@ export interface CanvasRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   storage?: StorageClient;
+  /** Tells those watching a board what changed on it, once the change has committed. */
+  publishChange?: (message: CanvasChangeMessage) => unknown;
 }
 
 const projectParams = z.object({ projectId: z.string().min(1) });
@@ -144,6 +147,13 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       audit: { actorUserId: actorUserId(authz.actor)!, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
     });
 
+    /** The change is made whatever comes of this; a watcher who misses it reads the board again. */
+    const announce = (request: FastifyRequest, repo: ScopedRepository, projectId: string, canvasId: string, itemIds: string[] = [], removedIds: string[] = []) => {
+      void Promise.resolve()
+        .then(() => deps.publishChange?.({ workspaceId: repo.workspaceId, projectId, canvasId, itemIds, removedIds }))
+        .catch((err: unknown) => request.log.warn({ err }, "Could not tell a board's watchers of a change"));
+    };
+
     /** A client is told the board is the team's (403) before anything is looked up. */
     async function forCanvas(request: FastifyRequest, projectId: string, action: Parameters<typeof assertCanvasAllowed>[2]) {
       const authz = await requireRequestAuthz(deps, request);
@@ -177,7 +187,10 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       return idempotently(repo, request, reply, caller.audit.actorUserId, (complete) =>
         canvasCommands
           .addItems(repo, caller, projectId, request.body.items, (tx, rows) => complete(tx, { items: rows.map(toItemWire) }))
-          .then((rows) => ({ items: rows.map(toItemWire) })),
+          .then((rows) => {
+            announce(request, repo, projectId, rows[0]!.canvasId, rows.map((row) => row.id));
+            return { items: rows.map(toItemWire) };
+          }),
       );
     });
 
@@ -185,31 +198,39 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const { projectId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
       const results = await canvasCommands.updateItems(repo, caller, projectId, request.body);
+      const moved = results.flatMap((result) => (result.status === "ok" ? [result.item] : []));
+      if (moved.length > 0) announce(request, repo, projectId, moved[0]!.canvasId, moved.map((item) => item.id));
       return { items: results.map((result) => (result.status === "gone" ? result : { ...result, item: toItemWire(result.item) })) };
     });
 
     app.delete("/api/v1/workspace/projects/:projectId/canvas/items", { schema: { params: projectParams, body: removeCanvasItemsSchema } }, async (request) => {
       const { projectId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
-      return { removed: await canvasCommands.removeItems(repo, caller, projectId, request.body.ids) };
+      const { canvasId, removed } = await canvasCommands.removeItems(repo, caller, projectId, request.body.ids);
+      if (removed.length > 0) announce(request, repo, projectId, canvasId, [], removed);
+      return { removed };
     });
 
     app.post("/api/v1/workspace/projects/:projectId/canvas/edges", { schema: { params: projectParams, body: addCanvasEdgeSchema } }, async (request, reply) => {
       const { projectId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
-      return reply.status(201).send({ edge: toEdgeWire(await canvasCommands.addEdge(repo, caller, projectId, request.body)) });
+      const edge = await canvasCommands.addEdge(repo, caller, projectId, request.body);
+      announce(request, repo, projectId, edge.canvasId);
+      return reply.status(201).send({ edge: toEdgeWire(edge) });
     });
 
     app.patch("/api/v1/workspace/projects/:projectId/canvas/edges/:edgeId", { schema: { params: edgeParams, body: updateCanvasEdgeSchema } }, async (request) => {
       const { projectId, edgeId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
-      return { edge: toEdgeWire(await canvasCommands.updateEdge(repo, caller, projectId, edgeId, request.body)) };
+      const edge = await canvasCommands.updateEdge(repo, caller, projectId, edgeId, request.body);
+      announce(request, repo, projectId, edge.canvasId);
+      return { edge: toEdgeWire(edge) };
     });
 
     app.delete("/api/v1/workspace/projects/:projectId/canvas/edges/:edgeId", { schema: { params: edgeParams, querystring: canvasRowVersionQuerySchema } }, async (request) => {
       const { projectId, edgeId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
-      await canvasCommands.removeEdge(repo, caller, projectId, edgeId, request.query.expectedRowVersion);
+      announce(request, repo, projectId, await canvasCommands.removeEdge(repo, caller, projectId, edgeId, request.query.expectedRowVersion));
       return { ok: true };
     });
 
