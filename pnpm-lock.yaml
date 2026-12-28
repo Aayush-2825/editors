@@ -108,6 +108,9 @@ importers:
       '@repo/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@repo/authz':
+        specifier: workspace:*
+        version: link:../../packages/authz
       '@repo/db':
         specifier: workspace:*
         version: link:../../packages/db

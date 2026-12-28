@@ -19,7 +19,7 @@ export async function createPerson(
   { database, mailbox, auth }: { database: TestDatabase; mailbox: readonly AuthEmailPayload[]; auth: ReturnType<typeof createAuth> },
   name: string,
   workspaceId: string,
-  role: "agency_owner" | "scriptwriter" | "editor",
+  role: "agency_owner" | "scriptwriter" | "editor" | "client_reviewer",
 ) {
   const { db } = database.migrator;
   const email = `${name}-${randomUUID()}@sync.test`;

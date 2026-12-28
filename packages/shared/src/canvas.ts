@@ -155,3 +155,20 @@ export interface CanvasExternalEdge {
   readonly to: number;
   readonly style: CanvasEdgeStyle;
 }
+
+/** Redis pub/sub channel the API publishes a board's changes to, after they commit. */
+export const CANVAS_EVENTS_CHANNEL = "codec:canvas-events";
+/**
+ * What a watcher of a board is told (CANVAS-MODE-PLAN §11): which cards to ask for again, and
+ * which are gone. Ids only, so that reading what they hold stays with the routes; a key that is
+ * not listed here is dropped.
+ */
+export const canvasChangeSchema = z.object({
+  projectId: id,
+  canvasId: id,
+  itemIds: z.array(id).max(CANVAS_BATCH_LIMIT),
+  removedIds: z.array(id).max(CANVAS_BATCH_LIMIT),
+});
+export const canvasChangeMessageSchema = canvasChangeSchema.extend({ workspaceId: id });
+export type CanvasChange = z.infer<typeof canvasChangeSchema>;
+export type CanvasChangeMessage = z.infer<typeof canvasChangeMessageSchema>;
