@@ -4,6 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { usePlaybackSource } from "@/components/review/use-playback-source";
 
 /** Asked for on the click and never before: the address of what an item plays. */
 export type RequestPlayback = (itemId: string) => Promise<string>;
@@ -124,7 +125,32 @@ function Screen({ playing, onFail, onRetry }: { playing: Playing; onFail: () => 
   );
 }
 
-function Video({ src, title, onFail }: { src: string; title: string; onFail: () => void }) {
+function Video(props: { src: string; title: string; onFail: () => void }) {
+  // A playlist needs hls.js, and renews its own links; any other address is the browser's to play.
+  return props.src.split("?")[0]!.endsWith(".m3u8") ? <Playlist {...props} /> : <Plain {...props} />;
+}
+
+function Playlist({ src, title, onFail }: { src: string; title: string; onFail: () => void }) {
+  const [video, setVideo] = React.useState<HTMLVideoElement | null>(null);
+  const { failed } = usePlaybackSource(video, src);
+  const told = React.useRef(onFail);
+  React.useEffect(() => {
+    told.current = onFail;
+  });
+  React.useEffect(() => {
+    if (failed) told.current();
+  }, [failed]);
+  // The click that asked for it is long past by now, so the start may be refused: the controls are there.
+  React.useEffect(() => {
+    if (!video) return;
+    const start = () => void video.play().catch(() => undefined);
+    video.addEventListener("loadedmetadata", start, { once: true });
+    return () => video.removeEventListener("loadedmetadata", start);
+  }, [video]);
+  return <video ref={setVideo} aria-label={`Player: ${title}`} controls playsInline className="size-full" />;
+}
+
+function Plain({ src, title, onFail }: { src: string; title: string; onFail: () => void }) {
   const ref = React.useRef<HTMLVideoElement>(null);
   React.useEffect(() => {
     const video = ref.current;

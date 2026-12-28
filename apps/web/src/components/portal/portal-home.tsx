@@ -12,7 +12,9 @@ import { hasActiveSession } from "@/lib/auth-client";
 import { isApproved, type PortalVideo } from "@/lib/portal";
 import { fetchAll, PICKER_CAP } from "@/lib/use-cursor-list";
 import { useCopy } from "@/lib/use-copy";
+import { PortalCanvasLink } from "@/components/canvas-outside/portal-canvas";
 import { FinalFiles } from "./final-files";
+import { PortalBoards } from "./portal-boards";
 import { PortalScripts } from "./portal-scripts";
 import { ProjectsView } from "./projects-view";
 import { WaitingForYou } from "./waiting-for-you";
@@ -73,7 +75,9 @@ export function PortalHome() {
     <div className="flex flex-col gap-8">
       {isHome ? <WaitingForYou videos={videos} projectName={projectName} /> : null}
       <ProjectsView tree={tree} videos={videos} place={place} onOpen={(next) => void setPlace(next)} />
+      {place.project !== null && tree.projects.some(({ id }) => id === place.project) ? <PortalCanvasLink key={place.project} projectId={place.project} /> : null}
       {isHome ? <PortalScripts /> : null}
+      {isHome ? <PortalBoards /> : null}
       {isHome ? (
         <FinalFiles
           deliverables={approved.map(({ deliverable }) => deliverable)}

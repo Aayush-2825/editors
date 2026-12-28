@@ -25,9 +25,18 @@ describe("the canvas library", () => {
     expect(view).not.toMatch(/^import (?!type).*canvas-board/m);
   });
 
-  it("is reached from the one dev route", () => {
+  it("reaches the team's canvas only when its view is opened", () => {
+    expect(having(/project-canvas\/project-canvas["']/)).toEqual(["components/production/project-page.tsx"]);
+    const page = sources.find(({ file }) => file === "components/production/project-page.tsx")!.text;
+    expect(page).toMatch(/dynamic\(\(\) => import\("@\/components\/project-canvas\/project-canvas"\)/);
+    expect(page).not.toMatch(/^import (?!type).*project-canvas/m);
+  });
+
+  it("is reached from the dev route and the team's canvas, and its player from a linked clip", () => {
     const outside = having(/["'](@\/components|\.[^"']*)\/canvas(\/|["'])/).filter((file) => !file.startsWith("components/canvas/"));
-    expect(outside).toEqual(["app/dev/canvas-spike/page.tsx"]);
+    const allowed = /^(app\/dev\/|components\/project-canvas\/|components\/canvas-outside\/|components\/storyboards\/frame-links\.)/;
+    expect(outside.filter((file) => !allowed.test(file))).toEqual([]);
+    expect(outside).toContain("app/dev/canvas-spike/page.tsx");
   });
 });
 

@@ -424,3 +424,24 @@ describe("a link in a hidden or closed tab", () => {
     }
   });
 });
+
+describe("deciding on a board's link", () => {
+  const boardLink = (actions: string[], extra = {}, open = true) =>
+    share({
+      ...GALE, scope: "folder", deliverables: [], versions: [], verification: { email: "g@x.test", verified: actions.includes("approve") },
+      storyboard: {
+        comments: [],
+        version: { id: "b1", title: "Opening", aspectRatio: "16:9", projectId: "p1", versionNumber: 2, reviewStatus: open ? "awaiting_review" : "approved", downloadEnabled: false, publishedAt: "2026-12-01T00:00:00Z", openRequest: open ? REQUEST : null, _perm: { actions }, frames: [] },
+      },
+      ...extra,
+    });
+
+  it("approves after the first code, though the board is not among the videos", async () => {
+    await mount(boardLink(["view"]), boardLink(["view", "approve", "request_changes"]), boardLink(["view"], {}, false));
+    await press("Approve v2");
+    type("Code", "123456");
+    await submit();
+    expect(api.decideAsGuest).toHaveBeenCalledExactlyOnceWith("tok", "r1", { decision: "approve" }, expect.any(String));
+    expect(said()).toEqual(["Your approval is recorded."]);
+  });
+});

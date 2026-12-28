@@ -61,10 +61,11 @@ describe("the board", () => {
   it("shows everything on one press, what was far off too, without the library's warning", async () => {
     vi.stubEnv("NODE_ENV", "development");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    setUp();
+    // Within reach of the floor of the zoom: further than that, no press shows it all at once.
+    setUp({ items: [...ITEMS.slice(0, -1), cut(8, 0)] });
     await item("Cut 0-0");
     fireEvent.click(screen.getByRole("button", { name: "Show everything" }));
-    expect(await item("Cut 30-0")).toBeTruthy();
+    expect(await item("Cut 8-0")).toBeTruthy();
     expect(screen.getAllByRole("group")).toHaveLength(ITEMS.length);
     // The other one it gives here is about styles, which jsdom does not load.
     expect(warn.mock.calls.flat().filter((text) => String(text).includes("getNodesBounds"))).toEqual([]);
@@ -235,18 +236,18 @@ describe("the keyboard", () => {
   });
 
   it("does not go back to an item that left the screen once another has the focus", async () => {
-    setUp({ items: [cut(0, 0), cut(30, 0), cut(31, 0)], edges: [] });
+    setUp({ items: [cut(0, 0), cut(8, 0), cut(9, 0)], edges: [] });
     (await item("Cut 0-0")).focus();
     // Off the screen by the pointer, which leaves the focus with the board, waiting for it.
-    fireEvent.wheel(document.querySelector(".react-flow__renderer")!, { deltaX: 19_200 });
-    const other = await item("Cut 30-0");
+    fireEvent.wheel(document.querySelector(".react-flow__renderer")!, { deltaX: 5_120 });
+    const other = await item("Cut 8-0");
     await waitFor(() => expect(screen.queryByRole("group", { name: /Cut 0-0/ })).toBeNull());
     expect(document.activeElement).toBe(await board());
-    fireEvent.click(within(other).getByText("Cut 30-0"));
-    expect(focused()).toBe("c30-0");
+    fireEvent.click(within(other).getByText("Cut 8-0"));
+    expect(focused()).toBe("c8-0");
     fireEvent.click(screen.getByRole("button", { name: "Show everything" }));
     await item("Cut 0-0");
-    expect(focused()).toBe("c30-0");
+    expect(focused()).toBe("c8-0");
   });
 
   it("moves the item itself with Shift and an arrow, and says so each time", async () => {

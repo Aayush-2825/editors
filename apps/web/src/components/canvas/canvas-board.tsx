@@ -18,11 +18,11 @@ import {
 import "@xyflow/react/dist/base.css";
 import "./canvas-board.css";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
-import { IconButton, Toolbar, ToolbarItem } from "@/components/ui";
+import { Button, IconButton, Toolbar, ToolbarItem } from "@/components/ui";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { CanvasCard } from "./canvas-card";
 import { isFlat, isOnScreen, type Screen } from "./level-of-detail";
-import { ARROWS, isArrow, itemName, neighbour, readingOrder } from "./navigation";
+import { activeCluster, ARROWS, isArrow, itemName, MIN_ZOOM, neighbour, readingOrder } from "./navigation";
 import { usePlayer } from "./player";
 import type { CanvasEdge, CanvasItem, CanvasMove } from "./types";
 
@@ -97,6 +97,20 @@ export interface CanvasBoardProps {
   edges: readonly CanvasEdge[];
   /** Absent: the board is only to look at. Called when an item is dropped, not on the way. */
   onMove?: (moves: CanvasMove[]) => void;
+  /** Opens on the busiest part of the board rather than at its corner. */
+  framed?: boolean;
+  /** `Delete` on an item. */
+  onRemove?: (id: string) => void;
+  /** `L` on one item and `Enter` or a click on another. */
+  onConnect?: (from: string, to: string) => void;
+  /** `Enter` on an item that plays nothing. */
+  onOpen?: (id: string) => void;
+  /** Which item has the focus, for what is beside the board. */
+  onFocusItem?: (id: string) => void;
+  /** Something dragged in from outside, and where it was let go, in board units. */
+  onDropAt?: (data: DataTransfer, at: { x: number; y: number }) => void;
+  /** Set to what says where the middle of the screen is, in board units. */
+  centreRef?: React.Ref<() => { x: number; y: number }>;
   /** Leaves out what is off the screen. The spike turns it off to measure what it brings. */
   onlyVisible?: boolean;
   /** At the end of the toolbar. */
@@ -111,7 +125,7 @@ export default function CanvasBoard(props: CanvasBoardProps) {
   );
 }
 
-function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardProps) {
+function Board({ items, edges, onMove, onlyVisible = true, tools, framed, onRemove, onConnect, onOpen, onFocusItem, onDropAt, centreRef }: CanvasBoardProps) {
   const inOrder = React.useMemo(() => readingOrder(items), [items]);
   const flowEdges = React.useMemo(() => edges.map(toEdge), [edges]);
 
@@ -143,7 +157,11 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
   const root = React.useRef<HTMLDivElement>(null);
   const toolbar = React.useRef<HTMLDivElement>(null);
   const [said, setSaid] = React.useState("");
-  const { zoomIn, zoomOut, fitBounds, getNodesBounds, setCenter } = useReactFlow();
+  const { zoomIn, zoomOut, fitBounds, getNodesBounds, setCenter, screenToFlowPosition } = useReactFlow();
+  /** The item an arrow is being drawn from. */
+  const [linking, setLinking] = React.useState<string | null>(null);
+  // Once: what arrives or moves later does not take the board away from the person.
+  const [opening] = React.useState(() => (framed && items.length > 0 ? activeCluster(items).map((id) => ({ id })) : null));
   const { viewportStore } = useReactFlowStoreApi();
   const { activeId, play, stop } = usePlayer();
 
@@ -175,6 +193,27 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
     if (!node) return;
     awaited.current = null;
     node.focus({ preventScroll: true });
+  };
+
+  React.useImperativeHandle(
+    centreRef,
+    () => () => {
+      const box = root.current?.getBoundingClientRect();
+      return box ? screenToFlowPosition({ x: box.x + box.width / 2, y: box.y + box.height / 2 }) : { x: 0, y: 0 };
+    },
+    [screenToFlowPosition],
+  );
+
+  const link = (to: string) => {
+    if (linking && linking !== to) {
+      onConnect?.(linking, to);
+      setSaid("Arrow drawn.");
+    }
+    setLinking(null);
+  };
+  const startArrow = (from: string) => {
+    setLinking(from);
+    setSaid("Drawing an arrow. Go to another item and press Enter, or click it.");
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -214,11 +253,25 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
       if (to && (event.shiftKey || activeId !== item.id)) go(to);
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      if (activeId === item.id) stop();
+      if (linking) link(item.id);
+      else if (activeId === item.id) stop();
       else if (item.view?.playable) play({ id: item.id, title: item.view.title });
+      else onOpen?.(item.id);
+    } else if (event.key === "Delete" && onRemove) {
+      event.preventDefault();
+      // The focus stays on the board: the next one, or the one before.
+      const next = inOrder[at + 1] ?? inOrder[at - 1];
+      onRemove(item.id);
+      if (next) goTo(next);
+    } else if (event.key.toLowerCase() === "l" && onConnect) {
+      event.preventDefault();
+      startArrow(item.id);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      if (activeId === item.id) stop();
+      if (linking) {
+        setLinking(null);
+        setSaid("No arrow drawn.");
+      } else if (activeId === item.id) stop();
       else toolbar.current?.querySelector<HTMLElement>("button")?.focus();
     }
   };
@@ -236,10 +289,36 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
         <ToolbarItem>
           <IconButton label="Show everything" icon={<MaximizeIcon strokeWidth={ICON_STROKE} />} onClick={() => void fitBounds(getNodesBounds(nodes))} className="min-h-11 min-w-11" />
         </ToolbarItem>
+        {onConnect ? (
+          <ToolbarItem>
+            <Button
+              flat
+              variant="ghost"
+              aria-pressed={linking !== null}
+              onClick={() => {
+                if (linking) setLinking(null);
+                else if (current.current) startArrow(current.current);
+                else setSaid("Choose an item first.");
+              }}
+              className="min-h-11"
+            >
+              Arrow
+            </Button>
+          </ToolbarItem>
+        ) : null}
+        {onRemove ? (
+          <ToolbarItem>
+            <Button flat variant="ghost" onClick={() => (current.current ? onRemove(current.current) : setSaid("Choose an item first."))} className="min-h-11">
+              Remove
+            </Button>
+          </ToolbarItem>
+        ) : null}
         {tools}
       </Toolbar>
       <p id={hintId} className="sr-only">
-        Arrow keys go to the next item. Enter plays a video.{onMove ? " Shift and an arrow key move the item." : ""} Escape leaves the canvas.
+        Arrow keys go to the next item. Enter plays a video{onOpen ? " or opens the item" : ""}.{onMove ? " Shift and an arrow key move the item." : ""}
+        {onRemove ? " Delete removes it." : ""}
+        {onConnect ? " L starts an arrow." : ""} Escape leaves the canvas.
       </p>
       <p role="status" className="sr-only">
         {said}
@@ -259,16 +338,29 @@ function Board({ items, edges, onMove, onlyVisible = true, tools }: CanvasBoardP
             // Pressing Play gives it the focus, and when that was the start of a drag no click follows.
             if (event.target !== holder) return holder.focus({ preventScroll: true });
             current.current = id;
+            onFocusItem?.(id);
             // Whatever was waited for, the person is here now.
             awaited.current = null;
           }}
+          // Only while an arrow is drawn: with it, the library lets a card be pressed that cannot be moved.
+          onNodeClick={linking ? (_event, node) => link(node.id) : undefined}
+          onDragOver={(event) => {
+            if (onDropAt) event.preventDefault();
+          }}
+          onDrop={(event) => {
+            if (!onDropAt) return;
+            event.preventDefault();
+            onDropAt(event.dataTransfer, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+          }}
+          fitView={opening !== null}
+          fitViewOptions={opening ? { nodes: opening, minZoom: MIN_ZOOM, maxZoom: 1 } : undefined}
           nodes={nodes}
           edges={flowEdges}
           nodeTypes={nodeTypes}
           onNodesChange={onNodesChange}
           onNodeDragStop={(_event, _node, dropped) => onMove?.(dropped.map(({ id, position }) => ({ id, ...position })))}
           defaultViewport={START}
-          minZoom={0.05}
+          minZoom={MIN_ZOOM}
           maxZoom={2}
           onlyRenderVisibleElements={onlyVisible}
           nodesDraggable={Boolean(onMove)}
