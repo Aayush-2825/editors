@@ -140,23 +140,22 @@ describe("the purge", () => {
     expect(left()).toEqual([]);
   });
 
-  it("takes the objects before it deletes any row, inside each transaction", async () => {
+  it("takes the objects between two transactions, and only then deletes the row", async () => {
     await handle.db.insert(projects).values({ id: "old", workspaceId: "a", name: "Old", ...expired() });
     await video("gone", [["v-gone", undefined]], expired());
     await video("live", [["v-1", expired()], ["v-2", undefined]]);
     await file(5, { ...expired(), deletionId: "d5" });
 
-    const transactions: string[][] = [];
+    const steps: string[] = [];
     const repo = createRepository(handle.db).systemScope("a", "purge order test");
     const watched = new Proxy(repo, {
       get: (target, key) =>
         key !== "transaction"
           ? Reflect.get(target, key)
           : (work: (tx: ScopedRepository) => Promise<unknown>) =>
-              target.transaction((tx) => {
-                const steps: string[] = [];
-                transactions.push(steps);
-                return work(
+              target.transaction(async (tx) => {
+                steps.push("begin");
+                const result = await work(
                   new Proxy(tx, {
                     get: (inner, name) =>
                       name !== "delete"
@@ -167,12 +166,55 @@ describe("the purge", () => {
                           },
                   }),
                 );
+                steps.push("end");
+                return result;
               }),
     });
-    await purgeWorkspace(watched, async () => void transactions.at(-1)!.push("objects"));
+    await purgeWorkspace(watched, async () => void steps.push("objects"));
 
-    expect(transactions).toHaveLength(4);
-    for (const steps of transactions) expect(steps.slice(0, 2)).toEqual(["objects", "row"]);
+    // Project, video, version, raw deletion: each reads, lets go, takes the objects, reads again.
+    const items = steps.join(" ").split(/ (?=begin end objects)/);
+    expect(items).toHaveLength(4);
+    for (const item of items) expect(item).toMatch(/^begin end objects begin (row )+end$/);
+  });
+
+  it("keeps an item that gained a file while its objects were going, and takes it all the next run", async () => {
+    await video("gone", [["v-gone", undefined]], expired());
+    const real = storage.deleteObjects.bind(storage);
+    const late = "workspaces/a/derived/v-gone/late.jpg";
+    storage.deleteObjects = async (keys) => {
+      await real(keys);
+      storage.deleteObjects = real;
+      // A job that was still running: a new object, named by the row.
+      storage.finalize(late);
+      await handle.db.update(versions).set({ posterKey: late }).where(eq(versions.id, "v-gone"));
+    };
+
+    expect(await runPurge(handle.db, storage)).toEqual({ purged: 0, failed: 0 });
+    expect(await idsIn(deliverables)).toEqual(["gone"]);
+
+    expect(await runPurge(handle.db, storage)).toEqual({ purged: 1, failed: 0 });
+    expect(await idsIn(deliverables)).toEqual([]);
+    expect(left()).toEqual([]);
+  });
+
+  it("keeps the row of an item that is no longer due when it looks again", async () => {
+    await video("moved", [["v-moved", undefined]], expired());
+    storage.deleteObjects = async () => {
+      await handle.db.update(deliverables).set({ purgeAfter: waiting().purgeAfter }).where(eq(deliverables.id, "moved"));
+    };
+
+    expect(await runPurge(handle.db, storage)).toEqual({ purged: 0, failed: 0 });
+    expect(await idsIn(deliverables)).toEqual(["moved"]);
+  });
+
+  it("takes nothing until an hour after it fell due, for the API's clock", async () => {
+    const since = (minutes: number) => ({ deletedAt: new Date(Date.now() - 31 * DAY), purgeAfter: new Date(Date.now() - minutes * 60_000) });
+    await video("just", [["v-just", undefined]], since(55));
+    await video("past", [["v-past", undefined]], since(65));
+
+    expect(await runPurge(handle.db, storage)).toEqual({ purged: 1, failed: 0 });
+    expect(await idsIn(deliverables)).toEqual(["just"]);
   });
 
   it("keeps a deleted version that has review history, objects and all", async () => {

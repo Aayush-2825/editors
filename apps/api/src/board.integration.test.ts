@@ -293,11 +293,11 @@ describe("reorder", () => {
     expect(await row(moved)).toMatchObject({ statusId: away, position: "a2" });
   });
 
-  it("the old move route reorders without touching the last change", async () => {
+  it("reorders without touching the last change", async () => {
     const here = await lane();
-    const [, second] = [await card(here, "a1"), await card(here, "a2")];
+    const [first, second] = [await card(here, "a1"), await card(here, "a2")];
     const before = await row(second);
-    status(await as("pm", "POST", `/tasks/${second}/move`, { statusId: here, position: 0, expectedRowVersion: 0 }), 200);
+    status(await reorder("pm", second, first!, null), 200);
     expect((await row(second)).updatedAt).toEqual(before.updatedAt);
   });
 });
@@ -322,7 +322,6 @@ describe("a task taken from someone who only had the task", () => {
     ["PATCH", (id) => as("editor2", "PATCH", `/tasks/${id}`, { title: "Renamed" })],
     ["reorder", (id) => reorder("editor2", id, null, null)],
     ["transition", (id) => transition("editor2", id, { toStatusId: STATUS.inProgress, expectedRowVersion: 0 })],
-    ["move", (id, statusId) => as("editor2", "POST", `/tasks/${id}/move`, { statusId, expectedRowVersion: 0 })],
   ];
   it.each(writes)("%s waiting for it changes nothing", async (_name, write) => {
     const here = await lane();
@@ -510,5 +509,13 @@ describe("a read-only workspace", () => {
     } finally {
       await handle.db.update(workspaces).set({ status: "active" }).where(inArray(workspaces.id, ["a"]));
     }
+  });
+});
+
+describe("the legacy move route", () => {
+  it("is gone: /transition and /reorder are the only drops", async () => {
+    const here = await lane();
+    const task = await card(here, "a1");
+    status(await as("pm", "POST", `/tasks/${task}/move`, { statusId: here, expectedRowVersion: 0 }), 404);
   });
 });

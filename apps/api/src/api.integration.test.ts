@@ -430,6 +430,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       method: "POST",
       url: `/api/v1/invitations/${bodyA.ownerInvitation.id}/accept`,
       headers: { cookie: ownerACookie },
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(acceptOwner.statusCode).toBe(200);
     const acceptData = acceptOwner.json() as { role: string; memberId: string };
@@ -495,6 +496,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       method: "POST",
       url: `/api/v1/invitations/${pmInviteId}/accept`,
       headers: { cookie: pmACookie },
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(pmAccept.statusCode).toBe(200);
     pmMemberId = (pmAccept.json() as { memberId: string }).memberId;
@@ -506,6 +508,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       method: "POST",
       url: `/api/v1/invitations/${editorInviteId}/accept`,
       headers: { cookie: editorACookie },
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(editorAccept.statusCode).toBe(200);
     editorMemberId = (editorAccept.json() as { memberId: string }).memberId;
@@ -516,6 +519,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       method: "POST",
       url: `/api/v1/invitations/${scriptInviteId}/accept`,
       headers: { cookie: scriptACookie },
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(scriptAccept.statusCode).toBe(200);
 
@@ -525,6 +529,7 @@ describe("apps/api Phase 1 integration tests (Postgres + Redis + Better Auth)", 
       method: "POST",
       url: `/api/v1/invitations/${clientRevInviteId}/accept`,
       headers: { cookie: clientRevCookie },
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(clientAccept.statusCode).toBe(200);
     clientRevMemberId = (clientAccept.json() as { memberId: string }).memberId;

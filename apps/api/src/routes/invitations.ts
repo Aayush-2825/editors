@@ -3,6 +3,7 @@ import {
   and,
   auditLogs,
   clientProjectAccess,
+  consentRecords,
   eq,
   generateId,
   invitations,
@@ -13,7 +14,8 @@ import {
   inArray,
   projects,
   users,
-  isNull
+  isNull,
+  writeAuditLog,
 } from "@repo/db";
 import { findInvitationById } from "@repo/db/lookups";
 import type { InvitationConflictCode } from "@repo/shared";
@@ -25,6 +27,11 @@ import {
   getUserAgent,
   requireAuthenticatedActor,
 } from "../middleware/auth-tenant.js";
+
+/** Joining is consenting to the processing of the account (DPDP Act, section 6): the accept carries it. */
+const acceptSchema = z.object({
+  consent: z.object({ granted: z.literal(true), policyVersion: z.string().trim().min(1).max(40) }),
+});
 
 export interface InvitationRoutesDeps {
   db: Database;
@@ -124,6 +131,7 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
       {
         schema: {
           params: z.object({ invitationId: z.string().min(1) }),
+          body: acceptSchema,
         },
       },
       async (request) => {
@@ -274,6 +282,28 @@ export function createInvitationRoutes(deps: InvitationRoutesDeps): FastifyPlugi
             if (flipped.length === 0) {
               throw notPending("accepted");
             }
+
+            // In this transaction: there is no member without it, and none of it without a member.
+            const consent = { consentType: "dpdp_processing" as const, ...request.body.consent };
+            const consentId = generateId();
+            await tx.insert(consentRecords).values({
+              id: consentId,
+              userId: actor.userId,
+              workspaceId: locked.workspaceId,
+              ...consent,
+              ipAddress,
+              userAgent,
+            });
+            await writeAuditLog(tx, {
+              workspaceId: locked.workspaceId,
+              actorUserId: actor.userId,
+              action: "user.consent_recorded",
+              targetType: "consent_record",
+              targetId: consentId,
+              ipAddress,
+              userAgent,
+              metadata: consent,
+            });
 
             await tx.insert(auditLogs).values({
               id: generateId(),

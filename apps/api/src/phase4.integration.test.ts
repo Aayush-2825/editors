@@ -353,9 +353,9 @@ describe("apps/api Phase 4 integration tests (Workload, Payouts, Tips, CSV, Puck
     //    approved is a system move: 409 SYSTEM_TRANSITION, and no earning.
     const dragApprove = await app.inject({
       method: "POST",
-      url: `/api/v1/workspace/tasks/${taskId}/move`,
+      url: `/api/v1/workspace/tasks/${taskId}/transition`,
       headers: ownerHeaders,
-      payload: { statusId: approvedStatusId, position: 0, expectedRowVersion: 0 },
+      payload: { toStatusId: approvedStatusId, expectedRowVersion: 0 },
     });
     expect(dragApprove.statusCode).toBe(409);
     expect(dragApprove.json()).toMatchObject({ code: "SYSTEM_TRANSITION" });
