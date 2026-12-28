@@ -189,11 +189,13 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
       if (target.message?.deleted) return deny("state");
     // falls through
     case "post":
+      if (otherCompanys(target)) return deny("state", "CHANNEL_COMPANY_CHANGED");
       return target.channel?.isArchived || target.channel?.projectArchived ? deny("state") : ALLOW;
     case "manage_channel":
       return target.channel ? manageChannel(actor, target.channel) : deny("role");
     case "edit_message": {
       if (!ownMessage(actor, target)) return deny("role");
+      if (otherCompanys(target)) return deny("state", "CHANNEL_COMPANY_CHANGED");
       return target.message?.deleted || target.channel?.isArchived || target.channel?.projectArchived ? deny("state") : ALLOW;
     }
     case "delete_message": {
@@ -259,6 +261,11 @@ function allowRoles(actor: Actor, roles: readonly MemberRole[]): Decision {
 function inProject(ctx: PolicyContext, target: Target): boolean {
   if (isManager(ctx.actor) || ctx.memberProjectIds === null) return true;
   return ctx.memberProjectIds.has(target.raw?.projectId ?? target.project?.id ?? "");
+}
+
+/** A client channel whose project has since moved to another company: its history is read, nothing is written into it. */
+function otherCompanys(target: Target): boolean {
+  return target.channel?.kind === "client" && target.channel.clientId !== target.project?.clientId;
 }
 
 /** The live script, for whoever may view it: an archived one is put back before it changes. */

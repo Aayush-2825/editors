@@ -2,13 +2,14 @@
  * A client channel belongs to the company it was made for (CONVERSATIONS-PLAN §3B). Moving its
  * project to another company shows that company nothing of it, archived or not.
  */
-import { clients, eq, generateId, workspaceMembers } from "@repo/db/testing";
+import { clients, count, eq, generateId, messages, outboxEvents, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
-import { as, ids, json, startReviewsHarness, stopHarness, type Who } from "../test/reviews-harness.js";
+import { as, ids, json, startReviewsHarnessWith, stopHarness, type Who } from "../test/reviews-harness.js";
 
 const SECRET = "Company A's numbers";
 const NAME = "company-a-room";
+const published: unknown[] = [];
 
 const ok = async (who: Who, method: "GET" | "POST" | "PUT" | "PATCH", url: string, payload?: object, status?: number) => {
   const response = await as(who, method, url, payload);
@@ -47,7 +48,7 @@ async function closed(channelId: string, messageId: string) {
 }
 
 beforeAll(async () => {
-  await startReviewsHarness();
+  await startReviewsHarnessWith(undefined, { publishChatEvent: (event) => void published.push(event) });
   await handle.db.insert(clients).values({ id: "client-beta", workspaceId: "a", name: "Company B" });
   await handle.db.update(workspaceMembers).set({ clientId: "client-beta" }).where(eq(workspaceMembers.id, "m-client2"));
 }, 120_000);
@@ -61,9 +62,9 @@ describe("a project moved from company A to company B", () => {
 
     await closed(a.channelId, a.messageId);
     expect(await listed("client")).not.toContain(a.channelId);
-    // The team keeps the history, and cannot name B's contact in it.
+    // The team keeps the history, and adds nothing to it.
     expect((await ok("pm", "GET", `/channels/${a.channelId}/messages`)).messages.map((one: { body: string }) => one.body)).toContain(SECRET);
-    await ok("pm", "POST", `/channels/${a.channelId}/messages`, { body: "x", mentions: [ids.client2] }, 422);
+    await ok("pm", "POST", `/channels/${a.channelId}/messages`, { body: "x", mentions: [ids.client2] }, 409);
 
     const b = (await ok("pm", "POST", "/channels", { kind: "client", name: "company-b-room", projectId: a.projectId }, 201)).channel.id as string;
     expect(b).not.toBe(a.channelId);
@@ -101,5 +102,38 @@ describe("a project moved from company A to company B", () => {
     // A's own is still the one opened again when the project returns.
     await move(a.projectId, "client-a");
     expect((await ok("pm", "POST", "/channels", { kind: "client", name: "again", projectId: a.projectId }, 200)).channel.id).toBe(a.channelId);
+  });
+});
+
+describe("the team, in a channel whose project is now another company's", () => {
+  const written = async () => ({
+    messages: (await handle.db.select({ n: count() }).from(messages))[0]!.n,
+    events: (await handle.db.select({ n: count() }).from(outboxEvents))[0]!.n,
+    frames: published.length,
+  });
+  const perm = async (channelId: string) => (await ok("pm", "GET", "/channels")).channels.find((one: { id: string }) => one.id === channelId)._perm;
+  const say = (channelId: string, status: number) => ok("pm", "POST", `/channels/${channelId}/messages`, { body: "For you", mentions: [ids.owner] }, status);
+
+  it("reads the history and writes nothing into it, until the project is that company's again", async () => {
+    const a = await companyA();
+    expect(await perm(a.channelId)).toHaveProperty("actions", expect.arrayContaining(["post"]));
+    await move(a.projectId, "client-beta");
+    const before = await written();
+
+    expect((await say(a.channelId, 409)).code).toBe("CHANNEL_COMPANY_CHANGED");
+    expect((await ok("pm", "PATCH", `/messages/${a.messageId}`, { body: "Rewritten" }, 409)).code).toBe("CHANNEL_COMPANY_CHANGED");
+    expect(await written()).toEqual(before);
+    expect(await perm(a.channelId)).toMatchObject({ denied: { post: "state" } });
+    expect((await ok("pm", "GET", `/channels/${a.channelId}/messages`)).messages.map((one: { body: string }) => one.body)).toEqual([SECRET, "Understood"]);
+
+    const b = (await ok("pm", "POST", "/channels", { kind: "client", name: "company-b-room", projectId: a.projectId }, 201)).channel;
+    // What tells the two apart to the team.
+    expect(b.clientId).toBe("client-beta");
+    expect((await ok("pm", "GET", "/channels")).channels.find((one: { id: string }) => one.id === a.channelId).clientId).toBe("client-a");
+    await say(b.id, 201);
+
+    await move(a.projectId, "client-a");
+    await say(a.channelId, 201);
+    await say(b.id, 409);
   });
 });

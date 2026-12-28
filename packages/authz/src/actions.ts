@@ -372,7 +372,8 @@ export const DENY_STATUS = {
  * deliverable (thrown by the upload command from A7). `LEDGER_ENTRIES_EXIST`
  * refuses deleting what a permanent ledger row points at (Invariant 14, A8);
  * `SCRIPT_HAS_REVIEW_HISTORY` refuses deleting a script that was reviewed,
- * `HAS_REVIEW_HISTORY` a board.
+ * `HAS_REVIEW_HISTORY` a board. `CHANNEL_COMPANY_CHANGED` refuses writing into the client
+ * channel of a company the project has since left.
  */
 export const STATE_DENY_CODES = [
   "INVALID_TRANSITION",
@@ -382,6 +383,7 @@ export const STATE_DENY_CODES = [
   "LEDGER_ENTRIES_EXIST",
   "SCRIPT_HAS_REVIEW_HISTORY",
   "HAS_REVIEW_HISTORY",
+  "CHANNEL_COMPANY_CHANGED",
 ] as const;
 export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
 

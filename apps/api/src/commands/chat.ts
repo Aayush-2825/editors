@@ -63,6 +63,8 @@ export const channelWire = (row: ChannelRow) => ({
   description: row.description,
   isArchived: row.isArchived,
   projectId: row.projectId,
+  // Which company a client channel is for: the team may hold one for each a project has had.
+  ...(row.kind === "client" ? { clientId: row.clientId } : {}),
   createdById: row.createdById,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
@@ -257,7 +259,11 @@ async function lockedForWriting(tx: ScopedRepository, channelId: string, userId:
   const archivedProject =
     channel.projectId !== null &&
     (await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, channel.projectId), eq(projects.status, "archived"))).limit(1)).length > 0;
-  // Archived between the route's decision and the lock: as `authorize` answers it.
+  // Moved to another company, or archived, between the route's decision and the lock: as `authorize` answers it.
+  if (channel.kind === "client") {
+    const [project] = await tx.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, channel.projectId!)).limit(1);
+    if (project?.clientId !== channel.clientId) throw new ApiHttpError(409, "CHANNEL_COMPANY_CHANGED", "This project is now another company's. This channel is read-only.");
+  }
   if (channel.isArchived || archivedProject) throw new ApiHttpError(409, "CONFLICT", "This channel takes no new messages.");
   return channel;
 }
