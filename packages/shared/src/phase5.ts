@@ -346,6 +346,25 @@ export function canAccessWorkspaceChat(role: WorkspaceRole | null | undefined): 
   );
 }
 
+/**
+ * Roles that may open a realtime connection for a workspace.
+ *
+ * Chat stays restricted to internal roles, but client reviewers also need the
+ * socket for review notifications and their own channel, so they are allowed to
+ * connect and are still blocked from every team channel.
+ */
+export function canConnectToWorkspaceRealtime(
+  role: WorkspaceRole | null | undefined,
+): boolean {
+  return canAccessWorkspaceChat(role) || role === "client_reviewer";
+}
+
+/**
+ * DM Policy Engine:
+ * - client_reviewer never participates in internal DMs.
+ * - agency_owner and project_manager can DM any internal member.
+ * - editor and scriptwriter cannot cold-DM outside a shared active project unless messaging an owner/PM.
+ */
 export function canSendDirectMessage(
   senderRole: WorkspaceRole | null | undefined,
   recipientRole: WorkspaceRole | null | undefined,
