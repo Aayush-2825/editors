@@ -48,8 +48,9 @@ describe("cross-tenant access", () => {
     ["POST", "/tasks", { projectId: "project-a", statusId: "status-b", title: "Planted" }],
     ["PATCH", "/tasks/task-b", { title: "Taken" }],
     ["PATCH", "/tasks/task-a", { statusId: "status-b", expectedRowVersion: 0 }],
-    ["POST", "/tasks/task-b/move", { statusId: "status-a", expectedRowVersion: 0 }],
-    ["POST", "/tasks/task-a/move", { statusId: "status-b", expectedRowVersion: 0 }],
+    ["POST", "/tasks/task-b/transition", { toStatusId: "status-a", expectedRowVersion: 0 }],
+    ["POST", "/tasks/task-a/transition", { toStatusId: "status-b", expectedRowVersion: 0 }],
+    ["POST", "/tasks/task-b/reorder", { beforeId: null, afterId: null }],
     ["DELETE", "/tasks/task-b"],
     ["GET", "/projects/project-b/videos"],
     ["GET", "/videos/versions/version-b"],
@@ -284,6 +285,7 @@ describe("references to things that are gone or hidden", () => {
       method: "POST",
       url: "/api/v1/invitations/invite-reviewer/accept",
       headers,
+      payload: { consent: { granted: true, policyVersion: "2026-11" } },
     });
     expect(response.statusCode, response.body).toBe(200);
     const access = await handle.db.select().from(clientProjectAccess);

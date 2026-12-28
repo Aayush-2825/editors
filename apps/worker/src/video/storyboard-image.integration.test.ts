@@ -179,7 +179,7 @@ describe("the purge and frame images", () => {
   });
 
   it("takes every object of a purged project's boards", async () => {
-    await database.migrator.db.insert(projects).values({ id: "gone", workspaceId: "w", name: "Gone", deletedAt: new Date(), purgeAfter: new Date(Date.now() - 1000) });
+    await database.migrator.db.insert(projects).values({ id: "gone", workspaceId: "w", name: "Gone", deletedAt: new Date(), purgeAfter: new Date(Date.now() - 2 * 3_600_000) });
     const boardId = randomUUID();
     await database.migrator.db.insert(storyboards).values({ id: boardId, workspaceId: "w", projectId: "gone", title: "B" });
     const image = await add(boardId, "ready", new Date());

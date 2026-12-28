@@ -356,10 +356,6 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   },
   [`POST ${WORKSPACE}/tasks/:taskId/reorder`]: { url: "/tasks/task-a/reorder", payload: { beforeId: null, afterId: null } },
   [`GET ${WORKSPACE}/tasks/export.csv`]: { url: "/tasks/export.csv" },
-  [`POST ${WORKSPACE}/tasks/:taskId/move`]: {
-    url: "/tasks/task-a/move",
-    payload: { statusId: "status-a", position: 0, expectedRowVersion: 0 },
-  },
   [`DELETE ${WORKSPACE}/tasks/:taskId`]: { url: "/tasks/task-a" },
   [`GET ${WORKSPACE}/workflow-statuses`]: { url: "/workflow-statuses" },
   [`POST ${WORKSPACE}/workflow-statuses`]: {

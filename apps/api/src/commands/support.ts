@@ -22,6 +22,12 @@ export function deletion(audit: AuditSource) {
 
 export const NOT_DELETED = { deletedAt: null, deletedById: null, purgeAfter: null } as const;
 
+/**
+ * Past its thirty days, so the purge may be deleting its files: nothing brings it
+ * back. Judge the row as read under the restore's lock, never an earlier read.
+ */
+export const pastPurge = (purgeAfter: Date | null) => purgeAfter !== null && purgeAfter.getTime() <= Date.now();
+
 /** An item comes back to a live place only (MASTER P3-A2). */
 export const restoreConflict = (message: string) => new ApiHttpError(409, "RESTORE_CONFLICT", message);
 
