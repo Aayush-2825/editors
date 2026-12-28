@@ -1,3 +1,16 @@
+-- Raw SQL: preflight, before anything changes. A channel that fits no kind would fail every later
+-- write of its row, the trigger's included. A workspace channel with a project is narrowed below, as
+-- nobody gains by that; a project channel without one, and a direct message with one, need a person.
+DO $$
+DECLARE found int; named text;
+BEGIN
+  SELECT count(*), string_agg("id", ', ' ORDER BY "id") INTO found, named FROM "channels"
+    WHERE ("kind" = 'project' AND "project_id" IS NULL) OR ("kind" = 'dm' AND "project_id" IS NOT NULL);
+  IF found > 0 THEN
+    RAISE EXCEPTION '0031 preflight: % channel(s) of kind project without a project, or dm with one: %', found, named;
+  END IF;
+END $$;--> statement-breakpoint
+UPDATE "channels" SET "kind" = 'project' WHERE "kind" = 'workspace' AND "project_id" IS NOT NULL;--> statement-breakpoint
 CREATE TABLE "message_mentions" (
 	"workspace_id" text NOT NULL,
 	"message_id" text NOT NULL,
@@ -72,12 +85,9 @@ ALTER TABLE "messages" ADD CONSTRAINT "messages_channel_seq_key" UNIQUE("channel
 ALTER TABLE "messages" ADD CONSTRAINT "messages_channel_author_client_key" UNIQUE("channel_id","author_user_id","client_message_id");--> statement-breakpoint
 ALTER TABLE "channel_members" ADD CONSTRAINT "channel_members_notify_check" CHECK ("channel_members"."notify" IN ('all', 'mentions', 'none'));--> statement-breakpoint
 ALTER TABLE "channels" ADD CONSTRAINT "channels_kind_check" CHECK ("channels"."kind" IN ('workspace', 'project', 'dm', 'client'));--> statement-breakpoint
-ALTER TABLE "channels" ADD CONSTRAINT "channels_project_check" CHECK (("channels"."kind" IN ('project', 'client')) = ("channels"."project_id" IS NOT NULL)) NOT VALID;--> statement-breakpoint
 ALTER TABLE "channels" ADD CONSTRAINT "channels_dm_key_check" CHECK ("channels"."dm_key" IS NULL OR "channels"."kind" = 'dm');--> statement-breakpoint
-ALTER TABLE "message_reactions" ADD CONSTRAINT "message_reactions_emoji_check" CHECK ("message_reactions"."emoji" IN ('👍', '❤️', '🔥', '🎬', '✅', '👀')) NOT VALID;--> statement-breakpoint
-ALTER TABLE "messages" ADD CONSTRAINT "messages_body_check" CHECK (char_length("messages"."body") <= 4000) NOT VALID;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_client_message_id_check" CHECK (char_length("messages"."client_message_id") BETWEEN 1 AND 100);--> statement-breakpoint
--- Raw SQL from here: what drizzle-kit cannot write. NOT VALID above: old rows stay as they are, new ones are checked.
+-- Raw SQL from here: what drizzle-kit cannot write.
 UPDATE "channels" AS c SET "last_seq" = n.seq FROM (SELECT "channel_id", max("seq") AS seq FROM "messages" GROUP BY "channel_id") AS n WHERE c."id" = n."channel_id";--> statement-breakpoint
 UPDATE "channel_members" AS cm SET "last_read_seq" = coalesce((SELECT max(m."seq") FROM "messages" m WHERE m."channel_id" = cm."channel_id" AND m."created_at" <= cm."last_read_at"), 0)
   WHERE cm."last_read_at" IS NOT NULL;--> statement-breakpoint
@@ -96,7 +106,11 @@ UPDATE "messages" AS m SET "body" = m."body" || E'\n' || t.titles FROM (
   WHERE coalesce(a.item ->> 'title', '') <> '' GROUP BY x."id"
 ) AS t WHERE m."id" = t."id" AND char_length(m."body") + char_length(t.titles) < 4000;--> statement-breakpoint
 UPDATE "messages" SET "body_json" = jsonb_build_object('type', 'doc', 'content', jsonb_build_array(jsonb_build_object('type', 'paragraph', 'content', jsonb_build_array(jsonb_build_object('type', 'text', 'text', "body")))))
-  WHERE "body_json" IS NULL AND char_length("body") BETWEEN 1 AND 4000;--> statement-breakpoint
+  WHERE "body_json" IS NULL AND "body" <> '';--> statement-breakpoint
+-- Added after every backfill above. NOT VALID: old rows are not read again, new writes are checked.
+ALTER TABLE "channels" ADD CONSTRAINT "channels_project_check" CHECK (("channels"."kind" IN ('project', 'client')) = ("channels"."project_id" IS NOT NULL)) NOT VALID;--> statement-breakpoint
+ALTER TABLE "message_reactions" ADD CONSTRAINT "message_reactions_emoji_check" CHECK ("message_reactions"."emoji" IN ('👍', '❤️', '🔥', '🎬', '✅', '👀')) NOT VALID;--> statement-breakpoint
+ALTER TABLE "messages" ADD CONSTRAINT "messages_body_check" CHECK (char_length("messages"."body") <= 4000) NOT VALID;--> statement-breakpoint
 -- The next place in the channel is taken with the channel's row lock, held to commit: no gap, no repeat,
 -- and no message commits behind one a reader has already seen. A writer that knows no `seq` gets one too.
 CREATE FUNCTION "messages_assign_seq"() RETURNS trigger LANGUAGE plpgsql AS $$
