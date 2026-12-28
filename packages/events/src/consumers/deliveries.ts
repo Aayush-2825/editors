@@ -9,7 +9,7 @@
  * the recipient's audience: a client never sees internal review states, and
  * people appear as a name only (D1).
  */
-import { anonymousGuest, authorize, loadActor, loadPolicyContext, type ResourceRef } from "@repo/authz";
+import { anonymousGuest, authorize, loadActor, loadPolicyContext, shownName, type ResourceRef } from "@repo/authz";
 import {
   and,
   channelMembers,
@@ -193,7 +193,8 @@ async function userName(repo: ScopedRepository, userId: string | null): Promise<
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
     .where(eq(workspaceMembers.userId, userId))
     .limit(1);
-  return row?.name ?? "Someone";
+  // An account may be named by its address, and what carries this name reaches clients.
+  return row ? shownName(row.name) : "Someone";
 }
 
 /** The name a guest gave when they decided, which only staff read. */

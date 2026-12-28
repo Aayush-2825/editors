@@ -6,7 +6,7 @@
  *
  * Every line is checked with `authorize(view)` when the mail is built.
  */
-import { authorize, loadActor, loadPolicyContext } from "@repo/authz";
+import { authorize, loadActor, loadPolicyContext, shownName } from "@repo/authz";
 import {
   and,
   comments,
@@ -259,7 +259,7 @@ async function repliesTo(repo: ScopedRepository, userId: string, since: Date) {
     .leftJoin(users, eq(users.id, comments.authorUserId))
     .where(and(inArray(comments.parentId, own), eq(comments.audience, "client"), isNull(comments.deletedAt), gt(comments.createdAt, since)))
     .orderBy(comments.createdAt);
-  return rows.filter((row) => row.authorId !== userId).map((row) => ({ commentId: row.commentId, text: row.text, author: row.author ?? row.guest ?? "Someone" }));
+  return rows.filter((row) => row.authorId !== userId).map((row) => ({ commentId: row.commentId, text: row.text, author: row.author ? shownName(row.author) : (row.guest ?? "Someone") }));
 }
 
 /** What each request is about, by version: a video by its name, a script by the title it was published as. */
