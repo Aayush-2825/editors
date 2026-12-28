@@ -89,6 +89,14 @@ UPDATE "channels" AS c SET "dm_key" = k.key FROM (
     WHERE ch."kind" = 'dm' GROUP BY ch."workspace_id", ch."id", ch."created_at" HAVING count(*) >= 2
   ) AS members
 ) AS k WHERE c."id" = k."channel_id" AND k.nth = 1;--> statement-breakpoint
+-- Old attachments are titles and URLs a browser sent. The titles stay, as text; no URL is shown again.
+UPDATE "messages" AS m SET "body" = m."body" || E'\n' || t.titles FROM (
+  SELECT x."id", string_agg(a.item ->> 'title', E'\n') AS titles
+  FROM "messages" x, jsonb_array_elements(CASE WHEN jsonb_typeof(x."attachments") = 'array' THEN x."attachments" ELSE '[]'::jsonb END) AS a(item)
+  WHERE coalesce(a.item ->> 'title', '') <> '' GROUP BY x."id"
+) AS t WHERE m."id" = t."id" AND char_length(m."body") + char_length(t.titles) < 4000;--> statement-breakpoint
+UPDATE "messages" SET "body_json" = jsonb_build_object('type', 'doc', 'content', jsonb_build_array(jsonb_build_object('type', 'paragraph', 'content', jsonb_build_array(jsonb_build_object('type', 'text', 'text', "body")))))
+  WHERE "body_json" IS NULL AND char_length("body") BETWEEN 1 AND 4000;--> statement-breakpoint
 -- The next place in the channel is taken with the channel's row lock, held to commit: no gap, no repeat,
 -- and no message commits behind one a reader has already seen. A writer that knows no `seq` gets one too.
 CREATE FUNCTION "messages_assign_seq"() RETURNS trigger LANGUAGE plpgsql AS $$
