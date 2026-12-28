@@ -24,7 +24,7 @@ import { ApiHttpError, ledgerEntriesExist } from "../lib/errors.js";
 import { AuthzDeniedError } from "../middleware/authz.js";
 import { lockProjectsOf } from "./project-locks.js";
 import { lockLinksOf } from "./share-links.js";
-import { assertFresh, deletion, NOT_DELETED, restoreConflict, versioned, type AuditSource } from "./support.js";
+import { assertFresh, deletion, NOT_DELETED, pastPurge, restoreConflict, versioned, type AuditSource } from "./support.js";
 
 export type Deliverable = typeof deliverables.$inferSelect;
 type Version = typeof versions.$inferSelect;
@@ -343,7 +343,7 @@ export async function restoreDeliverable(
     await lockProjectsOf(tx, { deliverableIds: [input.deliverableId] });
     await lockLinksOf(tx, { deliverableId: input.deliverableId });
     const found = await lockDeliverable(tx, input.deliverableId, { deleted: true });
-    if (!found || found.deliverable.deletedAt === null) throw input.notFound();
+    if (!found || found.deliverable.deletedAt === null || pastPurge(found.deliverable.purgeAfter)) throw input.notFound();
     const { deliverable } = found;
     await assertProjectLive(tx, deliverable.id);
     await tx.updateVersioned(deliverables, {
@@ -373,7 +373,7 @@ export async function restoreVersion(
     await lockLinksOf(tx, { deliverableId: seen.deliverableId });
     const found = await lockDeliverable(tx, seen.deliverableId, { deleted: true });
     const version = found?.deletedVersions.find((row) => row.id === input.versionId);
-    if (!found || !version) throw versionGone();
+    if (!found || !version || pastPurge(version.purgeAfter)) throw versionGone();
     const { deliverable } = found;
     if (deliverable.deletedAt !== null) {
       throw restoreConflict("This item cannot be restored: the video it belongs to was removed.");

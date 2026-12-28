@@ -17,7 +17,7 @@ import {
 import { AuthzDeniedError } from "../middleware/authz.js";
 import { lockRoots } from "./containers.js";
 import { bumpPermissionEpochs, lockMemberRows } from "./member-locks.js";
-import { NOT_DELETED, type AuditSource } from "./support.js";
+import { NOT_DELETED, pastPurge, type AuditSource } from "./support.js";
 
 const projectGone = () => new AuthzDeniedError({ allow: false, status: 404, reason: "not_found" });
 
@@ -36,8 +36,8 @@ export async function restoreProject(repo: ScopedRepository, input: { projectId:
       .flat()
       .map((row) => row.id);
     const members = await lockMemberRows(tx, holders);
-    const [row] = await tx.select({ name: projects.name, containerId: projects.containerId }).from(projects).where(gone).for("update");
-    if (!row) throw projectGone();
+    const [row] = await tx.select({ name: projects.name, containerId: projects.containerId, purgeAfter: projects.purgeAfter }).from(projects).where(gone).for("update");
+    if (!row || pastPurge(row.purgeAfter)) throw projectGone();
     // Its folder may have been deleted since: it was empty of live projects then.
     let { containerId } = row;
     if (containerId !== null) {

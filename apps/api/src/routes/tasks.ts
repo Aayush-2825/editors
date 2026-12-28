@@ -35,7 +35,6 @@ import {
   reorderTaskSchema,
   transitionTaskSchema,
   RESTRICTED_EDITOR_CATEGORIES,
-  moveTaskSchema,
   taskListQuerySchema,
   updateTaskSchema,
 } from "@repo/shared";
@@ -666,38 +665,6 @@ export function createTaskRoutes(deps: TaskRoutesDeps): FastifyPluginAsyncZod {
           workspaceStatus: policy.workspace.status,
         });
         return { task: toTaskWire(task) };
-      },
-    );
-
-    app.post(
-      "/api/v1/workspace/tasks/:taskId/move",
-      {
-        schema: {
-          params: z.object({ taskId: z.string().min(1) }),
-          body: moveTaskSchema,
-        },
-      },
-      async (request) => {
-        const authz = await requireRequestAuthz(deps, request);
-        const { repo } = authz;
-        const ref = { kind: "task", id: request.params.taskId } as const;
-        const policy = await authz.authorize(ref, "update");
-
-        // §4.3, §6.6: a drop in the same column is a reorder (no version check);
-        // anything else is a versioned state command. Never accrues (D6).
-        const { task: updated } = await taskCommands.transition(repo, {
-          taskId: request.params.taskId,
-          toStatusId: request.body.statusId,
-          expectedRowVersion: request.body.expectedRowVersion,
-          position: request.body.position,
-          reason: request.body.reason,
-          guard: (task) => stillUpdates(authz, policy, task),
-          actor: actorOn(authz, policy.tasks.get(ref.id)),
-          workspaceStatus: policy.workspace.status,
-          audit: auditOf(authz, request),
-        });
-
-        return { task: toTaskWire(updated!) };
       },
     );
 

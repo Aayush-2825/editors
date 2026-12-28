@@ -233,11 +233,11 @@ describe("per route", () => {
   });
 
   it("tasks: move and delete follow the task", async () => {
-    const move = { statusId: backlog, position: 0, expectedRowVersion: 0 };
-    expect(await status("outsider", "POST", "/tasks/task-a/move", move)).toBe(404);
-    expect(await status("client", "POST", "/tasks/task-a/move", move)).toBe(404);
-    expect(await status("tasked", "POST", "/tasks/task-a/move", move)).toBe(404);
-    expect(await status("tasked", "POST", "/tasks/task-mine/move", move)).toBe(200);
+    const move = { toStatusId: backlog, expectedRowVersion: 0 };
+    expect(await status("outsider", "POST", "/tasks/task-a/transition", move)).toBe(404);
+    expect(await status("client", "POST", "/tasks/task-a/transition", move)).toBe(404);
+    expect(await status("tasked", "POST", "/tasks/task-a/transition", move)).toBe(404);
+    expect(await status("tasked", "POST", "/tasks/task-mine/transition", move)).toBe(200);
     expect(await status("outsider", "DELETE", "/tasks/task-a")).toBe(404);
     expect(await status("client", "DELETE", "/tasks/task-a")).toBe(404);
 

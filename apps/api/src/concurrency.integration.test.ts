@@ -166,8 +166,8 @@ describe("§6.6 concurrent commands: exactly one wins", () => {
     const taskId = await makeTask(STATUS.backlog);
     const loser = expectOneWinner(
       await Promise.all([
-        asOwnerA("POST", `/tasks/${taskId}/move`, { statusId: STATUS.inProgress, expectedRowVersion: 0 }),
-        asOwnerA("POST", `/tasks/${taskId}/move`, { statusId: STATUS.archived, expectedRowVersion: 0 }),
+        asOwnerA("POST", `/tasks/${taskId}/transition`, { toStatusId: STATUS.inProgress, expectedRowVersion: 0 }),
+        asOwnerA("POST", `/tasks/${taskId}/transition`, { toStatusId: STATUS.archived, expectedRowVersion: 0 }),
       ]),
     );
     expect(loser).toMatchObject({ code: "STALE_RESOURCE", expectedRowVersion: 0, current: { rowVersion: 1 } });
@@ -237,8 +237,8 @@ describe("§6.6 concurrent commands: exactly one wins", () => {
 describe("409 contracts for task moves (F9)", () => {
   it("a stale version alone is STALE_RESOURCE with the current task", async () => {
     const taskId = await makeTask(STATUS.backlog);
-    const response = await asOwnerA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.inProgress,
+    const response = await asOwnerA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.inProgress,
       expectedRowVersion: 7,
     });
     expect(response.statusCode).toBe(409);
@@ -253,8 +253,8 @@ describe("409 contracts for task moves (F9)", () => {
 
   it("moving to in_review is SYSTEM_TRANSITION with the request_review flow", async () => {
     const taskId = await makeTask(STATUS.inProgress);
-    const response = await asOwnerA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.inReview,
+    const response = await asOwnerA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.inReview,
       expectedRowVersion: 0,
     });
     expect(response.statusCode).toBe(409);
@@ -270,8 +270,8 @@ describe("409 contracts for task moves (F9)", () => {
 
   it("in_progress -> backlog is INVALID_TRANSITION with the allowed commands", async () => {
     const taskId = await makeTask(STATUS.inProgress);
-    const response = await asOwnerA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.backlog,
+    const response = await asOwnerA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.backlog,
       expectedRowVersion: 0,
     });
     expect(response.statusCode).toBe(409);
@@ -290,8 +290,8 @@ describe("409 contracts for task moves (F9)", () => {
     await handle.db
       .insert(projectMemberAssignments)
       .values({ id: "c-on-project", workspaceId: "a", projectId: "project-a", memberId: "member-a-editor" });
-    const response = await asEditorA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.inProgress,
+    const response = await asEditorA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.inProgress,
       expectedRowVersion: 0,
     });
     expect(response.statusCode).toBe(409);
@@ -304,8 +304,8 @@ describe("409 contracts for task moves (F9)", () => {
 
   it("the assignee starts their own task, and the version is bumped and audited", async () => {
     const taskId = await makeTask(STATUS.backlog);
-    const response = await asEditorA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.inProgress,
+    const response = await asEditorA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.inProgress,
       expectedRowVersion: 0,
     });
     expect(response.statusCode, response.body).toBe(200);
@@ -321,9 +321,8 @@ describe("409 contracts for task moves (F9)", () => {
 
   it("a reorder inside the same column is not versioned", async () => {
     const taskId = await makeTask(STATUS.inProgress);
-    const response = await asOwnerA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.inProgress,
-      position: 4,
+    const response = await asOwnerA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.inProgress,
       expectedRowVersion: 99,
     });
     expect(response.statusCode, response.body).toBe(200);
@@ -349,8 +348,8 @@ describe("409 contracts for task moves (F9)", () => {
 describe("same-category moves in manager-only categories", () => {
   it("an editor cannot move a task between two custom approved columns; a manager can", async () => {
     const taskId = await makeTask(STATUS.approved);
-    const editorMove = await asEditorA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.approvedAlt,
+    const editorMove = await asEditorA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.approvedAlt,
       expectedRowVersion: 0,
     });
     expect(editorMove.statusCode).toBe(409);
@@ -364,8 +363,8 @@ describe("same-category moves in manager-only categories", () => {
     const [unchanged] = await handle.db.select().from(tasks).where(eq(tasks.id, taskId));
     expect(unchanged).toMatchObject({ statusId: STATUS.approved, rowVersion: 0 });
 
-    const ownerMove = await asOwnerA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.approvedAlt,
+    const ownerMove = await asOwnerA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.approvedAlt,
       expectedRowVersion: 0,
     });
     expect(ownerMove.statusCode, ownerMove.body).toBe(200);
@@ -381,8 +380,8 @@ describe("D6: task moves never create earnings", () => {
       .values({ id: "c-profile-editor", workspaceId: "a", userId: editorId, rateCents: 5000 });
     const taskId = await makeTask(STATUS.inProgress);
 
-    const response = await asOwnerA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.approved,
+    const response = await asOwnerA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.approved,
       expectedRowVersion: 0,
     });
     expect(response.statusCode).toBe(409);
@@ -484,8 +483,8 @@ describe("§5.7 read-only allowlist", () => {
     expect(revoke.statusCode, revoke.body).toBe(200);
     expect(revoke.json()).toMatchObject({ revoked: true, shareLink: { status: "revoked", rowVersion: 1 } });
 
-    const move = await asOwnerA("POST", `/tasks/${taskId}/move`, {
-      statusId: STATUS.inProgress,
+    const move = await asOwnerA("POST", `/tasks/${taskId}/transition`, {
+      toStatusId: STATUS.inProgress,
       expectedRowVersion: 0,
     });
     expect(move.statusCode).toBe(403);

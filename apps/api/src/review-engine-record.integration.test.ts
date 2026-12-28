@@ -195,7 +195,7 @@ describe("what a review command writes for a video", () => {
     const { rowVersion } = await deliverableRow(w.deliverableId);
     await answered(200, as("pm", "POST", `/deliverables/${w.deliverableId}/deliver`, { expectedRowVersion: rowVersion }));
     const task = await one(handle.db.select().from(tasks).where(eq(tasks.id, w.taskId)));
-    const body = { statusId: "status-a-in_progress", expectedRowVersion: task.rowVersion, reason: "One more cut" };
-    expect(await record(w, () => answered(200, as("pm", "POST", `/tasks/${w.taskId}/move`, body)), { request })).toMatchSnapshot();
+    const body = { toStatusId: "status-a-in_progress", expectedRowVersion: task.rowVersion, reason: "One more cut" };
+    expect(await record(w, () => answered(200, as("pm", "POST", `/tasks/${w.taskId}/transition`, body)), { request })).toMatchSnapshot();
   });
 });
