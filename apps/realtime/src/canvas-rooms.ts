@@ -4,7 +4,8 @@
  *
  * Joining asks `authorize`, and so does every send, of each socket, before it is written to:
  * a removal, a lower role, an archived project or a revoked session stops the next message
- * even when nothing told this server of it. A sweep asks the same while the board is still.
+ * even when nothing told this server of it, and so does each list of names. A sweep asks the same
+ * while the board is still.
  * Each node acts on its own sockets only, as for chat events.
  */
 import type { AppAuth } from "@repo/auth";
@@ -25,8 +26,11 @@ interface Watcher {
   readonly role: WorkspaceRole;
 }
 
-/** `gone`: the socket itself is no longer theirs to hold. `refused`: this board is not theirs to see. */
-type Verdict = "ok" | "refused" | "gone";
+/**
+ * `gone`: the socket itself is no longer theirs to hold. `refused`: this board is not theirs to see.
+ * `unknown`: it could not be asked, so nothing is sent and nobody is put out.
+ */
+type Verdict = "ok" | "refused" | "gone" | "unknown";
 
 export interface CanvasRoomsOptions {
   readonly io: Server;
@@ -67,22 +71,40 @@ export function createCanvasRooms(options: CanvasRoomsOptions) {
     return project && project.status !== "archived" ? "ok" : "refused";
   }
 
-  /** One that cannot be asked is not written to. */
   const verdictOf = (socket: Socket, projectId: string) =>
     judge(socket, projectId).catch((error: unknown): Verdict => {
       failed("check who watches a board")(error);
-      return "refused";
+      return "unknown";
     });
 
   /** The sockets of this node in a room. */
   const inRoom = (room: string): Socket[] =>
     [...(io.of("/").adapter.rooms.get(room) ?? [])].flatMap((id) => io.of("/").sockets.get(id) ?? []);
 
-  /** Who is on the board, told to those on it. */
+  /** Sockets leave one by one as the server closes, when the database is going too. */
+  let closed = false;
+
+  /** One list for a room at a time, so that an older one never arrives after a newer. */
+  const announcing = new Map<string, Promise<unknown>>();
+
+  /** Who is on the board, told to those on it, each asked about first as for a change. */
   function announcePresence(workspaceId: string, projectId: string): void {
     const room = canvasRoom(workspaceId, projectId);
-    const people = new Map(inRoom(room).map((socket) => [(socket.data as Watcher).userId, (socket.data as Watcher).userName]));
-    io.local.to(room).emit("canvas:presence", { projectId, people: [...people].map(([userId, name]) => ({ userId, name })) });
+    const announce = async () => {
+      if (closed) return;
+      const allowed = await stillAllowed(inRoom(room).map((socket) => ({ socket, projectId })));
+      const present = allowed.filter((socket) => socket.rooms.has(room));
+      const people = new Map(present.map((socket) => [(socket.data as Watcher).userId, (socket.data as Watcher).userName]));
+      const list = { projectId, people: [...people].map(([userId, name]) => ({ userId, name })) };
+      for (const socket of present) socket.emit("canvas:presence", list);
+    };
+    const turn: Promise<unknown> = (announcing.get(room) ?? Promise.resolve())
+      .then(announce)
+      .catch(failed("say who is on a board"))
+      .finally(() => {
+        if (announcing.get(room) === turn) announcing.delete(room);
+      });
+    announcing.set(room, turn);
   }
 
   async function leave(socket: Socket, projectId: string): Promise<void> {
@@ -91,7 +113,7 @@ export function createCanvasRooms(options: CanvasRoomsOptions) {
     announcePresence(workspaceId, projectId);
   }
 
-  function putOut(socket: Socket, projectId: string, verdict: Exclude<Verdict, "ok">): void {
+  function putOut(socket: Socket, projectId: string, verdict: "refused" | "gone"): void {
     if (verdict === "gone") {
       socket.disconnect(true);
       return;
@@ -115,7 +137,7 @@ export function createCanvasRooms(options: CanvasRoomsOptions) {
         // It may have left or been put out while this was asked.
         if (!socket.rooms.has(canvasRoom((socket.data as Watcher).workspaceId, projectId))) return;
         if (verdict === "ok") allowed.push(socket);
-        else putOut(socket, projectId, verdict);
+        else if (verdict !== "unknown") putOut(socket, projectId, verdict);
       }),
     );
     return allowed;
@@ -131,9 +153,10 @@ export function createCanvasRooms(options: CanvasRoomsOptions) {
     );
 
   async function send({ workspaceId, ...change }: CanvasChangeMessage): Promise<void> {
-    const sockets = inRoom(canvasRoom(workspaceId, change.projectId));
-    for (const socket of await stillAllowed(sockets.map((socket) => ({ socket, projectId: change.projectId })))) {
-      socket.emit("canvas:changed", change);
+    const room = canvasRoom(workspaceId, change.projectId);
+    for (const socket of await stillAllowed(inRoom(room).map((socket) => ({ socket, projectId: change.projectId })))) {
+      // One approved early may have been put out while another was still being asked about.
+      if (socket.rooms.has(room)) socket.emit("canvas:changed", change);
     }
   }
 
@@ -164,32 +187,45 @@ export function createCanvasRooms(options: CanvasRoomsOptions) {
   return {
     subscribed: options.subscriber.subscribe(CANVAS_EVENTS_CHANNEL),
 
-    /** The join and leave of one connection. */
+    /** The join and leave of one connection. Whatever a client sends must not end the process. */
     attach(socket: Socket): void {
       const { workspaceId } = socket.data as Watcher;
-      socket.on("canvas:join", async (projectId: unknown, acknowledge?: (result: { ok: boolean; code?: string }) => void) => {
-        if (typeof projectId !== "string" || !projectId || projectId.length > ID_LENGTH || projectId.includes(":")) {
-          acknowledge?.({ ok: false, code: "FORBIDDEN" });
-          return;
-        }
-        if ((await verdictOf(socket, projectId)) !== "ok") {
-          acknowledge?.({ ok: false, code: "FORBIDDEN" });
-          return;
-        }
+      // In the order sent: a leave must not overtake the join it follows.
+      let turn: Promise<unknown> = Promise.resolve();
+      const inTurn = (work: () => Promise<void>) => {
+        turn = turn.then(work).catch(failed("answer a board request"));
+      };
+
+      async function join(projectId: unknown): Promise<{ ok: boolean; code?: string }> {
+        const refusal = (verdict: Verdict) => ({ ok: false, code: verdict === "unknown" ? "SERVER_ERROR" : "FORBIDDEN" });
+        if (typeof projectId !== "string" || !projectId || projectId.length > ID_LENGTH || projectId.includes(":")) return refusal("refused");
+        const first = await verdictOf(socket, projectId);
+        if (first !== "ok") return refusal(first);
         await socket.join(canvasRoom(workspaceId, projectId));
         // A change between the check and the join found nobody here to put out.
         const verdict = await verdictOf(socket, projectId);
-        if (verdict !== "ok") {
-          acknowledge?.({ ok: false, code: "FORBIDDEN" });
+        if (verdict === "ok") {
+          announcePresence(workspaceId, projectId);
+        } else if (verdict === "unknown") {
+          await leave(socket, projectId);
+        } else {
           putOut(socket, projectId, verdict);
-          return;
         }
-        acknowledge?.({ ok: true });
-        announcePresence(workspaceId, projectId);
-      });
-      socket.on("canvas:leave", (projectId: unknown) => {
-        if (typeof projectId === "string" && socket.rooms.has(canvasRoom(workspaceId, projectId))) void leave(socket, projectId);
-      });
+        return verdict === "ok" ? { ok: true } : refusal(verdict);
+      }
+
+      // The second argument is whatever was sent, not always something to call.
+      socket.on("canvas:join", (projectId: unknown, acknowledge?: unknown) =>
+        inTurn(async () => {
+          const answer = await join(projectId);
+          if (typeof acknowledge === "function") acknowledge(answer);
+        }),
+      );
+      socket.on("canvas:leave", (projectId: unknown) =>
+        inTurn(async () => {
+          if (typeof projectId === "string" && socket.rooms.has(canvasRoom(workspaceId, projectId))) await leave(socket, projectId);
+        }),
+      );
       // `disconnecting` still knows the rooms; they are empty of this socket once it has run.
       socket.on("disconnecting", () => {
         const boards = boardsOf([socket]);
@@ -203,6 +239,7 @@ export function createCanvasRooms(options: CanvasRoomsOptions) {
     },
 
     close(): void {
+      closed = true;
       clearInterval(sweep);
     },
   };

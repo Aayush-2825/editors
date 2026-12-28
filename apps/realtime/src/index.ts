@@ -407,8 +407,10 @@ export function createRealtimeServer(options?: {
       "channel:join",
       async (
         channelId: unknown,
-        acknowledge?: (result: { ok: boolean; code?: string }) => void,
+        sent?: unknown,
       ) => {
+        // Whatever was sent in its place: calling one that is not a function would end the process.
+        const acknowledge = typeof sent === "function" ? (sent as (result: { ok: boolean; code?: string }) => void) : undefined;
         try {
           const channel = await resolveAccessibleChannel(channelId);
           if (!channel) {

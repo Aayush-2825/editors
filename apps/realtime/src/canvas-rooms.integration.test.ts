@@ -188,6 +188,51 @@ describe("who may watch a board", () => {
   });
 });
 
+describe("what a socket may send", () => {
+  it("survives an acknowledgement that is not one, on a board and on a chat channel", async () => {
+    const client = await person("hostile", "client_reviewer");
+    const id = await project();
+    const theirs = await connect(client);
+    // What is passed as the acknowledgement is whatever was sent.
+    theirs.socket.emit("canvas:join", 7, "x");
+    theirs.socket.emit("canvas:join", id, "x");
+    theirs.socket.emit("channel:join", randomUUID(), "x");
+    theirs.socket.emit("canvas:leave", 7);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await theirs.join(id)).toEqual({ ok: false, code: "FORBIDDEN" });
+    await watching(owner, id);
+  });
+
+  it("takes a leave sent while the join is still being asked about", async () => {
+    const editor = await person("hasty", "editor");
+    const id = await project([editor]);
+    const witness = await watching(owner, id);
+    const mine = await connect(editor);
+    const joined = mine.join(id);
+    mine.socket.emit("canvas:leave", id);
+    expect(await joined).toEqual({ ok: true });
+    await sent(id, witness);
+    expect(mine.changes).toEqual([]);
+    expect(witness.presence.at(-1)?.people.map((each) => each.userId)).toEqual([owner.userId]);
+  });
+
+  it("keeps a watcher it could not ask about, and sends them nothing meanwhile", async () => {
+    const editor = await person("unlucky", "editor");
+    const id = await project([editor]);
+    const mine = await watching(editor, id);
+    const { pool } = database.migrator;
+    await pool.query("REVOKE SELECT ON projects FROM app_runtime");
+    try {
+      await announce(changeOf(id));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } finally {
+      await pool.query("GRANT SELECT ON projects TO app_runtime");
+    }
+    expect([mine.changes, mine.closed]).toEqual([[], []]);
+    await sent(id, mine);
+  });
+});
+
 describe("losing the board while watching it", () => {
   it("closes the room at once when the assignment is removed", async () => {
     const editor = await person("removed", "editor");
@@ -211,6 +256,18 @@ describe("losing the board while watching it", () => {
     await sent(id, witness);
     expect(mine.changes).toEqual([]);
     expect(mine.closed).toEqual([{ projectId: id }]);
+  });
+
+  it("names nobody to one who has lost the board, before any sweep", async () => {
+    const editor = await person("signed-out", "editor");
+    const id = await project([editor]);
+    const mine = await watching(editor, id);
+    await eventually(() => expect(mine.presence).toHaveLength(1));
+    await database.migrator.db.delete(sessions).where(eq(sessions.userId, editor.userId));
+    const later = await watching(owner, id);
+    await eventually(() => expect(later.presence.at(-1)?.people.map((each) => each.userId)).toEqual([owner.userId]));
+    await eventually(() => expect(mine.socket.connected).toBe(false));
+    expect(mine.presence).toHaveLength(1);
   });
 
   it.each([
