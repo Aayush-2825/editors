@@ -75,14 +75,24 @@ export interface CardSpec {
 const PICTURED = new Set<CanvasItemKind>(["deliverable", "project_file", "storyboard_frame"]);
 export const cardSize = (kind: CanvasItemKind) => ({ width: 240, height: PICTURED.has(kind) ? 184 : 128 });
 
-/** The place asked for, or the first one under and right of it where no card starts. */
-export function freeSpot(items: readonly { x: number; y: number }[], at: { x: number; y: number }) {
-  let { x, y } = { x: Math.round(at.x), y: Math.round(at.y) };
-  while (items.some((item) => Math.abs(item.x - x) < 24 && Math.abs(item.y - y) < 24)) {
-    x += 32;
-    y += 32;
+type Box = { x: number; y: number; width: number; height: number };
+const GAP = 32;
+/** How far to the right of the place asked for a card is put before a new row is begun. */
+const ROW = 1600;
+
+/** The place asked for, or the next one along, then below, where the card covers no other. */
+export function freeSpot(items: readonly Box[], at: { x: number; y: number }, size: { width: number; height: number }) {
+  const from = { x: Math.round(at.x), y: Math.round(at.y) };
+  let { x, y } = from;
+  for (;;) {
+    const hit = items.find((item) => x < item.x + item.width && item.x < x + size.width && y < item.y + item.height && item.y < y + size.height);
+    if (!hit) return { x, y };
+    x = Math.round(hit.x + hit.width + GAP);
+    if (x - from.x > ROW) {
+      x = from.x;
+      y += size.height + GAP;
+    }
   }
-  return { x, y };
 }
 
 export const DRAG_TYPE = "application/x-canvas-card";

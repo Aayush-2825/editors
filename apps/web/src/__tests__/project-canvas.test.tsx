@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubBoardDom } from "@/components/canvas/__tests__/board-dom";
+import { freeSpot } from "@/components/project-canvas/cards";
 import ProjectCanvas from "@/components/project-canvas/project-canvas";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
@@ -274,5 +275,24 @@ describe("the live room", () => {
     await waitFor(() => expect(mocks.canvas.updateItems).toHaveBeenCalled());
     expect(mocks.canvas.updateItems.mock.calls[0]![1]).toEqual([{ id: "i2", expectedRowVersion: 1, noteText: "Mine" }]);
     expect((screen.getByRole("textbox", { name: "Note text" }) as HTMLTextAreaElement).value).toBe("Mine");
+  });
+});
+
+describe("where a new card goes", () => {
+  const size = { width: 240, height: 184 };
+  const at = (x: number, y: number) => ({ x, y, ...size });
+  const covers = (a: { x: number; y: number }, b: ReturnType<typeof at>) => a.x < b.x + b.width && b.x < a.x + size.width && a.y < b.y + b.height && b.y < a.y + size.height;
+
+  it("is the place asked for when that is clear", () => {
+    expect(freeSpot([at(600, 600)], { x: 10.4, y: 0 }, size)).toEqual({ x: 10, y: 0 });
+  });
+
+  it("covers no other card", () => {
+    const held = [at(0, 0)];
+    for (let i = 0; i < 20; i++) {
+      const spot = freeSpot(held, { x: 40, y: 20 }, size);
+      expect(held.filter((card) => covers(spot, card))).toEqual([]);
+      held.push({ ...spot, ...size });
+    }
   });
 });

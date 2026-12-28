@@ -128,8 +128,8 @@ export function useCanvas(projectId: string) {
       const taken = [...now().items];
       const placed = specs.map((spec) => {
         const size = cardSize(spec.kind);
-        const spot = freeSpot(taken, at);
-        taken.push({ ...spot } as CanvasItemWire);
+        const spot = freeSpot(taken, at, size);
+        taken.push({ ...spot, ...size } as CanvasItemWire);
         return { ...spec, ...spot, ...size };
       });
       const { items: made } = await canvasApi.addItems(projectId, placed, crypto.randomUUID());
