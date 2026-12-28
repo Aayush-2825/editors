@@ -16,7 +16,7 @@ import {
   waitForLockWaits,
 } from "@repo/db/testing";
 import { createFakeStorage } from "@repo/storage/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { as, assign, makeContainer, makeProject, makeRawFile, makeRawFolder, startHierarchyHarnessWith, userIds } from "../test/hierarchy-harness.js";
 import { handle, stopHarness } from "../test/fixtures.js";
 import { inOrder } from "../test/in-order.js";
@@ -58,14 +58,6 @@ describe("restore × purge", () => {
     expect((await rows(id))[0]).toMatchObject({ deletedAt: null });
   });
 
-  it("purge first: the files and the row are gone, and the restore is 404", async () => {
-    const id = await deletedVideo();
-    const taken: string[] = [];
-    const [, restored] = await race(id, () => purge(taken), () => as("pm", "POST", `/videos/assets/${id}/restore`));
-    expect(restored.statusCode, restored.body).toBe(404);
-    expect(taken).toContain(`${id}-v`);
-    expect(await rows(id)).toEqual([]);
-  });
 });
 
 type Table = typeof projects | typeof deliverables | typeof versions | typeof projectFiles | typeof rawFolders | typeof projectContainers;
@@ -121,7 +113,7 @@ const KINDS: Record<string, () => Promise<Item>> = {
   },
 };
 
-const PAST = () => new Date(Date.now() - 1000);
+const PAST = () => new Date(Date.now() - 2 * 3_600_000);
 const LONG_AGO = () => new Date(Date.now() - 31 * 86_400_000);
 const rowOf = async ({ table, id }: Item) => (await handle.db.select().from(table as typeof projects).where(eq((table as typeof projects).id, id)))[0]!;
 
@@ -154,5 +146,90 @@ describe("restore past purge_after", () => {
       client.release();
     }
     expect((await rowOf(item)).deletedAt).not.toBeNull();
+  });
+});
+
+/** The purge stopped inside its storage call, until `open`. */
+function stoppedPurge() {
+  let open!: () => void;
+  let reached!: (media: PurgedMedia) => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const atStorage = new Promise<PurgedMedia>((resolve) => (reached = resolve));
+  const repo = createRepository(handle.db).systemScope("a", "purge race");
+  const done = purgeWorkspace(repo, async (media) => {
+    reached(media);
+    await gate;
+  });
+  return { atStorage, done, open };
+}
+
+async function expired(kind: string) {
+  const item = await KINDS[kind]!();
+  const table = item.table as typeof projects;
+  await handle.db.update(table).set({ deletedAt: LONG_AGO(), purgeAfter: PAST() }).where(eq(table.id, item.id));
+  return item;
+}
+
+describe("restore while the purge is at object storage", () => {
+  const PURGED = Object.keys(KINDS).filter((kind) => kind !== "container");
+  // What earlier tests left due goes first, so that the purge stops at this item's files.
+  beforeEach(async () => {
+    await purgeWorkspace(createRepository(handle.db).systemScope("a", "purge race"), async () => undefined);
+  });
+
+  it.each(PURGED)("holds no lock on a %s, and the restore is 404", async (kind) => {
+    const item = await expired(kind);
+    const purging = stoppedPurge();
+    await purging.atStorage;
+    // NOWAIT: a lock still held answers with an error instead of waiting.
+    const client = await handle.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(`SELECT id FROM ${item.held.name} WHERE id = $1 FOR UPDATE NOWAIT`, [item.held.id]);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+    const response = await item.restore();
+    expect(response.statusCode, response.body).toBe(404);
+    purging.open();
+    expect(await purging.done).toEqual({ purged: 1, failed: 0 });
+    expect(await rowOf(item)).toBeUndefined();
+  });
+
+});
+
+/**
+ * A restore asked for in time and a purge that runs when the thirty days are over,
+ * both waiting for one row, in both orders. The days run out while they wait.
+ */
+describe("restore × purge as the thirty days run out", () => {
+  it.each(["restore", "purge"])("%s first: the restore is 404 and the row goes", async (first) => {
+    const item = await KINDS.video!();
+    const taken: string[] = [];
+    const client = await handle.pool.connect();
+    let response: Awaited<ReturnType<Item["restore"]>>;
+    let result: unknown;
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM deliverables WHERE id = $1 FOR UPDATE", [item.id]);
+      const started: Promise<unknown>[] = [];
+      const start = async (who: string) => {
+        started.push(who === "restore" ? Promise.resolve(item.restore()).then((value) => (response = value)) : purge(taken).then((value) => (result = value)));
+        await waitForLockWaits(handle.pool, started.length);
+      };
+      await start(first);
+      await start(first === "restore" ? "purge" : "restore");
+      await client.query("UPDATE deliverables SET deleted_at = $2, purge_after = $3 WHERE id = $1", [item.id, LONG_AGO(), PAST()]);
+      await client.query("COMMIT");
+      await Promise.all(started);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+    expect(response!.statusCode, response!.body).toBe(404);
+    expect(taken).toContain(`${item.id}-v`);
+    expect(result).toMatchObject({ failed: 0 });
+    expect(await rowOf(item)).toBeUndefined();
   });
 });
