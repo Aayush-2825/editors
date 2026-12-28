@@ -33,7 +33,7 @@ export interface ItemPanelProps {
   item: CanvasItem;
   mayEdit: boolean;
   mayComment: boolean;
-  onSaveNote: (noteText: string) => Promise<"ok" | "stale" | "gone" | undefined>;
+  onSaveNote: (noteText: string, expectedRowVersion: number) => Promise<"ok" | "stale" | "gone" | undefined>;
 }
 
 export function ItemPanel({ projectId, wire, item, mayEdit, mayComment, onSaveNote }: ItemPanelProps) {
@@ -50,29 +50,32 @@ export function ItemPanel({ projectId, wire, item, mayEdit, mayComment, onSaveNo
           </Link>
         ) : null}
       </div>
-      {item.kind === "note" ? <NoteText key={wire.id} saved={wire.noteText ?? ""} mayEdit={mayEdit} onSave={onSaveNote} /> : null}
+      {item.kind === "note" ? <NoteText key={wire.id} saved={wire.noteText ?? ""} rowVersion={wire.rowVersion} mayEdit={mayEdit} onSave={onSaveNote} /> : null}
       <CanvasNotes key={`notes ${wire.id}`} projectId={projectId} itemId={wire.id} mayWrite={mayComment} />
     </div>
   );
 }
 
-function NoteText({ saved, mayEdit, onSave }: { saved: string; mayEdit: boolean; onSave: ItemPanelProps["onSaveNote"] }) {
+function NoteText({ saved, rowVersion, mayEdit, onSave }: { saved: string; rowVersion: number; mayEdit: boolean; onSave: ItemPanelProps["onSaveNote"] }) {
   // What was typed, once something was: a change from elsewhere does not take it away.
-  const [typed, setTyped] = React.useState<string | null>(null);
+  const [typed, setTyped] = React.useState<{ text: string; over: number } | null>(null);
   const [changed, setChanged] = React.useState(false);
   if (!mayEdit) return <p className="whitespace-pre-wrap break-words text-body-sm text-fg-primary">{saved}</p>;
-  const text = typed ?? saved;
+  const text = typed?.text ?? saved;
   return (
     <form
       className="flex flex-col gap-2"
       onSubmit={async (event) => {
         event.preventDefault();
-        const status = await onSave(text);
+        // Over the version it was typed over, so that a change since is not written over unseen.
+        const status = await onSave(text, typed && typed.over >= 0 ? typed.over : rowVersion);
         setChanged(status === "stale");
         if (status === "ok") setTyped(null);
+        // Told of theirs now: saving again puts this over it.
+        if (status === "stale") setTyped({ text, over: -1 });
       }}
     >
-      <Textarea aria-label="Note text" rows={5} maxLength={4000} value={text} onChange={(event) => setTyped(event.target.value)} />
+      <Textarea aria-label="Note text" rows={5} maxLength={4000} value={text} onChange={(event) => setTyped({ text: event.target.value, over: typed && typed.over >= 0 ? typed.over : rowVersion })} />
       {changed ? (
         <p role="alert" className="text-body-sm text-status-attention-fg">
           {NOTE_CHANGED}

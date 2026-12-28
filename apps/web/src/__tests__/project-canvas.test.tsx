@@ -1,7 +1,7 @@
 /** The team's canvas of a project (CANVAS-MODE-PLAN §4, §11, §12). */
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubBoardDom } from "@/components/canvas/__tests__/board-dom";
 import ProjectCanvas from "@/components/project-canvas/project-canvas";
@@ -16,7 +16,9 @@ const mocks = vi.hoisted(() => ({
   resolve: vi.fn(),
   listTasks: vi.fn(),
   push: vi.fn(),
+  socket: null as unknown,
 }));
+vi.mock("@/components/chat/chat-realtime-provider", () => ({ useChatRealtime: () => ({ socket: mocks.socket }) }));
 vi.mock("@/lib/canvas-api", () => ({ canvasApi: mocks.canvas }));
 vi.mock("@/lib/api-client", async (original) => {
   const real = await original<typeof import("@/lib/api-client")>();
@@ -31,9 +33,31 @@ const board = (items: unknown[], actions = ["view", "update", "publish_version",
 });
 const taskView = { available: true, kind: "task", view: { id: "t1", projectId: "p", title: "Grade reel 2", status: { label: "In progress", color: "x" }, assignee: null, dueAt: null } };
 
+type Ack = (error: Error | null, result?: { ok: boolean; code?: string }) => void;
+/** The shared socket, as far as the canvas uses it. `answers` are given to the joins in turn. */
+function fakeSocket(answers: { ok: boolean; code?: string }[] = []) {
+  const listeners = new Map<string, Set<(payload?: unknown) => void>>();
+  const sent: [string, unknown][] = [];
+  const emit = (event: string, payload: unknown, ack?: Ack) => {
+    sent.push([event, payload]);
+    ack?.(null, answers.shift() ?? { ok: true });
+  };
+  return {
+    connected: true,
+    sent,
+    joins: () => sent.filter(([event]) => event === "canvas:join"),
+    emit,
+    timeout: () => ({ emit }),
+    on: (event: string, listener: (payload?: unknown) => void) => void listeners.set(event, (listeners.get(event) ?? new Set()).add(listener)),
+    off: (event: string, listener: (payload?: unknown) => void) => void listeners.get(event)?.delete(listener),
+    receive: (event: string, payload?: unknown) => act(() => listeners.get(event)?.forEach((listener) => listener(payload))),
+  };
+}
+
 beforeAll(() => import("@/components/canvas/canvas-board"));
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.socket = null;
   stubBoardDom({ width: 1440 });
   mocks.canvas.get.mockResolvedValue(board([task(), note]));
   mocks.resolve.mockImplementation(async (refs: unknown[]) => ({ items: refs.map(() => taskView) }));
@@ -166,5 +190,78 @@ describe("changing the canvas", () => {
     expect(within(dialog).getByText("Launch film · version 2")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
     await waitFor(() => expect(mocks.canvas.publish).toHaveBeenCalledWith("p", false, expect.any(String)));
+  });
+});
+
+describe("the live room", () => {
+  const changed = (more: Record<string, unknown> = {}) => ({ projectId: "p", canvasId: "c", itemIds: [], removedIds: [], ...more });
+  const live = (answers?: { ok: boolean; code?: string }[]) => {
+    const socket = fakeSocket(answers);
+    mocks.socket = socket;
+    return socket;
+  };
+
+  it("joins the project's room, names who is there, and leaves with the view", async () => {
+    const socket = live();
+    const view = setUp();
+    await item("Grade reel 2");
+    expect(socket.joins()).toEqual([["canvas:join", "p"]]);
+    socket.receive("canvas:presence", { projectId: "other", people: [{ userId: "x", name: "Nobody here" }] });
+    socket.receive("canvas:presence", { projectId: "p", people: [{ userId: "u1", name: "Priya" }, { userId: "u2", name: "Dana" }] });
+    expect(screen.getByText("On this canvas: Priya, Dana")).toBeTruthy();
+    expect(screen.queryByText(/Nobody here/)).toBeNull();
+    view.unmount();
+    expect(socket.sent.at(-1)).toEqual(["canvas:leave", "p"]);
+  });
+
+  it("takes a removed card away at once and reads the board again for the rest", async () => {
+    const socket = live();
+    setUp();
+    await item("Keep the pause");
+    mocks.canvas.get.mockClear();
+    mocks.canvas.get.mockResolvedValue(board([task({ x: 640, rowVersion: 2 })]));
+    socket.receive("canvas:changed", changed({ projectId: "other", removedIds: ["i1"] }));
+    expect(mocks.canvas.get).not.toHaveBeenCalled();
+    socket.receive("canvas:changed", changed({ itemIds: ["i1"], removedIds: ["i2"] }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: /Keep the pause/ })).toBeNull());
+    await waitFor(async () => expect((await item("Grade reel 2")).style.transform).toContain("640px"));
+  });
+
+  it("asks to join again when the server could not tell, and not when it refused", async () => {
+    const socket = live([{ ok: false, code: "SERVER_ERROR" }, { ok: true }]);
+    setUp();
+    await item("Grade reel 2");
+    await waitFor(() => expect(socket.joins()).toHaveLength(2), { timeout: 3000 });
+    cleanup();
+    const refused = live([{ ok: false, code: "FORBIDDEN" }]);
+    setUp();
+    await item("Grade reel 2");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(refused.joins()).toHaveLength(1);
+  });
+
+  it("joins again after a lost connection", async () => {
+    const socket = live();
+    setUp();
+    await item("Grade reel 2");
+    socket.receive("disconnect");
+    socket.receive("connect");
+    expect(socket.joins()).toHaveLength(2);
+  });
+
+  it("does not write over a note that changed while it was being typed", async () => {
+    const socket = live();
+    mocks.canvas.updateItems.mockResolvedValue({ items: [{ id: "i2", status: "stale", item: { ...note, noteText: "Theirs", rowVersion: 4 } }] });
+    setUp();
+    (await item("Keep the pause")).focus();
+    press("Enter");
+    fireEvent.change(await screen.findByRole("textbox", { name: "Note text" }), { target: { value: "Mine" } });
+    mocks.canvas.get.mockResolvedValue(board([task(), { ...note, noteText: "Theirs", rowVersion: 4 }]));
+    socket.receive("canvas:changed", changed({ itemIds: ["i2"] }));
+    await item("Theirs");
+    fireEvent.click(screen.getByRole("button", { name: "Save note" }));
+    await waitFor(() => expect(mocks.canvas.updateItems).toHaveBeenCalled());
+    expect(mocks.canvas.updateItems.mock.calls[0]![1]).toEqual([{ id: "i2", expectedRowVersion: 1, noteText: "Mine" }]);
+    expect((screen.getByRole("textbox", { name: "Note text" }) as HTMLTextAreaElement).value).toBe("Mine");
   });
 });

@@ -83,6 +83,21 @@ export function useCanvas(projectId: string) {
     return next;
   }
 
+  /**
+   * What someone else changed: the removed go at once, and the rest is read again, after the
+   * changes still on their way so that none of them is undone on the screen. A burst reads once.
+   */
+  const reading = React.useRef(false);
+  const sync = (removedIds: readonly string[]) => {
+    if (removedIds.length) drop(new Set(removedIds));
+    if (reading.current) return;
+    reading.current = true;
+    queue.current = queue.current.then(() => {
+      reading.current = false;
+      return client.refetchQueries({ queryKey: key, exact: true });
+    });
+  };
+
   async function sendMoves(moves: readonly CanvasMove[]) {
     const held = new Map(now().items.map((item) => [item.id, item]));
     const asked = moves.map((move) => ({ ...move, id: current(move.id) })).filter((move) => held.has(move.id));
@@ -158,11 +173,10 @@ export function useCanvas(projectId: string) {
     }, "The arrow could not be drawn.");
 
   /** `stale`: someone else changed it, and the card now holds theirs. */
-  const saveNote = (id: string, noteText: string) =>
+  const saveNote = (id: string, noteText: string, expectedRowVersion: number) =>
     run(async () => {
-      const item = now().items.find((one) => one.id === id);
-      if (!item) return "gone" as const;
-      const { items: results } = await canvasApi.updateItems(projectId, [{ id, expectedRowVersion: item.rowVersion, noteText }]);
+      if (!now().items.some((one) => one.id === id)) return "gone" as const;
+      const { items: results } = await canvasApi.updateItems(projectId, [{ id, expectedRowVersion, noteText }]);
       const result = results[0]!;
       if (result.status === "gone") drop(new Set([id]));
       else put([result.item]);
@@ -176,5 +190,5 @@ export function useCanvas(projectId: string) {
       await step?.();
     }, "That could not be undone.");
 
-  return { board, resolved, items, edges, move, add, remove, connect, saveNote, undo, canUndo: steps > 0 };
+  return { board, resolved, items, edges, sync, move, add, remove, connect, saveNote, undo, canUndo: steps > 0 };
 }

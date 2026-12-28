@@ -25,6 +25,7 @@ import { DRAG_TYPE, readDragged, refKey, toReference } from "./cards";
 import { CanvasNotes, ItemPanel } from "./item-panel";
 import { PublishDialog } from "./publish-dialog";
 import { useCanvas } from "./use-canvas";
+import { useCanvasRoom } from "./use-canvas-room";
 
 const FULL = "This canvas holds 2,000 cards, which is the most. Remove some to add more.";
 type Panel = { name: "add" } | { name: "comments" } | { name: "item"; id: string };
@@ -46,6 +47,7 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
   const [panel, setPanel] = React.useState<Panel | null>(null);
   const [publishing, setPublishing] = React.useState(false);
   const centre = React.useRef<() => { x: number; y: number }>(null);
+  const people = useCanvasRoom(projectId, canvas.sync);
   const { board, items, edges } = canvas;
 
   if (board.error && !board.data) return <ErrorState flat message={errorCopy(board.error, "Could not load the canvas.")} onRetry={() => void board.refetch()} />;
@@ -99,7 +101,7 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
         item={shown}
         mayEdit={mayEdit}
         mayComment={actions.has("comment_internal")}
-        onSaveNote={(text) => canvas.saveNote(open.id, text)}
+        onSaveNote={(text, over) => canvas.saveNote(open.id, text, over)}
       />
     ) : (
       <p className="text-body-sm text-fg-muted">This card is not on the canvas any more.</p>
@@ -136,6 +138,7 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex min-w-0 flex-col" style={{ height: "75dvh", minHeight: 480 }}>
+      {people.length > 0 ? <p className="px-4 py-1 text-caption text-fg-muted">{`On this canvas: ${people.map((person) => person.name).join(", ")}`}</p> : null}
       {full ? <p className="px-4 py-1 text-body-sm text-status-attention-fg">{full}</p> : null}
       {publication ? (
         <p className="px-4 py-1 text-caption text-fg-muted">{`Published to the client ${new Date(publication.publishedAt).toLocaleDateString([], { dateStyle: "medium" })}.`}</p>
