@@ -75,7 +75,7 @@ beforeAll(async () => {
   ]);
   await db.insert(channels).values([
     { id: ids.team, workspaceId: ids.workspace, kind: "project", name: "cutting", projectId: ids.project },
-    { id: ids.client, workspaceId: ids.workspace, kind: "client", name: "with-client", projectId: ids.project },
+    { id: ids.client, workspaceId: ids.workspace, kind: "client", name: "with-client", projectId: ids.project, clientId: ids.company },
     { id: ids.all, workspaceId: ids.workspace, kind: "workspace", name: "everyone" },
   ]);
   auth = createAuth({
@@ -103,7 +103,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   for (const dispose of disposables.splice(0)) dispose();
-  await database.migrator.db.update(projects).set({ status: "active" }).where(eq(projects.id, ids.project));
+  await database.migrator.db.update(projects).set({ status: "active", clientId: ids.company }).where(eq(projects.id, ids.project));
 });
 afterAll(async () => {
   await server?.close();
@@ -269,6 +269,31 @@ describe("a chat notice", () => {
     await until(() => theirs.of("notification:new").length === 1, "the client's notice");
     expect(JSON.stringify(theirs.frames)).not.toContain("words of");
     expect(theirs.of("notification:new")[0]).toMatchObject({ type: "mention", linkUrl: `/chat?channelId=${ids.client}` });
+  });
+});
+
+describe("a project moved to another company", () => {
+  it("sends the other company nothing of the first one's channel", async () => {
+    const db = database.migrator.db;
+    const company = randomUUID();
+    await db.insert(clients).values({ id: company, workspaceId: ids.workspace, name: "Beta" });
+    const theirs = await join("client_reviewer", "client");
+    await db.update(workspaceMembers).set({ clientId: company }).where(eq(workspaceMembers.id, theirs.memberId));
+    const first = await inRoom(client, ids.client);
+    const witness = await inRoom(owner, ids.client);
+    await db.update(projects).set({ clientId: company }).where(eq(projects.id, ids.project));
+    await db.insert(clientProjectAccess).values({ id: randomUUID(), workspaceId: ids.workspace, clientId: company, memberId: theirs.memberId, projectId: ids.project });
+    const second = await open(theirs);
+    expect(await second.join(ids.client)).toMatchObject({ ok: false });
+    const messageId = await delivered(ids.client, witness);
+    await redis.publish(
+      NOTIFICATIONS_CHANNEL,
+      JSON.stringify({ workspaceId: ids.workspace, userId: theirs.userId, channelId: ids.client, notification: { id: randomUUID(), type: "mention", title: "t", body: "b", linkUrl: null, isRead: false, createdAt: new Date().toISOString() } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(second.of("chat:event")).toEqual([]);
+    expect(second.of("notification:new")).toEqual([]);
+    expect(got(first, messageId)).toBe(false);
   });
 });
 

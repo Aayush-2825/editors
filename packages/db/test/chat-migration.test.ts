@@ -34,7 +34,8 @@ async function at0030(label: string): Promise<TestDatabase> {
   await database.migrator.pool.query(`
     INSERT INTO workspaces (id, name, slug) VALUES ('w', 'W', 'chat-ws');
     INSERT INTO users (id, name, email, email_verified) VALUES ('u1', 'A', 'a@x.test', true), ('u2', 'B', 'b@x.test', true);
-    INSERT INTO projects (id, workspace_id, name) VALUES ('p', 'w', 'P')`);
+    INSERT INTO clients (id, workspace_id, name) VALUES ('co', 'w', 'Co');
+    INSERT INTO projects (id, workspace_id, name, client_id) VALUES ('p', 'w', 'P', NULL), ('pc', 'w', 'Theirs', 'co')`);
   return database;
 }
 
@@ -58,7 +59,8 @@ describe("0031 over an older chat", () => {
         ('cut', 'w', 'project', 'p', 'p', '2026-01-01'),
         ('mixed', 'w', 'workspace', 'm', 'p', '2026-01-01'),
         ('dm-old', 'w', 'dm', 'd', NULL, '2026-01-01'),
-        ('dm-new', 'w', 'dm', 'd', NULL, '2026-01-02');
+        ('dm-new', 'w', 'dm', 'd', NULL, '2026-01-02'),
+        ('portal', 'w', 'client', 'c', 'pc', '2026-01-01');
       INSERT INTO channel_members (id, workspace_id, channel_id, user_id, last_read_at) VALUES
         ('m1', 'w', 'dm-old', 'u1', '2026-01-02T00:00:00Z'), ('m2', 'w', 'dm-old', 'u2', NULL),
         ('m3', 'w', 'dm-new', 'u1', NULL), ('m4', 'w', 'dm-new', 'u2', NULL);
@@ -108,6 +110,10 @@ describe("0031 over an older chat", () => {
     expect(await rows(`SELECT kind, project_id FROM channels WHERE id = 'mixed'`)).toEqual([{ kind: "project", project_id: "p" }]);
   });
 
+  it("gives a client channel the company its project is of, and no other channel one", async () => {
+    expect(await rows(`SELECT id, client_id FROM channels WHERE client_id IS NOT NULL OR kind = 'client'`)).toEqual([{ id: "portal", client_id: "co" }]);
+  });
+
   it("takes a new message in every channel, from a writer that knows no seq", async () => {
     for (const channel of ["general", "cut", "mixed", "dm-old", "dm-new"]) {
       await database.runtime.pool.query(
@@ -129,6 +135,8 @@ describe("0031 on a channel it cannot place", () => {
   it.each([
     ["a project channel without a project", "('bad', 'w', 'project', 'p', NULL)"],
     ["a direct message with a project", "('bad', 'w', 'dm', 'd', 'p')"],
+    ["a client channel without a project", "('bad', 'w', 'client', 'c', NULL)"],
+    ["a client channel of a project with no company", "('bad', 'w', 'client', 'c', 'p')"],
   ])("stops before changing anything, and names %s", async (_label, row) => {
     const database = await at0030("chat_refused");
     await database.migrator.pool.query(`INSERT INTO channels (id, workspace_id, kind, name, project_id) VALUES ${row}`);

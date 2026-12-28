@@ -227,10 +227,13 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
     app.post("/api/v1/workspace/channels", { schema: { body: createChannelSchema } }, async (request, reply) => {
       const { repo, userId } = await requireWorkspaceAuthz(deps, request, "manage_channels");
       const body = request.body;
+      // A client channel is the company's that the project is of now.
+      let company: string | null = null;
       if (body.projectId) {
         const [project] = await repo.select({ id: projects.id, clientId: projects.clientId, deletedAt: projects.deletedAt }).from(projects).where(eq(projects.id, body.projectId)).limit(1);
         if (!project || project.deletedAt) throw new ApiHttpError(404, "PROJECT_NOT_FOUND", "Project not found.");
         if (body.kind === "client" && !project.clientId) throw new ApiHttpError(422, "PROJECT_HAS_NO_CLIENT", "This project has no client to talk to.");
+        if (body.kind === "client") company = project.clientId;
       }
       const [created] = await repo
         .insert(channels)
@@ -240,20 +243,21 @@ export function createChatRoutes(deps: ChatRoutesDeps): FastifyPluginAsyncZod {
           name: body.name,
           description: body.description ?? null,
           projectId: body.projectId ?? null,
+          clientId: company,
           createdById: userId,
-          // One channel per project is the client's.
+          // One channel per project and company is the client's.
           isDefault: body.kind === "client",
         })
         .onConflictDoNothing()
         .returning();
       if (!created) {
-        // An archived one holds the project's only place: making it again opens it, history and all.
+        // An archived one holds that company's only place: making it again opens it, history and all.
         const [reopened] =
           body.kind === "client"
             ? await repo
                 .update(channels)
                 .set({ isArchived: false, updatedAt: new Date() })
-                .where(and(eq(channels.projectId, body.projectId!), eq(channels.kind, "client"), eq(channels.isDefault, true), eq(channels.isArchived, true)))
+                .where(and(eq(channels.projectId, body.projectId!), eq(channels.kind, "client"), eq(channels.clientId, company!), eq(channels.isDefault, true), eq(channels.isArchived, true)))
                 .returning()
             : [];
         if (reopened) return reply.status(200).send({ channel: channelWire(reopened) });

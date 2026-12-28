@@ -2012,6 +2012,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by_id": {
           "name": "created_by_id",
           "type": "text",
@@ -2116,6 +2122,12 @@
               "expression": "kind",
               "isExpression": false,
               "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "coalesce(\"client_id\", '')",
+              "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],
@@ -2222,6 +2234,21 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "channels_ws_client_fk": {
+          "name": "channels_ws_client_fk",
+          "tableFrom": "channels",
+          "tableTo": "clients",
+          "columnsFrom": [
+            "workspace_id",
+            "client_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2244,6 +2271,10 @@
         "channels_project_check": {
           "name": "channels_project_check",
           "value": "(\"channels\".\"kind\" IN ('project', 'client')) = (\"channels\".\"project_id\" IS NOT NULL)"
+        },
+        "channels_client_check": {
+          "name": "channels_client_check",
+          "value": "(\"channels\".\"kind\" = 'client') = (\"channels\".\"client_id\" IS NOT NULL)"
         },
         "channels_dm_key_check": {
           "name": "channels_dm_key_check",

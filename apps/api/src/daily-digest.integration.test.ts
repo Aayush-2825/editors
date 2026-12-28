@@ -3,7 +3,7 @@
  * once a day, with only what they may see, and nothing when there is nothing.
  */
 import { digestDue, runDailyDigests, type Digest } from "@repo/events/consumers";
-import { comments, eq, generateId, notificationPreferences, notifications, scriptMembers, tasks, versions, workspaces } from "@repo/db/testing";
+import { comments, eq, generateId, notificationPreferences, notifications, scriptMembers, tasks, users, versions, workspaces } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { runInbox } from "../test/consume.js";
 import { handle } from "../test/fixtures.js";
@@ -195,6 +195,24 @@ describe("what it says", () => {
     await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, set.versionId));
     await again("client");
     expect(textsOf(await digests(), "client")).not.toContain("pm replied: Seen it");
+  });
+
+  it("names who replied without their address, where the name is one", async () => {
+    const set = await world();
+    const path = `/videos/versions/${set.versionId}/comments`;
+    const mine = json(await as("client", "POST", path, { frame: null, body: "Question" })).comment.id as string;
+    const answered = await as("pm", "POST", path, { frame: null, body: "On it", parentId: mine });
+    expect(answered.statusCode, answered.body).toBe(201);
+    await handle.db.update(comments).set({ createdAt: at("2027-01-04T08:00:00Z") }).where(eq(comments.versionId, set.versionId));
+    await prefs("client", { emailDailyDigest: true });
+    await handle.db.update(users).set({ name: "pm.private@starship.test" }).where(eq(users.id, ids.pm!));
+    try {
+      const texts = textsOf(await digests(), "client");
+      expect(texts).toContain("pm.private replied: On it");
+      expect(texts.join("\n")).not.toContain("@starship.test");
+    } finally {
+      await handle.db.update(users).set({ name: "pm" }).where(eq(users.id, ids.pm!));
+    }
   });
 
   it("creates a client's preferences with the digest off, and refuses a zone that is none", async () => {

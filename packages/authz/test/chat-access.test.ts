@@ -49,6 +49,8 @@ const EXPECTED: Record<string, string[]> = {
   "ch-client-other": MANAGERS,
   // The client's own company's project, with no grant to this contact: the company is not enough.
   "ch-client-ungranted": MANAGERS,
+  // Made for another company: closed to this contact though the project is theirs. The team of p-1 keeps it.
+  "ch-client-moved": [...MANAGERS, IDS.editor, IDS.scriptwriter],
   // A deleted project's channels are nobody's.
   "ch-p-gone": [],
   "ch-client-gone": [],
@@ -80,7 +82,7 @@ beforeAll(async () => {
   await seed.insert(tasks).values({ id: "t-chat", projectId: "p-2", statusId: status!.id, assigneeId: IDS.otherEditor, title: "Cut" });
 
   const channel = (id: string, kind: "workspace" | "project" | "client" | "dm", projectId: string | null = null, extra: object = {}) =>
-    ({ id, kind, projectId, name: id, ...extra });
+    ({ id, kind, projectId, name: id, ...(kind === "client" ? { clientId: "c-1" } : {}), ...extra });
   await seed.insert(channels).values([
     channel("ch-workspace", "workspace"),
     channel("ch-archived", "workspace", null, { isArchived: true }),
@@ -91,6 +93,7 @@ beforeAll(async () => {
     channel("ch-p-old", "project", "p-old"),
     channel("ch-client-other", "client", "p-other"),
     channel("ch-client-ungranted", "client", "p-ungranted"),
+    channel("ch-client-moved", "client", "p-1", { clientId: "c-2" }),
     channel("ch-p-gone", "project", "p-gone"),
     channel("ch-client-gone", "client", "p-gone"),
     channel("ch-dm", "dm"),

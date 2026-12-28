@@ -1,13 +1,15 @@
 -- Raw SQL: preflight, before anything changes. A channel that fits no kind would fail every later
 -- write of its row, the trigger's included. A workspace channel with a project is narrowed below, as
--- nobody gains by that; a project channel without one, and a direct message with one, need a person.
+-- nobody gains by that. The rest need a person: a project channel without a project, a direct message
+-- with one, and a client channel with no company to belong to.
 DO $$
 DECLARE found int; named text;
 BEGIN
-  SELECT count(*), string_agg("id", ', ' ORDER BY "id") INTO found, named FROM "channels"
-    WHERE ("kind" = 'project' AND "project_id" IS NULL) OR ("kind" = 'dm' AND "project_id" IS NOT NULL);
+  SELECT count(*), string_agg(c."id", ', ' ORDER BY c."id") INTO found, named FROM "channels" c
+    WHERE (c."kind" = 'project' AND c."project_id" IS NULL) OR (c."kind" = 'dm' AND c."project_id" IS NOT NULL)
+      OR (c."kind" = 'client' AND NOT EXISTS (SELECT 1 FROM "projects" p WHERE p."workspace_id" = c."workspace_id" AND p."id" = c."project_id" AND p."client_id" IS NOT NULL));
   IF found > 0 THEN
-    RAISE EXCEPTION '0031 preflight: % channel(s) of kind project without a project, or dm with one: %', found, named;
+    RAISE EXCEPTION '0031 preflight: % channel(s) that fit no kind (project without a project, dm with one, client without a company): %', found, named;
   END IF;
 END $$;--> statement-breakpoint
 UPDATE "channels" SET "kind" = 'project' WHERE "kind" = 'workspace' AND "project_id" IS NOT NULL;--> statement-breakpoint
@@ -52,6 +54,7 @@ ALTER TABLE "channel_members" ADD COLUMN "left_at" timestamp with time zone;--> 
 ALTER TABLE "channels" ADD COLUMN "last_seq" bigint DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "channels" ADD COLUMN "is_default" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "channels" ADD COLUMN "dm_key" text;--> statement-breakpoint
+ALTER TABLE "channels" ADD COLUMN "client_id" text;--> statement-breakpoint
 ALTER TABLE "channels" ADD COLUMN "permission_epoch" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "channels" ADD COLUMN "row_version" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "channels" ADD COLUMN "event_seq" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
@@ -63,6 +66,7 @@ UPDATE "messages" AS m SET "seq" = n.seq
 ALTER TABLE "messages" ADD COLUMN "client_message_id" text;--> statement-breakpoint
 ALTER TABLE "messages" ADD COLUMN "body_json" jsonb;--> statement-breakpoint
 ALTER TABLE "messages" ADD COLUMN "search" "tsvector" GENERATED ALWAYS AS (to_tsvector('simple', body)) STORED;--> statement-breakpoint
+ALTER TABLE "channels" ADD CONSTRAINT "channels_ws_client_fk" FOREIGN KEY ("workspace_id","client_id") REFERENCES "public"."clients"("workspace_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "message_mentions" ADD CONSTRAINT "message_mentions_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "message_mentions" ADD CONSTRAINT "message_mentions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "message_mentions" ADD CONSTRAINT "message_mentions_ws_message_fk" FOREIGN KEY ("workspace_id","message_id") REFERENCES "public"."messages"("workspace_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -78,7 +82,7 @@ ALTER TABLE "message_references" ADD CONSTRAINT "message_references_ws_frame_fk"
 CREATE INDEX "message_mentions_ws_user_created_idx" ON "message_mentions" USING btree ("workspace_id","user_id","created_at");--> statement-breakpoint
 CREATE INDEX "channel_members_ws_user_idx" ON "channel_members" USING btree ("workspace_id","user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "channels_ws_dm_key_uidx" ON "channels" USING btree ("workspace_id","dm_key") WHERE "channels"."dm_key" IS NOT NULL;--> statement-breakpoint
-CREATE UNIQUE INDEX "channels_default_uidx" ON "channels" USING btree ("workspace_id","project_id","kind") WHERE "channels"."is_default";--> statement-breakpoint
+CREATE UNIQUE INDEX "channels_default_uidx" ON "channels" USING btree ("workspace_id","project_id","kind",coalesce("client_id", '')) WHERE "channels"."is_default";--> statement-breakpoint
 CREATE INDEX "messages_search_idx" ON "messages" USING gin ("search");--> statement-breakpoint
 CREATE INDEX "messages_ws_thread_idx" ON "messages" USING btree ("workspace_id","channel_id","thread_parent_id") WHERE "messages"."thread_parent_id" IS NOT NULL;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_channel_seq_key" UNIQUE("channel_id","seq");--> statement-breakpoint
@@ -88,6 +92,9 @@ ALTER TABLE "channels" ADD CONSTRAINT "channels_kind_check" CHECK ("channels"."k
 ALTER TABLE "channels" ADD CONSTRAINT "channels_dm_key_check" CHECK ("channels"."dm_key" IS NULL OR "channels"."kind" = 'dm');--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_client_message_id_check" CHECK (char_length("messages"."client_message_id") BETWEEN 1 AND 100);--> statement-breakpoint
 -- Raw SQL from here: what drizzle-kit cannot write.
+-- A client channel written before this belongs to the company its project is of now.
+UPDATE "channels" AS c SET "client_id" = p."client_id" FROM "projects" AS p
+  WHERE c."kind" = 'client' AND p."workspace_id" = c."workspace_id" AND p."id" = c."project_id";--> statement-breakpoint
 UPDATE "channels" AS c SET "last_seq" = n.seq FROM (SELECT "channel_id", max("seq") AS seq FROM "messages" GROUP BY "channel_id") AS n WHERE c."id" = n."channel_id";--> statement-breakpoint
 UPDATE "channel_members" AS cm SET "last_read_seq" = coalesce((SELECT max(m."seq") FROM "messages" m WHERE m."channel_id" = cm."channel_id" AND m."created_at" <= cm."last_read_at"), 0)
   WHERE cm."last_read_at" IS NOT NULL;--> statement-breakpoint
@@ -108,6 +115,7 @@ UPDATE "messages" AS m SET "body" = m."body" || E'\n' || t.titles FROM (
 UPDATE "messages" SET "body_json" = jsonb_build_object('type', 'doc', 'content', jsonb_build_array(jsonb_build_object('type', 'paragraph', 'content', jsonb_build_array(jsonb_build_object('type', 'text', 'text', "body")))))
   WHERE "body_json" IS NULL AND "body" <> '';--> statement-breakpoint
 -- Added after every backfill above. NOT VALID: old rows are not read again, new writes are checked.
+ALTER TABLE "channels" ADD CONSTRAINT "channels_client_check" CHECK (("channels"."kind" = 'client') = ("channels"."client_id" IS NOT NULL)) NOT VALID;--> statement-breakpoint
 ALTER TABLE "channels" ADD CONSTRAINT "channels_project_check" CHECK (("channels"."kind" IN ('project', 'client')) = ("channels"."project_id" IS NOT NULL)) NOT VALID;--> statement-breakpoint
 ALTER TABLE "message_reactions" ADD CONSTRAINT "message_reactions_emoji_check" CHECK ("message_reactions"."emoji" IN ('👍', '❤️', '🔥', '🎬', '✅', '👀')) NOT VALID;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_body_check" CHECK (char_length("messages"."body") <= 4000) NOT VALID;--> statement-breakpoint

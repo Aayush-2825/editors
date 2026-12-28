@@ -209,6 +209,8 @@ export interface ChannelFacts {
   readonly kind: ChannelKind;
   /** Set for project and client channels; a channel of a deleted project is not loaded. */
   readonly projectId: string | null;
+  /** The company a client channel was made for. */
+  readonly clientId: string | null;
   readonly isArchived: boolean;
   /** Its history is read; nothing is added. */
   readonly projectArchived: boolean;

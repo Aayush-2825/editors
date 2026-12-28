@@ -24,10 +24,11 @@ export function channelVisibleTo(userId: SQL | string, role: SQL): SQL {
   const assigned = sql`EXISTS (SELECT 1 FROM ${projectMemberAssignments} JOIN ${workspaceMembers} AS holder ON holder.id = ${projectMemberAssignments.memberId} AND holder.workspace_id = ${projectMemberAssignments.workspaceId}
     WHERE ${projectMemberAssignments.workspaceId} = ${ws} AND ${projectMemberAssignments.projectId} = ${project} AND holder.user_id = ${userId})`;
   const tasked = sql`EXISTS (SELECT 1 FROM ${tasks} WHERE ${tasks.workspaceId} = ${ws} AND ${tasks.projectId} = ${project} AND ${tasks.assigneeId} = ${userId})`;
-  // A grant counts only while the project is still of the client's own company.
+  // A grant counts only while the project is still of the client's own company, and a client
+  // channel is read only by the company it was made for, wherever its project has moved since.
   const granted = sql`EXISTS (SELECT 1 FROM ${clientProjectAccess} JOIN ${workspaceMembers} AS holder ON holder.id = ${clientProjectAccess.memberId} AND holder.workspace_id = ${clientProjectAccess.workspaceId}
     JOIN ${projects} ON ${projects.id} = ${clientProjectAccess.projectId} AND ${projects.workspaceId} = ${clientProjectAccess.workspaceId}
-    WHERE ${clientProjectAccess.workspaceId} = ${ws} AND ${clientProjectAccess.projectId} = ${project} AND holder.user_id = ${userId} AND ${projects.clientId} = holder.client_id)`;
+    WHERE ${clientProjectAccess.workspaceId} = ${ws} AND ${clientProjectAccess.projectId} = ${project} AND holder.user_id = ${userId} AND ${projects.clientId} = holder.client_id AND ${channels.clientId} = holder.client_id)`;
   const inDm = sql`EXISTS (SELECT 1 FROM ${channelMembers} WHERE ${channelMembers.workspaceId} = ${ws} AND ${channelMembers.channelId} = ${channels.id} AND ${channelMembers.userId} = ${userId} AND ${channelMembers.leftAt} IS NULL)`;
   const manager = sql`${role} IN ('agency_owner', 'project_manager')`;
   const scoped = sql`${role} IN ('editor', 'scriptwriter')`;

@@ -167,10 +167,11 @@ function taskScoped(ctx: PolicyContext, target: Target): boolean {
 function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target): Decision {
   const kind = target.ref.kind;
   if (target.raw) return deny("not_found");
-  // Client Chat alone, of a project granted to them and of their own company. Nothing else exists for them.
+  // Client Chat alone, made for their own company, of a project granted to them and still of that
+  // company. Nothing else exists for them.
   if (target.channel) {
     const { project } = target;
-    const theirs = target.channel.kind === "client" && project !== undefined && project.clientId === actor.clientId;
+    const theirs = target.channel.kind === "client" && target.channel.clientId === actor.clientId && project !== undefined && project.clientId === actor.clientId;
     return theirs && (ctx.memberProjectIds?.has(project.id) ?? false) ? ALLOW : deny("not_found");
   }
   if (kind === "task" || kind === "payout_request" || kind === "share_link" || kind === "member") {
