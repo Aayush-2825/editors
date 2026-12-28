@@ -17,6 +17,7 @@ import { CLIENT_REVIEW_STATUS, WAITING_FOR_YOU } from "@/lib/review-status";
 import { useCopy } from "@/lib/use-copy";
 import { useGuestShare } from "@/lib/use-guest-share";
 import { GuestDecide } from "./guest-decide";
+import { GuestScript } from "./guest-script";
 import { EntryDialog, PasscodeEntry } from "./guest-entry";
 
 /** The page of a share link: watched without an account, and a name only to write or decide. */
@@ -27,6 +28,7 @@ export function GuestReview() {
   const [entering, setEntering] = React.useState(false);
 
   if (share.requiresPasscode) return <PasscodeEntry />;
+  if (share.scope === "script") return <GuestScript />;
 
   const version =
     share.versions.find(({ id }) => id === chosenId) ??

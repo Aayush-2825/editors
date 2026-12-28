@@ -8,6 +8,7 @@ import * as React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 interface FakeProvider {
   configuration: {
@@ -44,6 +45,12 @@ vi.mock("@hocuspocus/provider", () => ({
     }
   },
 }));
+
+const resolveReferences = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/api-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api-client")>();
+  return { ...actual, api: { ...actual.api, resolveReferences } };
+});
 
 import { ScriptBlockNoteEditor } from "@/components/scripts/script-blocknote-editor";
 
@@ -97,6 +104,8 @@ const open = (props: Partial<React.ComponentProps<typeof ScriptBlockNoteEditor>>
         {...props}
       />
     </React.StrictMode>,
+    // A card in the text asks the server what it points to.
+    { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> },
   );
 /** Tiptap puts its editor on the element it renders. */
 const surface = (container: HTMLElement) =>
@@ -294,5 +303,57 @@ describe("ScriptBlockNoteEditor", () => {
     await settle();
     act(() => live()[0]!.configuration.onAuthenticationFailed?.({ reason: "FORBIDDEN" }));
     expect(screen.getByRole("status").textContent).toBe("This script could not be opened. Reload the page to try again.");
+  });
+});
+
+describe("a card that the script already holds when it opens", () => {
+  it("is asked for and shown, with nothing typed", async () => {
+    resolveReferences.mockResolvedValue({ items: [{ kind: "deliverable", id: "d1", available: false }] });
+    const held = new Y.Doc();
+    Y.applyUpdate(held, bytes(FILLED));
+    const group = held.getXmlFragment("document-store").get(0) as Y.XmlElement;
+    const container = new Y.XmlElement("blockContainer");
+    container.setAttribute("id", "card-1");
+    const card = new Y.XmlElement("videoEmbed");
+    card.setAttribute("deliverableId", "d1");
+    container.insert(0, [card]);
+    group.insert(group.length, [container]);
+
+    open();
+    await settle();
+    const provider = live()[0]!;
+    act(() => {
+      Y.applyUpdate(provider.configuration.document, Y.encodeStateAsUpdate(held));
+      provider.configuration.onSynced?.();
+    });
+    await settle();
+    expect(await screen.findByText("Not available")).toBeTruthy();
+    expect(resolveReferences).toHaveBeenCalledWith([{ kind: "deliverable", id: "d1" }], expect.anything());
+  });
+});
+
+describe("a link somebody else wrote into a script", () => {
+  it.each(["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "ftp://files.test/a", "tel:123", "/settings"])("is neither followed nor opened: %s", async (href) => {
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    const { container } = open({ editable: false });
+    await sync(live()[0]!, FILLED);
+    await write(container, "x");
+    await act(async () => {
+      (surface(container) as unknown as { commands: { insertContent: (content: object) => boolean } }).commands.insertContent({
+        type: "text",
+        text: "unsafe",
+        marks: [{ type: "link", attrs: { href } }],
+      });
+    });
+    await settle();
+    // The document holds it; the page does not.
+    expect(textOf(live()[0]!.configuration.document)).toContain("unsafe</link>");
+    const anchor = container.querySelector("a")!;
+    expect(anchor.textContent).toBe("unsafe");
+    expect(anchor.getAttribute("href")).toBe("");
+    // False: the browser's own following, which would load the page again, is called off too.
+    expect(fireEvent.click(anchor)).toBe(false);
+    expect(opened).not.toHaveBeenCalled();
+    opened.mockRestore();
   });
 });

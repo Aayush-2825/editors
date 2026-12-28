@@ -36,7 +36,7 @@ beforeEach(() => {
   );
   mocks.api.listScripts.mockResolvedValue({ scripts: [row("s1", "Pilot"), row("s2", "Teaser copy")], _perm: { actions: ["write_script"] } });
   mocks.api.getScript.mockImplementation((id: string) =>
-    Promise.resolve({ script: row(id, id === "s1" ? "Pilot" : "Teaser copy"), _perm: { actions: ["write_script"] }, versions: [], comments: [] }),
+    Promise.resolve({ script: { ...row(id, id === "s1" ? "Pilot" : "Teaser copy"), _perm: { actions: ["update"] } }, _perm: { actions: ["update"] }, comments: [] }),
   );
 });
 afterEach(() => {
@@ -62,7 +62,7 @@ describe("the script of a project", () => {
     expect(mocks.api.listScripts).not.toHaveBeenCalled();
     scrollNear();
     expect(await screen.findByText("editor")).toBeTruthy();
-    expect(mocks.api.listScripts).toHaveBeenCalledWith(undefined, { projectId: "p1" }, expect.anything());
+    expect(mocks.api.listScripts).toHaveBeenCalledWith(undefined, { projectId: "p1", archived: "false" }, expect.anything());
   });
 
   it("connects on the host of the page, where the session cookie is sent", async () => {

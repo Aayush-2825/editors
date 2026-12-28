@@ -1,3 +1,4 @@
+import type { Mention, MentionCandidate, MentionSubject } from "@/lib/mentions";
 import type {
   ExtendGraceInput,
   InvoicePaymentMethod,
@@ -48,7 +49,7 @@ import type {
   ShareLinkMode,
   ShareLinkScope,
   StaffReviewDecisionView,
-  StaffReviewRequestView,
+  AnyReviewRequestView,
   TaskPriority,
   TenantRole,
   UpdateProjectInput,
@@ -86,8 +87,23 @@ import type {
   RawOwner,
   ProjectSection,
   ProjectTab,
+  Reference,
+  ResolvedReference,
+  ScriptVisibility,
+  UpdateScriptInput,
 } from "@repo/shared";
 import { announceSessionBoundary, onSessionBoundary } from "./session-boundary";
+import type {
+  OutsideScriptVersion,
+  OutsideScriptVideos,
+  PortalScriptRow,
+  ScriptDetail,
+  ScriptDiff,
+  ScriptRow,
+  ScriptVersionDetail,
+  ScriptVersionRow,
+  WireVersionNote,
+} from "./script-wire";
 import { getApiBaseUrl } from "./auth-client";
 export { getApiBaseUrl };
 import type { HomeResponse } from "./home-wire";
@@ -106,6 +122,19 @@ export interface UploadSession {
   /** An existing cut this looks like, for a new deliverable. */
   duplicateSuggestion?: DuplicateSuggestion | null;
 }
+
+const scriptPath = (scriptId: string, rest = "") => `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}${rest}`;
+const scriptVersionPath = (versionId: string, rest = "") => `/api/v1/workspace/script-versions/${encodeURIComponent(versionId)}${rest}`;
+
+/** What a review is asked about: a version of a video, or of a script. */
+export type ReviewedPath = "videos/versions" | "script-versions";
+
+const MENTION_PATHS: Record<MentionSubject["kind"], string> = {
+  video: "videos/versions",
+  script_version: "script-versions",
+  task: "tasks",
+  script: "scripts",
+};
 
 export class ApiClientError extends Error {
   status: number;
@@ -247,6 +276,8 @@ export interface ClientVersionRow {
 }
 
 export interface ClientCommentRow {
+  /** Who it names; left out when it names nobody. */
+  mentions?: Mention[];
   id: string;
   versionId: string;
   parentId: string | null;
@@ -593,9 +624,12 @@ export interface CreateCommentBody {
   body: string;
   parentId?: string | null;
   visibility?: CommentVisibility;
+  mentions?: string[];
 }
 
 export interface VideoCommentRow {
+  /** Who it names; left out when it names nobody. */
+  mentions?: Mention[];
   id: string;
   versionId: string;
   parentId: string | null;
@@ -621,7 +655,7 @@ export interface VideoAnnotationRow {
 }
 
 /** The open review request of a version, as staff see it (§5.10). */
-export type OpenReviewRequest = StaffReviewRequestView & { _perm?: Perm };
+export type OpenReviewRequest = AnyReviewRequestView & { _perm?: Perm };
 
 /** The same for a client or a guest: no seats, no rule and nothing of the internal stage. */
 export interface ClientOpenRequest {
@@ -774,6 +808,8 @@ export interface ShareViewResponse {
   deliverables: ClientDeliverableRow[];
   versions: ClientVersionRow[];
   comments: ClientCommentRow[];
+  /** On a script's link only; null while nothing of it is shown. */
+  script?: { version: OutsideScriptVersion; comments: WireVersionNote[] } | null;
   nextCursor: string | null;
   /** What the link and the workspace allow this visitor, so that nothing is offered that cannot work. */
   canComment: boolean;
@@ -1605,12 +1641,12 @@ export const api = {
     ),
   getReviewQueue: (query: Partial<ReviewQueueQuery>, signal?: AbortSignal) =>
     apiRequest<ReviewQueueResponse>(`/api/v1/workspace/review-queue${queryString(query)}`, { signal }),
-  listReviewerCandidates: (versionId: string, stage: ReviewStageValue) =>
+  listReviewerCandidates: (versionId: string, stage: ReviewStageValue, of: ReviewedPath = "videos/versions") =>
     apiRequest<{ candidates: ReviewerCandidate[] }>(
-      `/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/reviewer-candidates?stage=${stage}`,
+      `/api/v1/workspace/${of}/${encodeURIComponent(versionId)}/reviewer-candidates?stage=${stage}`,
     ),
-  requestReview: (versionId: string, input: CreateReviewRequestInput, idempotencyKey: string) =>
-    apiRequest<unknown>(`/api/v1/workspace/videos/versions/${encodeURIComponent(versionId)}/review-requests`, {
+  requestReview: (versionId: string, input: CreateReviewRequestInput, idempotencyKey: string, of: ReviewedPath = "videos/versions") =>
+    apiRequest<unknown>(`/api/v1/workspace/${of}/${encodeURIComponent(versionId)}/review-requests`, {
       method: "POST",
       body: JSON.stringify(input),
       headers: { "Idempotency-Key": idempotencyKey },
@@ -2151,152 +2187,108 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ targetSlug, redirectPath }),
     }),
-  // Phase 6: Collaborative Scripting & Idea Conversion
-  listScripts: (slug?: string | null, query: { projectId?: string } = {}, signal?: AbortSignal) =>
-    apiRequest<{
-      _perm: Perm;
-      scripts: Array<{
-        id: string;
-        title: string;
-        projectId: string | null;
-        visibility: "workspace" | "project" | "restricted";
-        approvalStatus: "draft" | "in_review" | "approved";
-        convertedProjectId: string | null;
-        createdByUserId: string | null;
-        updatedAt: string;
-      }>;
-    }>(`/api/v1/workspace/scripts${queryString(query)}`, { workspaceSlug: slug, signal }),
-  createScript: (
-    input: {
-      title: string;
-      projectId?: string | null;
-      visibility?: "workspace" | "project" | "restricted";
-      allowedUserIds?: string[];
-      plainText?: string;
-    },
+  // Scripts (SCRIPTS-V2-PLAN §5.2).
+  listScripts: (
     slug?: string | null,
+    query: { projectId?: string; search?: string; status?: string; archived?: string; cursor?: string; limit?: number } = {},
+    signal?: AbortSignal,
   ) =>
-    apiRequest<{
-      script: {
-        id: string;
-        title: string;
-        visibility: "workspace" | "project" | "restricted";
-        approvalStatus: "draft" | "in_review" | "approved";
-      };
-    }>("/api/v1/workspace/scripts", {
+    apiRequest<{ _perm: Perm; scripts: ScriptRow[]; nextCursor?: string | null }>(
+      `/api/v1/workspace/scripts${queryString(query)}`,
+      { workspaceSlug: slug, signal },
+    ),
+  createScript: (input: { title: string; projectId?: string | null; visibility?: ScriptVisibility; hook?: string }) =>
+    apiRequest<{ script: ScriptRow }>("/api/v1/workspace/scripts", { method: "POST", body: JSON.stringify(input) }),
+  getScript: (scriptId: string) => apiRequest<ScriptDetail>(scriptPath(scriptId)),
+  updateScript: (scriptId: string, input: UpdateScriptInput) =>
+    apiRequest<{ script: ScriptRow }>(scriptPath(scriptId), { method: "PATCH", body: JSON.stringify(input) }),
+  deleteScript: (scriptId: string, expectedRowVersion: number) =>
+    apiRequest<{ ok: true }>(scriptPath(scriptId, `?expectedRowVersion=${expectedRowVersion}`), { method: "DELETE" }),
+  setScriptArchived: (scriptId: string, isArchived: boolean, expectedRowVersion: number) =>
+    apiRequest<{ script: ScriptRow }>(scriptPath(scriptId, isArchived ? "/archive" : "/unarchive"), {
       method: "POST",
-      body: JSON.stringify(input),
-      workspaceSlug: slug,
+      body: JSON.stringify({ expectedRowVersion }),
     }),
-  getScript: (scriptId: string, slug?: string | null) =>
-    apiRequest<{
-      _perm: Perm;
-      script: {
-        id: string;
-        title: string;
-        projectId: string | null;
-        visibility: "workspace" | "project" | "restricted";
-        approvalStatus: "draft" | "in_review" | "approved";
-        plainText: string;
-        allowedUserIds: string[];
-        convertedProjectId: string | null;
-        createdByUserId: string | null;
-        updatedAt: string;
-      };
-      versions: Array<{
-        id: string;
-        versionNumber: number;
-        label: string;
-        reason: string;
-        createdAt: string;
-      }>;
-      comments: Array<{
-        id: string;
-        blockId: string;
-        authorUserId: string;
-        authorName: string;
-        body: string;
-        resolvedAt: string | null;
-        createdAt: string;
-      }>;
-      approvals: Array<{
-        id: string;
-        decision: string;
-        note: string | null;
-        createdAt: string;
-      }>;
-    }>(`/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}`, {
-      workspaceSlug: slug,
+  listScriptVersions: (scriptId: string, page: PageParams = {}, signal?: AbortSignal) =>
+    apiRequest<{ versions: ScriptVersionRow[]; nextCursor: string | null }>(
+      scriptPath(scriptId, `/versions${queryString(page)}`),
+      { signal },
+    ),
+  createScriptVersion: (scriptId: string, label: string, reason: "manual" | "auto" = "manual") =>
+    apiRequest<{ version: { id: string; versionNumber: number; label: string }; strippedBlockCount: number }>(
+      scriptPath(scriptId, "/versions"),
+      { method: "POST", body: JSON.stringify({ label, reason }) },
+    ),
+  restoreScriptVersion: (scriptId: string, versionId: string) =>
+    apiRequest<{ script: ScriptRow }>(scriptPath(scriptId, `/versions/${encodeURIComponent(versionId)}/restore`), {
+      method: "POST",
+      body: "{}",
     }),
-  updateScript: (
-    scriptId: string,
-    input: {
-      title?: string;
-      visibility?: "workspace" | "project" | "restricted";
-      allowedUserIds?: string[];
-    },
-    slug?: string | null,
-  ) =>
-    apiRequest<{ script: { id: string; title: string; approvalStatus: string } }>(
-      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}`,
-      { method: "PATCH", body: JSON.stringify(input), workspaceSlug: slug },
+  getScriptVersion: (versionId: string) =>
+    apiRequest<{ version: ScriptVersionDetail }>(scriptVersionPath(versionId)),
+  diffScriptVersions: (versionId: string, against: string) =>
+    apiRequest<ScriptDiff>(scriptVersionPath(versionId, `/diff${queryString({ against })}`)),
+  listScriptVersionComments: (versionId: string, page: PageParams = {}) =>
+    apiRequest<{ comments: WireVersionNote[]; nextCursor: string | null }>(
+      scriptVersionPath(versionId, `/comments${queryString(page)}`),
     ),
-  createScriptVersion: (
-    scriptId: string,
-    label: string,
-    reason: "manual" | "auto" | "approval" | "restore" = "manual",
-    slug?: string | null,
-  ) =>
-    apiRequest<{ version: { id: string; versionNumber: number; label: string } }>(
-      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/versions`,
-      {
-        method: "POST",
-        body: JSON.stringify({ label, reason }),
-        workspaceSlug: slug,
-      },
+  createScriptVersionComment: (
+    versionId: string,
+    input: { body: string; parentId?: string; blockId?: string | null; visibility?: "internal" | "client"; mentions?: string[] },
+  ) => apiRequest<unknown>(scriptVersionPath(versionId, "/comments"), { method: "POST", body: JSON.stringify(input) }),
+  setCommentAudience: (commentId: string, audience: "internal" | "client", replyIds: string[] = []) =>
+    apiRequest<unknown>(`/api/v1/workspace/comments/${encodeURIComponent(commentId)}/audience`, {
+      method: "PATCH",
+      body: JSON.stringify({ audience, replyIds }),
+    }),
+  setScriptVersionVisibility: (versionId: string, isClientVisible: boolean, expectedRowVersion: number) =>
+    apiRequest<unknown>(scriptVersionPath(versionId, "/visibility"), {
+      method: "PATCH",
+      body: JSON.stringify({ isClientVisible, expectedRowVersion }),
+    }),
+  createScriptComment: (scriptId: string, blockId: string, body: string, mentions?: string[]) =>
+    apiRequest<unknown>(scriptPath(scriptId, "/comments"), { method: "POST", body: JSON.stringify({ blockId, body, mentions }) }),
+  /** Who a comment of this audience may name, by the start of the name. */
+  listMentionCandidates: (subject: MentionSubject, audience: CommentVisibility, q: string, signal?: AbortSignal) =>
+    apiRequest<{ candidates: MentionCandidate[] }>(
+      `/api/v1/workspace/${MENTION_PATHS[subject.kind]}/${encodeURIComponent(subject.id)}/mention-candidates?${new URLSearchParams({ audience, q })}`,
+      { signal },
     ),
-  createScriptComment: (
-    scriptId: string,
-    blockId: string,
-    body: string,
-    slug?: string | null,
-  ) =>
-    apiRequest<{ comment: { id: string; blockId: string; body: string } }>(
-      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/comments`,
-      { method: "POST", body: JSON.stringify({ blockId, body }), workspaceSlug: slug },
-    ),
-  resolveScriptComment: (
-    scriptId: string,
-    commentId: string,
-    slug?: string | null,
-  ) =>
-    apiRequest<{ ok: boolean }>(
-      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/comments/${encodeURIComponent(commentId)}/resolve`,
-      { method: "PATCH", body: "{}", workspaceSlug: slug },
-    ),
-  approveScript: (
-    scriptId: string,
-    decision: "approved" | "changes_requested",
-    note?: string,
-    slug?: string | null,
-  ) =>
-    apiRequest<{ script: { id: string; approvalStatus: string } }>(
-      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/approve`,
-      { method: "POST", body: JSON.stringify({ decision, note }), workspaceSlug: slug },
-    ),
+  resolveScriptComment: (scriptId: string, commentId: string) =>
+    apiRequest<{ ok: boolean }>(scriptPath(scriptId, `/comments/${encodeURIComponent(commentId)}/resolve`), {
+      method: "PATCH",
+      body: "{}",
+    }),
+  createScriptShareLink: (scriptId: string) =>
+    apiRequest<{ shareLink: { id: string }; token: string }>("/api/v1/workspace/share-links", {
+      method: "POST",
+      body: JSON.stringify({ scope: "script", scriptId, mode: "review", canApprove: true }),
+    }),
   convertScriptToProject: (
     scriptId: string,
-    input: {
-      projectName?: string;
-      idempotencyKey: string;
-      sectionTitles?: string[];
-    },
-    slug?: string | null,
+    input: { projectName?: string; idempotencyKey: string; sectionTitles?: string[] },
   ) =>
     apiRequest<{ project: { id: string; name: string }; tasksCreated: number }>(
-      `/api/v1/workspace/scripts/${encodeURIComponent(scriptId)}/convert-to-project`,
-      { method: "POST", body: JSON.stringify(input), workspaceSlug: slug },
+      scriptPath(scriptId, "/convert-to-project"),
+      { method: "POST", body: JSON.stringify(input) },
     ),
+  listPortalScripts: (page: PageParams = {}) =>
+    apiRequest<{ scripts: PortalScriptRow[]; nextCursor: string | null }>(
+      `/api/v1/workspace/portal/scripts${queryString(page)}`,
+    ),
+  getOutsideScriptVersion: (versionId: string) =>
+    apiRequest<{ version: OutsideScriptVersion; videos: OutsideScriptVideos }>(scriptVersionPath(versionId)),
+  postShareScriptComment: (token: string, versionId: string, input: { body: string; blockId?: string | null }) =>
+    apiRequest<unknown>(
+      `/api/v1/share/${encodeURIComponent(token)}/script-versions/${encodeURIComponent(versionId)}/comments`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  resolveReferences: (refs: Reference[], signal?: AbortSignal) =>
+    apiRequest<{ items: ResolvedReference[] }>("/api/v1/workspace/references/resolve", {
+      method: "POST",
+      body: JSON.stringify({ refs }),
+      signal,
+    }),
   claimProject: (projectId: string, slug?: string | null) =>
     apiRequest<{ claimed: boolean; projectId: string }>(
       `/api/v1/workspace/projects/${encodeURIComponent(projectId)}/claim`,

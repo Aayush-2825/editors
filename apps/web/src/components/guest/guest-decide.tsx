@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { api, ApiClientError, type ClientVersionRow } from "@/lib/api-client";
+import { api, ApiClientError, type Perm } from "@/lib/api-client";
 import { useCopy } from "@/lib/use-copy";
 import { useFieldErrors } from "@/lib/use-field-errors";
 import { useGuestShare } from "@/lib/use-guest-share";
@@ -22,7 +22,15 @@ type Wish = DecideReviewRequestInput["decision"];
  * first press asks who it is, then for the code, and then does what was pressed. Once
  * the address is confirmed only the version's `_perm` decides.
  */
-export function GuestDecide({ version }: { version: ClientVersionRow }) {
+/** A video's version or a script's: what a decision needs of either. */
+export interface DecidedVersion {
+  id: string;
+  versionNumber: number;
+  openRequest: { id: string } | null;
+  _perm: Perm;
+}
+
+export function GuestDecide({ version }: { version: DecidedVersion }) {
   const { token, share, reload } = useGuestShare();
   const { push } = useToast();
   const { errorCopy } = useCopy();
@@ -62,7 +70,8 @@ export function GuestDecide({ version }: { version: ClientVersionRow }) {
     const read = await reload().catch(() => null);
     // The code was right, but not what may be done with it now: nothing is decided on a guess.
     if (!read) return push({ message: "Your email is confirmed. Reload the page to continue.", tone: "neutral" });
-    const now = read.versions.find(({ id }) => id === version.id);
+    const now: DecidedVersion | undefined =
+      read.script?.version.id === version.id ? read.script.version : read.versions.find(({ id }) => id === version.id);
     if (!now?.openRequest) return push({ message: "This review is closed.", tone: "neutral" });
     // Never why: that would tell who else was asked.
     if (!now._perm.actions.includes(wish)) {

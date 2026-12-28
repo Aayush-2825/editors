@@ -37,7 +37,7 @@ const attributesOf = (open: ts.JsxOpeningLikeElement) => {
   const found = new Map<string, string>();
   for (const attribute of open.attributes.properties) {
     if (ts.isJsxAttribute(attribute)) {
-      found.set(attribute.name.getText(), attribute.initializer?.getText().replace(/^\{|\}$/g, "").replace(/^"|"$/g, "") ?? "true");
+      found.set(attribute.name.getText(), attribute.initializer?.getText().replace(/^\{|\}$/g, "").replace(/^["'`]|["'`]$/g, "").trim() ?? "true");
     }
   }
   return found;
@@ -137,6 +137,9 @@ describe("what counts as a name", () => {
     ['<button aria-label=""><XIcon /></button>', 1],
     ['<button aria-label={""}><XIcon /></button>', 1],
     ['<input aria-label="" />', 1],
+    ['<input aria-label=" " />', 1],
+    ['<button aria-label={"  "}><XIcon /></button>', 1],
+    ["<button aria-label={' '}><XIcon /></button>", 1],
     ["<button>{open && <XIcon />}</button>", 1],
     ["<button>{icon}</button>", 1],
     ["<button>{item.icon}</button>", 1],

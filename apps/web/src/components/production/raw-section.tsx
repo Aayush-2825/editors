@@ -40,10 +40,12 @@ import { pickFiles } from "@/lib/pick-files";
 import { disabledCopy, errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { saveFiles } from "@/lib/save-files";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { isNoteFile, setMediaData, type ScriptMedia } from "@/lib/script-media";
 import { useDragMove } from "@/lib/use-drag-move";
 import { useFileDrop } from "@/lib/use-file-drop";
 import { useLens } from "@/lib/use-view-preference";
 import { OwnersDialog, RawFileDialog, RawMoveDialog } from "./raw-dialogs";
+import { useScriptBridge } from "./script-bridge";
 import { isPreviewComing, kindOfFile, RawFileIcon, RawFilePicture, typeOf } from "./raw-file-look";
 import { ASSIGNS, assignEntries, entriesOf, moveEntries, nameOf, useRawChange, useRawPlace, type RawEntry } from "./use-raw";
 
@@ -74,6 +76,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   const isOwner = useWorkspaceSession()?.currentWorkspace?._perm?.actions.includes("view_billing") ?? false;
   const { push } = useToast();
   const uploads = useUploadQueue();
+  const script = useScriptBridge();
   const folderDownload = useFolderDownload();
   const { folder, owner, raw, setUrl } = useRawPlace(projectId, perm, limited);
   const { lens, isReady, setLens } = useLens("raw", raw, (next) => void setUrl({ raw: next }), "grid");
@@ -183,12 +186,24 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
   const drop = useFileDrop(add);
 
   const move = (items: readonly RawEntry[], folderId: string | null) => moveEntries(projectId, items, folderId);
+  const asMedia = (file: RawFileRow): ScriptMedia => ({
+    type: "file",
+    projectId,
+    fileId: file.id,
+    isPicture: file.mimeType.startsWith("image/"),
+    isNote: isNoteFile(file.name, file.sizeBytes),
+  });
+
   const { drag, drop: dropOn } = useDragMove<readonly RawEntry[], string>(
-    (items, target) => !items.some(({ row }) => row.id === target),
+    // A drag may start for a link into the script alone: a folder takes only what may be moved.
+    (items, target) => items.every(({ row }) => row._perm.actions.includes("update") && row.id !== target),
     (items, target) => {
       const to = entries.find(({ row }) => row.id === target)?.row.name ?? "the folder";
       void changeNow(() => move(items, target), `Moved ${nameOf(items)} to ${to}.`);
     },
+    // A link in the script, which leaves the item where it is.
+    (items, transfer) =>
+      setMediaData(transfer, items.map((item) => (item.kind === "file" ? asMedia(item.row) : { type: "folder" as const }))),
   );
 
   const download = async (file: RawFileRow) => {
@@ -243,6 +258,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
         ) : null,
       menu: permMenu(_perm, [
         kind === "file" && { label: "Download", needs: "download", onSelect: () => void download(row) },
+        kind === "file" && script.canAdd && { label: "Add to script", onSelect: () => script.add([asMedia(row)]) },
         // A folder has no `download` of its own: who sees it may have what they see in it.
         kind === "folder" &&
           row.counts.files > 0 && { label: "Download folder", needs: "view", onSelect: () => void downloadFolder(row.id, row.name) },
@@ -252,7 +268,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
         { label: "Delete", needs: "delete", destructive: true, onSelect: () => setOpen({ action: "delete", entry }) },
       ]),
       dragProps: {
-        ...(canMove ? drag(dragged ? selected : [entry]) : {}),
+        ...(canMove || script.canAdd ? drag(dragged ? selected : [entry]) : {}),
         ...(kind === "folder" ? dropOn(row.id, row.id) : {}),
       },
       picking,

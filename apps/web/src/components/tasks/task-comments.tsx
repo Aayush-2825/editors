@@ -2,7 +2,9 @@
 
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, ErrorState, SectionHeader, SkeletonRows, Textarea } from "@/components/ui";
+import { Button, ErrorState, SectionHeader, SkeletonRows } from "@/components/ui";
+import { MentionText } from "@/components/ui/mention-text";
+import { MentionTextarea, useMentions } from "@/components/ui/mention-textarea";
 import { errorCopy } from "@/lib/reason-copy";
 import { since } from "@/lib/since";
 import { addTaskComment, fetchTaskComments, type TaskComment } from "./inspector-api";
@@ -16,8 +18,8 @@ export function TaskComments({ taskId, readOnly }: { taskId: string; /** Why not
   const queryKey = ["task-comments", taskId];
   const { data, error, refetch } = useQuery({ queryKey, queryFn: ({ signal }) => fetchTaskComments(taskId, signal), staleTime: 0 });
   const comments = data?.items ?? [];
-  const post = async (body: string, parentId?: string) => {
-    await addTaskComment(taskId, { body, ...(parentId ? { parentId } : {}) });
+  const post = async (body: string, mentions: string[], parentId?: string) => {
+    await addTaskComment(taskId, { body, ...(parentId ? { parentId } : {}), ...(mentions.length ? { mentions } : {}) });
     void client.invalidateQueries({ queryKey });
   };
 
@@ -39,24 +41,26 @@ export function TaskComments({ taskId, readOnly }: { taskId: string; /** Why not
                 key={comment.id}
                 comment={comment}
                 answers={comments.filter(({ parentId }) => parentId === comment.id)}
-                onAnswer={readOnly ? undefined : (body) => post(body, comment.id)}
+                taskId={taskId}
+                onAnswer={readOnly ? undefined : (body, mentions) => post(body, mentions, comment.id)}
               />
             ))}
         </ul>
       )}
-      <Composer label="Comment" placeholder="Comment for the team" submitLabel="Post comment" readOnly={readOnly} onPost={post} />
+      <Composer taskId={taskId} label="Comment" placeholder="Comment for the team" submitLabel="Post comment" readOnly={readOnly} onPost={post} />
     </section>
   );
 }
 
 interface ThreadProps {
+  taskId: string;
   comment: TaskComment;
   answers: TaskComment[];
   /** Left out where nothing can be written. */
-  onAnswer?: (body: string) => Promise<void>;
+  onAnswer?: (body: string, mentions: string[]) => Promise<void>;
 }
 
-function Thread({ comment, answers, onAnswer }: ThreadProps) {
+function Thread({ taskId, comment, answers, onAnswer }: ThreadProps) {
   const [isAnswering, setAnswering] = React.useState(false);
   const reply = React.useRef<HTMLButtonElement>(null);
   const to = `Reply to ${nameOf(comment)}`;
@@ -86,12 +90,13 @@ function Thread({ comment, answers, onAnswer }: ThreadProps) {
       ) : null}
       {onAnswer && isAnswering ? (
         <Composer
+          taskId={taskId}
           label={to}
           placeholder={to}
           submitLabel="Post reply"
           onCancel={close}
-          onPost={async (body) => {
-            await onAnswer(body);
+          onPost={async (body, mentions) => {
+            await onAnswer(body, mentions);
             close();
           }}
         />
@@ -107,12 +112,15 @@ function Words({ comment }: { comment: TaskComment }) {
         <span className="font-semibold text-fg-strong">{nameOf(comment)}</span>{" "}
         <time dateTime={comment.createdAt}>{since(comment.createdAt)} ago</time>
       </p>
-      <p className="text-body-sm break-words whitespace-pre-wrap text-fg-primary">{comment.plainText}</p>
+      <p className="text-body-sm break-words whitespace-pre-wrap text-fg-primary">
+        <MentionText text={comment.plainText ?? ""} mentions={comment.mentions} />
+      </p>
     </div>
   );
 }
 
 interface ComposerProps {
+  taskId: string;
   label: string;
   placeholder: string;
   submitLabel: string;
@@ -120,13 +128,14 @@ interface ComposerProps {
   /** For a box that was opened, which takes the focus and can be put away. */
   onCancel?: () => void;
   /** Rejects with why it was not taken; the words stay. */
-  onPost: (body: string) => Promise<void>;
+  onPost: (body: string, mentions: string[]) => Promise<void>;
 }
 
-function Composer({ label, placeholder, submitLabel, readOnly, onCancel, onPost }: ComposerProps) {
+function Composer({ taskId, label, placeholder, submitLabel, readOnly, onCancel, onPost }: ComposerProps) {
   const [body, setBody] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const mentions = useMentions();
   const isReady = body.trim() !== "";
 
   const submit = async (event: React.FormEvent) => {
@@ -135,8 +144,9 @@ function Composer({ label, placeholder, submitLabel, readOnly, onCancel, onPost 
     setSending(true);
     setError(null);
     try {
-      await onPost(body.trim());
+      await onPost(body.trim(), mentions.ids(body));
       setBody("");
+      mentions.clear();
     } catch (reason) {
       setError(errorCopy(reason, "Could not post the comment. Try again."));
     }
@@ -145,7 +155,7 @@ function Composer({ label, placeholder, submitLabel, readOnly, onCancel, onPost 
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-2">
-      <Textarea
+      <MentionTextarea
         rows={2}
         maxLength={4000}
         autoFocus={onCancel !== undefined}
@@ -153,7 +163,9 @@ function Composer({ label, placeholder, submitLabel, readOnly, onCancel, onPost 
         placeholder={placeholder}
         readOnly={readOnly !== undefined}
         value={body}
-        onChange={(event) => setBody(event.target.value)}
+        mentions={mentions}
+        subject={{ kind: "task", id: taskId }}
+        onValueChange={setBody}
       />
       {error === null ? null : (
         <p role="alert" className="text-body-sm text-status-urgent-fg">

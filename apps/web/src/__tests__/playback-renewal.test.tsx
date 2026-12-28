@@ -383,7 +383,8 @@ describe("a long pause", () => {
     open();
     await watch(63);
     act(() => video().pause());
-    await pass(11 * MINUTE);
+    // The address is good for fifteen minutes; nine is already too old to go on with.
+    await pass(9 * MINUTE);
     expect(loads()).toHaveLength(1);
     act(() => void video().play());
     await pass(100);
@@ -399,7 +400,7 @@ describe("a long pause", () => {
     await pass(100);
     expect(loads()).toHaveLength(2);
     act(() => video().pause());
-    await pass(5 * MINUTE);
+    await pass(7 * MINUTE);
     act(() => void video().play());
     await pass(100);
     expect(loads()).toHaveLength(2);
