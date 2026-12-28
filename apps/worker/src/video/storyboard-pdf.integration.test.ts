@@ -22,7 +22,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "@repo/db";
-import { createTestDatabase, type TestDatabase } from "@repo/db/testing";
+import { createTestDatabase, waitForLockWaits, type TestDatabase } from "@repo/db/testing";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runPurge } from "../purge/purge-worker.js";
@@ -160,9 +160,10 @@ describe("board exports", () => {
   async function failing(attemptsMade: number, during?: (id: string) => Promise<unknown>) {
     const id = randomUUID();
     await database.migrator.db.insert(storyboardExports).values({ id, workspaceId: "w", storyboardId: board, storyboardVersionId: version, audience: "client", layout: 4, expiresAt: new Date(Date.now() + 60_000), requestedById: null });
-    const put = storage.putObjectFromFile;
-    if (during) storage.putObjectFromFile = async (key, from) => {
-      await put(key, from).catch(() => undefined);
+    // What another delivery does while this one is still reading, before it takes the row.
+    const read = storage.getObjectToFile;
+    if (during) storage.getObjectToFile = async (key, to) => {
+      await read(key, to);
       await during(id);
       throw new Error("SlowDown");
     };
@@ -172,7 +173,7 @@ describe("board exports", () => {
       await expect(processor({ id, data: { workspaceId: "w", exportId: id }, attemptsMade, opts: { attempts: 3 } })).rejects.toThrow("SlowDown");
     } finally {
       putFails = false;
-      storage.putObjectFromFile = put;
+      storage.getObjectToFile = read;
     }
     return id;
   }
@@ -186,7 +187,56 @@ describe("board exports", () => {
   });
 
   it("keeps the file when another delivery finished it meanwhile", async () => {
-    const id = await failing(2, (at) => database.migrator.db.update(storyboardExports).set({ status: "ready", objectKey: keyOf(at) }).where(eq(storyboardExports.id, at)));
+    const id = await failing(2, async (at) => {
+      stored.set(keyOf(at), Buffer.from("kept"));
+      await database.migrator.db.update(storyboardExports).set({ status: "ready", objectKey: keyOf(at) }).where(eq(storyboardExports.id, at));
+    });
+    expect((await rowOf(id))!.status).toBe("ready");
+    expect(stored.has(keyOf(id))).toBe(true);
+  });
+
+  /** A late delivery on its last attempt that cannot write, and a good one, on the same export. */
+  async function pair() {
+    const id = randomUUID();
+    await database.migrator.db.insert(storyboardExports).values({ id, workspaceId: "w", storyboardId: board, storyboardVersionId: version, audience: "client", layout: 4, expiresAt: new Date(Date.now() + 60_000), requestedById: null });
+    const start = (store: typeof storage, attemptsMade: number) =>
+      createStoryboardExportProcessor({ db: database.runtime.db, storage: store, tmpRootDir: tmp })({ id: `${id}-${attemptsMade}`, data: { workspaceId: "w", exportId: id }, attemptsMade, opts: { attempts: 3 } });
+    const unreadable = { ...storage, getObjectToFile: async () => Promise.reject(new Error("SlowDown")) };
+    return { id, start, unreadable };
+  }
+  /** Until the other delivery is done or is waiting for this one. */
+  const settledOrWaiting = (other: Promise<unknown>) => Promise.race([other.catch(() => undefined), waitForLockWaits(database.runtime.pool, 1).catch(() => undefined)]);
+
+  it("keeps the file when a late delivery fails after a good one uploaded it", async () => {
+    const { id, start, unreadable } = await pair();
+    let late: Promise<unknown> | undefined;
+    const good = {
+      ...storage,
+      async putObjectFromFile(key: string, from: string) {
+        await storage.putObjectFromFile(key, from);
+        late = start(unreadable, 2);
+        await settledOrWaiting(late);
+      },
+    };
+    await start(good, 0);
+    await expect(late).rejects.toThrow("SlowDown");
+    expect((await rowOf(id))!.status).toBe("ready");
+    expect(stored.has(keyOf(id))).toBe(true);
+  });
+
+  it("keeps the file when a good delivery arrives while a late one is removing it", async () => {
+    const { id, start, unreadable } = await pair();
+    let good: Promise<unknown> | undefined;
+    const late = {
+      ...unreadable,
+      async deleteObjects(gone: string[]) {
+        good = start(storage, 0);
+        await settledOrWaiting(good);
+        await storage.deleteObjects(gone);
+      },
+    };
+    await expect(start(late, 2)).rejects.toThrow("SlowDown");
+    await good;
     expect((await rowOf(id))!.status).toBe("ready");
     expect(stored.has(keyOf(id))).toBe(true);
   });

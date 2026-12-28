@@ -2,6 +2,7 @@
  * The canvas of a project (CANVAS-MODE-PLAN §10). The live board is the team's alone; a client
  * or a guest reads what was published of it, and nothing tells them there is more.
  */
+import { createHash } from "node:crypto";
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, authorize, toPerm, type PolicyContext } from "@repo/authz";
 import {
@@ -30,14 +31,16 @@ import {
   removeCanvasItemsSchema,
   updateCanvasEdgeSchema,
   updateCanvasItemsSchema,
+  type CanvasChangeMessage,
   type CanvasEdgeWire,
+  type CanvasExternalItem,
   type CanvasItemWire,
 } from "@repo/shared";
 import type { StorageClient } from "@repo/storage";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { assertCanvasAllowed, boardCards, canvasCommands, canvasGone, cardGone, publicationGone, publishable, type CanvasCaller, type CanvasEdgeRow, type CanvasItemRow } from "../commands/canvas.js";
+import { assertCanvasAllowed, boardCards, canvasCommands, canvasGone, cardChanged, publicationGone, publishable, type CanvasCaller, type CanvasEdgeRow, type CanvasItemRow } from "../commands/canvas.js";
 import { createComment } from "../commands/comments.js";
 import { countedAmong, currentPublication, readPublication, shownOfPublication } from "../lib/canvas-external.js";
 import type { DomainConfig } from "../lib/domain.js";
@@ -50,6 +53,8 @@ export interface CanvasRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   storage?: StorageClient;
+  /** Tells those watching a board what changed on it, once the change has committed. */
+  publishChange?: (message: CanvasChangeMessage) => unknown;
 }
 
 const projectParams = z.object({ projectId: z.string().min(1) });
@@ -64,6 +69,23 @@ export function toItemWire(row: CanvasItemRow): CanvasItemWire {
   return { id, kind, x, y, width, height, stackKey, ref, ...(noteText === null ? {} : { noteText }), tone, rowVersion };
 }
 const toEdgeWire = ({ id, fromItemId, toItemId, label, style, rowVersion }: CanvasEdgeRow): CanvasEdgeWire => ({ id, from: fromItemId, to: toItemId, label, style, rowVersion });
+
+const pathOf = (url: string | null) => url && new URL(url).pathname;
+
+/**
+ * Names a card of a publication by what a client is shown of it, so it tells them nothing more.
+ * Their count of the cards moves when one is hidden; this does not. The name of a video and the
+ * signature of a picture's address can change while it stays the same card.
+ */
+function cardToken(publicationId: string, { kind, x, y, width, height, view }: Omit<CanvasExternalItem, "ordinal">): string {
+  const shown =
+    "deliverableId" in view
+      ? [view.deliverableId, view.versionId]
+      : "shotNumber" in view
+        ? [view.versionId, view.shotNumber, view.caption, pathOf(view.imageUrl)]
+        : [view.versionId, view.type, view.text];
+  return createHash("sha256").update(JSON.stringify([publicationId, kind, x, y, width, height, ...shown])).digest("hex");
+}
 
 /** A note on a canvas as it is read: a card is named by the board's id for the team, by its number outside. */
 function toCanvasCommentWire(row: typeof comments.$inferSelect, author: { name: string | null; role: string | null }, outside: boolean) {
@@ -125,6 +147,13 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       audit: { actorUserId: actorUserId(authz.actor)!, ipAddress: getClientIp(request), userAgent: getUserAgent(request) },
     });
 
+    /** The change is made whatever comes of this; a watcher who misses it reads the board again. */
+    const announce = (request: FastifyRequest, repo: ScopedRepository, projectId: string, canvasId: string, itemIds: string[] = [], removedIds: string[] = []) => {
+      void Promise.resolve()
+        .then(() => deps.publishChange?.({ workspaceId: repo.workspaceId, projectId, canvasId, itemIds, removedIds }))
+        .catch((err: unknown) => request.log.warn({ err }, "Could not tell a board's watchers of a change"));
+    };
+
     /** A client is told the board is the team's (403) before anything is looked up. */
     async function forCanvas(request: FastifyRequest, projectId: string, action: Parameters<typeof assertCanvasAllowed>[2]) {
       const authz = await requireRequestAuthz(deps, request);
@@ -158,7 +187,10 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       return idempotently(repo, request, reply, caller.audit.actorUserId, (complete) =>
         canvasCommands
           .addItems(repo, caller, projectId, request.body.items, (tx, rows) => complete(tx, { items: rows.map(toItemWire) }))
-          .then((rows) => ({ items: rows.map(toItemWire) })),
+          .then((rows) => {
+            announce(request, repo, projectId, rows[0]!.canvasId, rows.map((row) => row.id));
+            return { items: rows.map(toItemWire) };
+          }),
       );
     });
 
@@ -166,31 +198,39 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const { projectId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
       const results = await canvasCommands.updateItems(repo, caller, projectId, request.body);
+      const moved = results.flatMap((result) => (result.status === "ok" ? [result.item] : []));
+      if (moved.length > 0) announce(request, repo, projectId, moved[0]!.canvasId, moved.map((item) => item.id));
       return { items: results.map((result) => (result.status === "gone" ? result : { ...result, item: toItemWire(result.item) })) };
     });
 
     app.delete("/api/v1/workspace/projects/:projectId/canvas/items", { schema: { params: projectParams, body: removeCanvasItemsSchema } }, async (request) => {
       const { projectId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
-      return { removed: await canvasCommands.removeItems(repo, caller, projectId, request.body.ids) };
+      const { canvasId, removed } = await canvasCommands.removeItems(repo, caller, projectId, request.body.ids);
+      if (removed.length > 0) announce(request, repo, projectId, canvasId, [], removed);
+      return { removed };
     });
 
     app.post("/api/v1/workspace/projects/:projectId/canvas/edges", { schema: { params: projectParams, body: addCanvasEdgeSchema } }, async (request, reply) => {
       const { projectId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
-      return reply.status(201).send({ edge: toEdgeWire(await canvasCommands.addEdge(repo, caller, projectId, request.body)) });
+      const edge = await canvasCommands.addEdge(repo, caller, projectId, request.body);
+      announce(request, repo, projectId, edge.canvasId);
+      return reply.status(201).send({ edge: toEdgeWire(edge) });
     });
 
     app.patch("/api/v1/workspace/projects/:projectId/canvas/edges/:edgeId", { schema: { params: edgeParams, body: updateCanvasEdgeSchema } }, async (request) => {
       const { projectId, edgeId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
-      return { edge: toEdgeWire(await canvasCommands.updateEdge(repo, caller, projectId, edgeId, request.body)) };
+      const edge = await canvasCommands.updateEdge(repo, caller, projectId, edgeId, request.body);
+      announce(request, repo, projectId, edge.canvasId);
+      return { edge: toEdgeWire(edge) };
     });
 
     app.delete("/api/v1/workspace/projects/:projectId/canvas/edges/:edgeId", { schema: { params: edgeParams, querystring: canvasRowVersionQuerySchema } }, async (request) => {
       const { projectId, edgeId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
-      await canvasCommands.removeEdge(repo, caller, projectId, edgeId, request.query.expectedRowVersion);
+      announce(request, repo, projectId, await canvasCommands.removeEdge(repo, caller, projectId, edgeId, request.query.expectedRowVersion));
       return { ok: true };
     });
 
@@ -268,13 +308,18 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
     app.post("/api/v1/workspace/canvas-publications/:publicationId/comments", { schema: { params: publicationParams, body: createCanvasPublicationCommentSchema } }, async (request, reply) => {
       const { publicationId } = request.params;
       const { authz, repo, policy, ref, projectId } = await forPublication(request, publicationId, "comment");
-      const { body, parentId, ordinal = null, pin = null, visibility } = request.body;
+      const { body, parentId, ordinal = null, cardToken: seen, pin = null, visibility } = request.body;
       const userId = actorUserId(authz.actor)!;
       const forClient = authz.actor.kind === "client";
       // A client names only a card they are shown, by their own count of those.
       const kept = forClient ? await shownOfPublication(repo, projectId, publicationId) : null;
-      const stored = kept && ordinal !== null ? kept[ordinal]?.card.ordinal : ordinal;
-      if (stored === undefined) throw cardGone();
+      let stored = ordinal;
+      if (kept && ordinal !== null) {
+        const at = kept[ordinal];
+        // The count moves when a card is hidden under an open page: the token has to agree with it.
+        if (!at || seen !== cardToken(publicationId, { ...at.card, kind: at.shown.kind, view: await at.shown.view(deps.storage) })) throw cardChanged();
+        stored = at.card.ordinal;
+      }
       const canvas = await canvasRow(repo, projectId);
       const { comment } = await createComment(repo, {
         subject: { kind: "canvas_publication", id: publicationId, canvasId: canvas!.id, ordinal: stored, pin },
@@ -298,7 +343,9 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const ref = { kind: "canvas_publication", id: publication.id } as const;
       const policy = await authz.load({ canvasPublicationIds: [publication.id] });
       if (!authorize(policy, ref, "view").allow) throw publicationGone();
-      return { id: publication.id, ...(await readPublication(authz.repo, projectId, publication, deps.storage)).wire, _perm: toPerm(authz.allowedActions(policy, ref)) };
+      const { wire } = await readPublication(authz.repo, projectId, publication, deps.storage);
+      const items = wire.items.map((item) => ({ ...item, cardToken: cardToken(publication.id, item) }));
+      return { id: publication.id, ...wire, items, _perm: toPerm(authz.allowedActions(policy, ref)) };
     });
   };
 }

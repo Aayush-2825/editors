@@ -5,7 +5,7 @@
  */
 import { mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { and, createRepository, eq, not, storyboardImages, type Database } from "@repo/db";
+import { createRepository, eq, storyboardImages, type Database } from "@repo/db";
 import { STORYBOARD_IMAGE_QUEUE } from "@repo/events";
 import {
   STORYBOARD_IMAGE_DISPLAY_PX,
@@ -60,16 +60,27 @@ export function createStoryboardImageProcessor(deps: {
     const repo = createRepository(deps.db).systemScope(workspaceId, "storyboard image");
     const [image] = await repo.select().from(storyboardImages).where(eq(storyboardImages.id, imageId)).limit(1);
     if (!image || image.status === "ready") return { imageId, skipped: true as const };
-    // Never one that is ready: a second delivery of the job must not undo the first.
-    const settle = (set: Partial<typeof storyboardImages.$inferInsert>) =>
-      repo.update(storyboardImages).set(set).where(and(eq(storyboardImages.id, imageId), not(eq(storyboardImages.status, "ready"))));
-
     const keys = buildStoryboardImageKeys(workspaceId, image.storyboardId, imageId);
-    // A row that is not ready names no rendition, so one already written would have no owner. A row
-    // another delivery made ready meanwhile names them: then nothing changes and nothing goes.
+    /**
+     * Runs `work` with the row held, unless another delivery made it ready or it is gone. Both
+     * deliveries of a job write the same keys, so whoever puts or removes them holds the row from
+     * before the first object until the status that goes with it is committed.
+     */
+    const unlessReady = (work: (settle: (set: Partial<typeof storyboardImages.$inferInsert>) => Promise<unknown>) => Promise<void>) =>
+      repo.transaction(async (tx) => {
+        const [now] = await tx.select({ status: storyboardImages.status }).from(storyboardImages).where(eq(storyboardImages.id, imageId)).for("no key update");
+        if (!now || now.status === "ready") return;
+        await work((set) => tx.update(storyboardImages).set(set).where(eq(storyboardImages.id, imageId)));
+      });
+    // A row that is not ready names no rendition, so one already written would have no owner.
     const fail = async () => {
-      const changed = await settle({ status: "failed" }).returning({ id: storyboardImages.id });
-      if (changed.length > 0) await deps.storage.deleteObjects([keys.display, keys.thumb]);
+      // The row says failed even when the store will not remove them.
+      let kept: unknown;
+      await unlessReady(async (settle) => {
+        await settle({ status: "failed" });
+        await deps.storage.deleteObjects([keys.display, keys.thumb]).catch((error: unknown) => (kept = error));
+      });
+      if (kept) throw kept;
     };
     const workDir = path.join(deps.tmpRootDir, `image-${imageId}-${job.id ?? "run"}`);
     const inputPath = path.join(workDir, "input");
@@ -78,9 +89,11 @@ export function createStoryboardImageProcessor(deps: {
       await mkdir(workDir, { recursive: true });
       await deps.storage.getObjectToFile(image.originalObjectKey, inputPath);
       const size = await renderImage(inputPath, workDir);
-      await deps.storage.putObjectFromFile(keys.display, path.join(workDir, "display.webp"), "image/webp");
-      await deps.storage.putObjectFromFile(keys.thumb, path.join(workDir, "thumb.webp"), "image/webp");
-      await settle({ ...size, status: "ready", displayObjectKey: keys.display, thumbObjectKey: keys.thumb });
+      await unlessReady(async (settle) => {
+        await deps.storage.putObjectFromFile(keys.display, path.join(workDir, "display.webp"), "image/webp");
+        await deps.storage.putObjectFromFile(keys.thumb, path.join(workDir, "thumb.webp"), "image/webp");
+        await settle({ ...size, status: "ready", displayObjectKey: keys.display, thumbObjectKey: keys.thumb });
+      });
       return { imageId };
     } catch (err) {
       if (err instanceof ImageRejectedError) {
