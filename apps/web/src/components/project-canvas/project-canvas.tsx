@@ -8,6 +8,7 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CANVAS_ITEM_LIMIT } from "@repo/shared";
+import { PublicationNotes } from "@/components/canvas-outside/publication-notes";
 import { CanvasView } from "@/components/canvas/canvas-view";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
@@ -81,7 +82,16 @@ export default function ProjectCanvas({ projectId }: { projectId: string }) {
     panel?.name === "add" ? (
       <AddPanel projectId={projectId} full={full} onAdd={(spec) => add(spec)} />
     ) : panel?.name === "comments" ? (
-      <CanvasNotes projectId={projectId} itemId={null} mayWrite={actions.has("comment_internal")} />
+      <div className="flex flex-col gap-4">
+        <CanvasNotes projectId={projectId} itemId={null} mayWrite={actions.has("comment_internal")} />
+        {board.data.canvas?.publication ? (
+          <div className="flex flex-col gap-2 border-t border-subtle pt-3">
+            <h3 className="text-body-sm font-semibold text-fg-strong">From the client</h3>
+            <p className="text-body-sm text-status-attention-fg">A reply here is seen by the client.</p>
+            <PublicationNotes publicationId={board.data.canvas.publication.id} ordinal={null} mayWrite repliesOnly />
+          </div>
+        ) : null}
+      </div>
     ) : open && shown ? (
       <ItemPanel
         projectId={projectId}

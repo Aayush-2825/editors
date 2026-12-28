@@ -34,7 +34,7 @@ describe("the canvas library", () => {
 
   it("is reached from the dev route and the team's canvas, and its player from a linked clip", () => {
     const outside = having(/["'](@\/components|\.[^"']*)\/canvas(\/|["'])/).filter((file) => !file.startsWith("components/canvas/"));
-    const allowed = /^(app\/dev\/|components\/project-canvas\/|components\/storyboards\/frame-links\.)/;
+    const allowed = /^(app\/dev\/|components\/project-canvas\/|components\/canvas-outside\/|components\/storyboards\/frame-links\.)/;
     expect(outside.filter((file) => !allowed.test(file))).toEqual([]);
     expect(outside).toContain("app/dev/canvas-spike/page.tsx");
   });
