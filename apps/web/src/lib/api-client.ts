@@ -1700,7 +1700,6 @@ export const api = {
       expiresAt?: string | null;
       canComment?: boolean;
       canApprove?: boolean;
-      canDownload?: boolean;
     },
     slug?: string | null,
   ) =>
