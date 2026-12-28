@@ -67,7 +67,7 @@ import type { LiveScripts } from "../src/lib/live-scripts.js";
 import type { GuestCodeMail } from "../src/services/email-queue.js";
 
 
-const domainConfig: DomainConfig = {
+export const domainConfig: DomainConfig = {
   nodeEnv: "test",
   rootDomain: "localhost",
   appDomain: "localhost",

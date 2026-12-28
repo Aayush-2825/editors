@@ -13,7 +13,7 @@ import { loadShareTokens, type ShareTokens } from "@repo/commands";
 import { InvalidCursorError, pingDatabase, type Database } from "@repo/db";
 import { isInvitationOpenForEmail } from "@repo/db/lookups";
 import type { AuthMethodsSummary } from "@repo/shared";
-import { CHAT_EVENTS_CHANNEL, WORKSPACE_EVENTS_CHANNEL } from "@repo/shared";
+import { CANVAS_EVENTS_CHANNEL, CHAT_EVENTS_CHANNEL, WORKSPACE_EVENTS_CHANNEL } from "@repo/shared";
 import { registerLiveBroadcast } from "./lib/live-broadcast.js";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import {
@@ -570,7 +570,18 @@ export async function buildApiServer(
     }),
   );
 
-  await app.register(createCanvasRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig, ...(deps.storage ? { storage: deps.storage } : {}) }));
+  await app.register(
+    createCanvasRoutes({
+      db: deps.db,
+      auth: deps.auth,
+      domainConfig: deps.domainConfig,
+      ...(deps.storage ? { storage: deps.storage } : {}),
+      publishChange: async (message) => {
+        if (!deps.redis) return;
+        await deps.redis.publish(CANVAS_EVENTS_CHANNEL, JSON.stringify(message));
+      },
+    }),
+  );
   await app.register(createStoryboardRoutes({ db: deps.db, auth: deps.auth, domainConfig: deps.domainConfig, ...(deps.storage ? { storage: deps.storage } : {}) }));
 
   await app.register(

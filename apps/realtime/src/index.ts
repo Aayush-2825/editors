@@ -35,6 +35,7 @@ import { Server, type Socket } from "socket.io";
 
 import { startAccessEviction } from "./access-eviction.js";
 import { createLiveAccess } from "./live-access.js";
+import { createCanvasRooms } from "./canvas-rooms.js";
 import { canWriteWorkspaceRealtime } from "./realtime-policy.js";
 import { validateRealtimeEnv } from "./env.js";
 import { startScriptLive } from "./script-live.js";
@@ -87,6 +88,8 @@ export function createRealtimeServer(options?: {
   statusSweepMs?: number;
   /** How often every open socket is asked again who it is and what it may hear. */
   accessSweepMs?: number;
+  /** How often the people watching a board are asked about again (tests use a short one). */
+  canvasSweepMs?: number;
 }) {
   const effectiveEnv = {
     ...process.env,
@@ -110,8 +113,9 @@ export function createRealtimeServer(options?: {
   const notificationEventsClient = pubClient.duplicate();
   const accessEventsClient = pubClient.duplicate();
   const scriptEventsClient = pubClient.duplicate();
+  const canvasEventsClient = pubClient.duplicate();
   // Without a listener an error event is thrown at whoever comes next. Each says so once for each outage.
-  for (const [name, client] of Object.entries({ publish: pubClient, subscribe: subClient, chat: chatEventsClient, notifications: notificationEventsClient, access: accessEventsClient, scripts: scriptEventsClient })) {
+  for (const [name, client] of Object.entries({ publish: pubClient, subscribe: subClient, chat: chatEventsClient, notifications: notificationEventsClient, access: accessEventsClient, scripts: scriptEventsClient, canvas: canvasEventsClient })) {
     let away = false;
     client.on("ready", () => (away = false));
     client.on("error", (error: Error) => {
@@ -263,13 +267,19 @@ export function createRealtimeServer(options?: {
       .finally(() => (sweeping = false));
   }, options?.statusSweepMs ?? 60_000);
 
+  // Live boards, staff only. Every five seconds is what a removal is promised (CANVAS-MODE-PLAN §11).
+  const canvasRooms = createCanvasRooms({ io, repository, auth, subscriber: canvasEventsClient, sweepMs: options?.canvasSweepMs ?? 5_000 });
+  subscribed("boards", canvasRooms.subscribed);
+
   // Access changes (§5.8): evict this node's sockets of a removed or re-roled member,
   // or take them out of the chat rooms of a project they lost.
   void startAccessEviction({
     io,
     subscriber: accessEventsClient,
     // Open script documents are not Socket.IO sockets: ask them again too.
-    afterChange: (event) => scriptSync.recheck(event),
+    afterChange: async (event) => {
+      await Promise.all([scriptSync.recheck(event), canvasRooms.recheck(event)]);
+    },
     onWorkspaceStatus: async (workspaceId) => applyStatus(workspaceId, await statusOf(workspaceId)),
     onScriptAccess: (workspaceId, scriptId) => scriptSync.recheckScript(workspaceId, scriptId),
     channelIdsForProjects: async (workspaceId, projectIds) => {
@@ -453,6 +463,8 @@ export function createRealtimeServer(options?: {
       emitPresence(data.workspaceId);
     });
 
+    canvasRooms.attach(socket);
+
     const repo = repository.scoped({ workspaceId: data.workspaceId });
 
     const resolveAccessibleChannel = async (channelId: unknown) => {
@@ -496,8 +508,10 @@ export function createRealtimeServer(options?: {
       "channel:join",
       async (
         channelId: unknown,
-        acknowledge?: (result: { ok: boolean; code?: string }) => void,
+        sent?: unknown,
       ) => {
+        // Whatever was sent in its place: calling one that is not a function would end the process.
+        const acknowledge = typeof sent === "function" ? (sent as (result: { ok: boolean; code?: string }) => void) : undefined;
         try {
           const channel = await resolveAccessibleChannel(channelId);
           if (!channel) {
@@ -583,6 +597,7 @@ export function createRealtimeServer(options?: {
     clearInterval(sweep);
     clearInterval(accessSweep);
     scriptSync.close();
+    canvasRooms.close();
     await io.close();
     await pubClient.quit().catch(() => undefined);
     await subClient.quit().catch(() => undefined);
@@ -591,6 +606,7 @@ export function createRealtimeServer(options?: {
     await notificationEventsClient.quit().catch(() => undefined);
     await accessEventsClient.quit().catch(() => undefined);
     await scriptEventsClient.quit().catch(() => undefined);
+    await canvasEventsClient.quit().catch(() => undefined);
     await dbHandle.close().catch(() => undefined);
   }
 
