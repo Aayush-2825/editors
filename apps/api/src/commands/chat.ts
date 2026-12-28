@@ -257,7 +257,8 @@ async function lockedForWriting(tx: ScopedRepository, channelId: string, userId:
   const archivedProject =
     channel.projectId !== null &&
     (await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.id, channel.projectId), eq(projects.status, "archived"))).limit(1)).length > 0;
-  if (channel.isArchived || archivedProject) throw new ApiHttpError(403, "FORBIDDEN", "This channel takes no new messages.");
+  // Archived between the route's decision and the lock: as `authorize` answers it.
+  if (channel.isArchived || archivedProject) throw new ApiHttpError(409, "CONFLICT", "This channel takes no new messages.");
   return channel;
 }
 
