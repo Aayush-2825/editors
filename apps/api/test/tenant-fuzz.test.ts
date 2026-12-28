@@ -277,7 +277,6 @@ const TENANT_ROUTES: Record<string, object | undefined> = {
   [`GET ${WORKSPACE}/videos/versions/:versionId/mention-candidates`]: undefined,
   [`POST ${WORKSPACE}/tasks/:taskId/comments`]: { body: "Planted" },
   [`PATCH ${WORKSPACE}/tasks/:taskId`]: { title: "Taken" },
-  [`POST ${WORKSPACE}/tasks/:taskId/move`]: { statusId: "status-a", expectedRowVersion: 0 },
   [`GET ${WORKSPACE}/tasks/kanban/columns/:statusId`]: undefined,
   [`POST ${WORKSPACE}/tasks/:taskId/transition`]: { toStatusId: "status-a", expectedRowVersion: 0 },
   [`POST ${WORKSPACE}/tasks/:taskId/reorder`]: { beforeId: null, afterId: null },

@@ -28,7 +28,7 @@ describe("internal columns", () => {
     clean(patched);
     const moved = await as("owner", "PATCH", `/tasks/${id}`, { statusId: statuses[1]!.id, expectedRowVersion: json(patched).task.rowVersion });
     clean(moved);
-    clean(await as("owner", "POST", `/tasks/${id}/move`, { statusId: statuses[1]!.id, expectedRowVersion: json(moved).task.rowVersion }));
+    clean(await as("owner", "POST", `/tasks/${id}/transition`, { toStatusId: statuses[1]!.id, expectedRowVersion: json(moved).task.rowVersion }));
     clean(await as("owner", "GET", "/tasks"));
     clean(await as("owner", "GET", "/tasks/kanban"));
   });

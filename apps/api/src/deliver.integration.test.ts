@@ -48,7 +48,7 @@ async function sibling(taskId: string, over: Partial<typeof deliverables.$inferI
 const deliver = async (id: string, who: Who = "pm", expectedRowVersion?: number) =>
   as(who, "POST", `/deliverables/${id}/deliver`, { expectedRowVersion: expectedRowVersion ?? (await deliverableRow(id)).rowVersion });
 const move = (taskId: string, name: string, expectedRowVersion: number, reason?: string) =>
-  as("pm", "POST", `/tasks/${taskId}/move`, { statusId: status(name), expectedRowVersion, ...(reason ? { reason } : {}) });
+  as("pm", "POST", `/tasks/${taskId}/transition`, { toStatusId: status(name), expectedRowVersion, ...(reason ? { reason } : {}) });
 const reopen = async (taskId: string) => move(taskId, "in_progress", (await taskRow(taskId)).rowVersion, "Wrong music");
 
 const auditsOf = (targetId: string) =>

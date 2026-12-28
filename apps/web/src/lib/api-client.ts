@@ -35,7 +35,6 @@ import type {
   InvitationInput,
   InvitationStatus,
   LedgerEntryType,
-  MoveTaskInput,
   NormalizedAnnotationElement,
   PayoutRateMode,
   PayoutRequestStatus,
@@ -1492,15 +1491,6 @@ export const api = {
       `/api/v1/workspace/tasks/${encodeURIComponent(taskId)}`,
       {
         method: "PATCH",
-        body: JSON.stringify(input),
-        workspaceSlug: slug,
-      },
-    ),
-  moveTask: (taskId: string, input: MoveTaskInput, slug?: string | null) =>
-    apiRequest<{ task: WorkspaceTaskRow }>(
-      `/api/v1/workspace/tasks/${encodeURIComponent(taskId)}/move`,
-      {
-        method: "POST",
         body: JSON.stringify(input),
         workspaceSlug: slug,
       },

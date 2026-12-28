@@ -351,9 +351,9 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
     const targetTaskId = taskIds[0]!;
     const editorValidMove = await app.inject({
       method: "POST",
-      url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
+      url: `/api/v1/workspace/tasks/${targetTaskId}/transition`,
       headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
-      payload: { statusId: inProgressStatus.id, position: 0, expectedRowVersion: 0 },
+      payload: { toStatusId: inProgressStatus.id, expectedRowVersion: 0 },
     });
     expect(editorValidMove.statusCode).toBe(200);
     const started = (editorValidMove.json() as { task: { rowVersion: number } }).task;
@@ -361,9 +361,9 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
 
     const editorForbiddenMove = await app.inject({
       method: "POST",
-      url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
+      url: `/api/v1/workspace/tasks/${targetTaskId}/transition`,
       headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
-      payload: { statusId: approvedStatus.id, position: 0, expectedRowVersion: started.rowVersion },
+      payload: { toStatusId: approvedStatus.id, expectedRowVersion: started.rowVersion },
     });
     expect(editorForbiddenMove.statusCode).toBe(409);
     expect(editorForbiddenMove.json()).toMatchObject({ code: "SYSTEM_TRANSITION", to: "approved" });
@@ -371,9 +371,9 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
     // 7. D6: the owner cannot drag to approved either (409 SYSTEM_TRANSITION).
     const ownerApprove = await app.inject({
       method: "POST",
-      url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
+      url: `/api/v1/workspace/tasks/${targetTaskId}/transition`,
       headers: tenantHeader,
-      payload: { statusId: approvedStatus.id, position: 0, expectedRowVersion: started.rowVersion },
+      payload: { toStatusId: approvedStatus.id, expectedRowVersion: started.rowVersion },
     });
     expect(ownerApprove.statusCode).toBe(409);
     expect(ownerApprove.json()).toMatchObject({ code: "SYSTEM_TRANSITION" });
@@ -388,11 +388,10 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
     // The editor cannot move it out of approved (system-only return).
     const editorMoveOut = await app.inject({
       method: "POST",
-      url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
+      url: `/api/v1/workspace/tasks/${targetTaskId}/transition`,
       headers: { cookie: editorCookies, "x-workspace-slug": workspaceSlug },
       payload: {
-        statusId: inProgressStatus.id,
-        position: 0,
+        toStatusId: inProgressStatus.id,
         expectedRowVersion: approvedFixture!.rowVersion,
       },
     });
@@ -402,11 +401,10 @@ describe("apps/api Phase 2 integration tests (Projects, Workflows & Flat Tasks)"
     // The owner delivers it (approved -> delivered, `deliver`).
     const ownerDeliver = await app.inject({
       method: "POST",
-      url: `/api/v1/workspace/tasks/${targetTaskId}/move`,
+      url: `/api/v1/workspace/tasks/${targetTaskId}/transition`,
       headers: tenantHeader,
       payload: {
-        statusId: deliveredStatus.id,
-        position: 0,
+        toStatusId: deliveredStatus.id,
         expectedRowVersion: approvedFixture!.rowVersion,
       },
     });
