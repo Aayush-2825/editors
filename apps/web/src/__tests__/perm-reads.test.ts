@@ -50,6 +50,14 @@ const FROM_A_LISTING_KIND: Record<string, string[]> = {
   "components/production/raw-section.tsx": ["assign_raw"],
   // Of a script or of a script's version, which both list it; of a video's version it is not listed.
   "components/scripts/script-notes.tsx": ["comment_internal"],
+  // Of a storyboard, which lists it.
+  "components/storyboards/board-page.tsx": ["comment_internal"],
+};
+
+/** Not in any resource's `_perm`, and put into one answer by its route. */
+const ANSWERED_BY_A_ROUTE: Record<string, string[]> = {
+  // `GET /projects/:projectId/storyboards` says it itself (apps/api routes/storyboards).
+  "components/storyboards/board-list.tsx": ["create_storyboard"],
 };
 
 /** Functions of the web app that take an action's name. */
@@ -88,7 +96,7 @@ function readsIn(file: ts.SourceFile) {
 }
 
 const refused = (name: string, reads: string[]) =>
-  reads.filter((read) => !listed.has(read) || (partly.has(read) && !FROM_A_LISTING_KIND[name]?.includes(read)));
+  reads.filter((read) => !ANSWERED_BY_A_ROUTE[name]?.includes(read) && (!listed.has(read) || (partly.has(read) && !FROM_A_LISTING_KIND[name]?.includes(read))));
 
 const files = (folder: string): string[] =>
   readdirSync(folder).flatMap((entry) => {
