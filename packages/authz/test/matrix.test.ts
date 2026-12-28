@@ -1837,7 +1837,7 @@ it("permission-matrix.md matches the rules", async () => {
           ["view", "post", "manage_channel", "archive"],
           { kind: "channel", id: "ch-1" },
           () => (w) => {
-            Object.assign(w.channels[0]!, { kind, isMember, projectId: kind === "project" || kind === "client" ? "p-1" : null });
+            Object.assign(w.channels[0]!, { kind, isMember, projectId: kind === "project" || kind === "client" ? "p-1" : null, clientId: kind === "client" ? "c-1" : null });
           },
         ),
       ),
@@ -1849,7 +1849,7 @@ it("permission-matrix.md matches the rules", async () => {
         ["view", "edit_message", "delete_message", "react", "pin_message"],
         { kind: "message", id: "msg-1" },
         () => (w) => {
-          Object.assign(w.channels[0]!, { kind, isMember: true, projectId: kind === "dm" ? null : "p-1" });
+          Object.assign(w.channels[0]!, { kind, isMember: true, projectId: kind === "dm" ? null : "p-1", clientId: kind === "client" ? "c-1" : null });
           w.messages[0]!.authorUserId = "u-someone-else";
         },
       ),
