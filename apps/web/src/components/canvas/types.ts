@@ -1,7 +1,7 @@
 import type { StatusName } from "@/components/ui/status";
 
-/** The kinds of CANVAS-MODE-PLAN section 4 that the spike draws. */
-export const CANVAS_KINDS = ["storyboard_frame", "script_block", "project_file", "deliverable", "note", "task"] as const;
+/** The kinds of CANVAS-MODE-PLAN section 4. */
+export const CANVAS_KINDS = ["storyboard_frame", "script_block", "script", "project_file", "deliverable", "note", "task", "comment"] as const;
 export type CanvasKind = (typeof CANVAS_KINDS)[number];
 
 /** What the reader may see of what an item stands for. It never holds the address of a video. */
