@@ -4,9 +4,12 @@
  * by this. A list built this way holds exactly the rows `view` allows one at a
  * time. The `visible*` conditions are for staff and match nothing for clients.
  */
+import type { ResourceRef } from "../actions.js";
+import { resolveTarget } from "../rules/target.js";
 import {
   and,
   assignedRaw,
+  comments,
   deliverableProjectOpenToClient,
   deliverables,
   eq,
@@ -16,6 +19,7 @@ import {
   isNotNull,
   isNull,
   not,
+  or,
   projectHasClientVisibleWork,
   projectFiles,
   projects,
@@ -210,4 +214,15 @@ export function clientDeliverableCondition(ctx: PolicyContext) {
     isNull(deliverables.deletedAt),
     shownToClients(),
   )!;
+}
+
+/**
+ * A `comments` condition for a list about `subject` read outside the team: the notes written for
+ * the reader's company (`companyReads`). Nothing for a member, who reads them all.
+ */
+export function outsideCommentCondition(ctx: PolicyContext, subject: ResourceRef) {
+  const { actor } = ctx;
+  if (actor.kind === "member") return undefined;
+  const reader = actor.kind === "client" ? actor.clientId : (resolveTarget(ctx, subject)?.project?.clientId ?? null);
+  return or(isNull(comments.clientId), reader === null ? undefined : eq(comments.clientId, reader));
 }

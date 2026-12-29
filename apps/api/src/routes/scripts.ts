@@ -1,5 +1,5 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, clientScriptVersionCondition, scriptViewCondition, toPerm, type PolicyContext, type ResourceAction, type ResourceRef } from "@repo/authz";
+import { actorUserId, authorize, clientScriptVersionCondition, outsideCommentCondition, scriptViewCondition, toPerm, type PolicyContext, type ResourceAction, type ResourceRef } from "@repo/authz";
 import {
   and,
   asc,
@@ -411,7 +411,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
 
     app.get("/api/v1/workspace/script-versions/:versionId/comments", { schema: { params: versionParams, querystring: pageQuerySchema } }, async (request) => {
       const { versionId } = request.params;
-      const { authz, repo } = await forNotes(request, versionId, "view");
+      const { authz, repo, policy: reading, ref } = await forNotes(request, versionId, "view");
       const forClient = authz.actor.kind === "client";
       const keys = keyset({ list: "script-comments", filters: { versionId }, sortBy: comments.createdAt, id: comments.id, direction: "asc", ...request.query });
       const rows = await repo
@@ -419,7 +419,7 @@ export function createScriptRoutes(deps: ScriptRoutesDeps): FastifyPluginAsyncZo
         .from(comments)
         .leftJoin(users, eq(users.id, comments.authorUserId))
         // As on a video: a client reads the notes to them, a deleted one emptied; staff see no deleted ones.
-        .where(and(eq(comments.scriptVersionId, versionId), forClient ? eq(comments.audience, "client") : isNull(comments.deletedAt), keys.after))
+        .where(and(eq(comments.scriptVersionId, versionId), forClient ? and(eq(comments.audience, "client"), outsideCommentCondition(reading, ref)) : isNull(comments.deletedAt), keys.after))
         .orderBy(...keys.orderBy)
         .limit(keys.fetch);
       const { items, nextCursor } = keys.page(rows, (row) => row.comment.id);

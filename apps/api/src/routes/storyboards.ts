@@ -3,7 +3,7 @@
  * published version of it, on other routes.
  */
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, clientStoryboardVersionCondition, storyboardViewCondition, toPerm, type PolicyContext } from "@repo/authz";
+import { actorUserId, authorize, clientStoryboardVersionCondition, outsideCommentCondition, storyboardViewCondition, toPerm, type PolicyContext } from "@repo/authz";
 import {
   and, asc, latestShownStoryboardVersion, comments, eq, inArray, isNotNull, isNull, keyset, gt, scripts, storyboardExports, tasks, storyboardFrames, storyboardImages, storyboards, storyboardVersionFrames,
   storyboardVersions, textId, users, type Database, type ScopedRepository,
@@ -419,13 +419,13 @@ export function createStoryboardRoutes(deps: StoryboardRoutesDeps): FastifyPlugi
 
     app.get("/api/v1/workspace/storyboard-versions/:versionId/comments", { schema: { params: versionParams, querystring: pageQuerySchema } }, async (request) => {
       const { versionId } = request.params;
-      const { authz, repo } = await forNotes(request, versionId, "view");
+      const { authz, repo, policy, ref } = await forNotes(request, versionId, "view");
       if (authz.actor.kind !== "client") return notesPage(authz, repo, { versionId }, request.query);
       const keys = keyset({ list: "storyboard-comments", filters: { versionId }, sortBy: comments.createdAt, id: comments.id, direction: "asc", ...request.query });
       const rows = await repo
         .select({ id: comments.id, cursorKey: keys.key })
         .from(comments)
-        .where(and(eq(comments.storyboardVersionId, versionId), eq(comments.audience, "client"), keys.after))
+        .where(and(eq(comments.storyboardVersionId, versionId), eq(comments.audience, "client"), outsideCommentCondition(policy, ref), keys.after))
         .orderBy(...keys.orderBy)
         .limit(keys.fetch);
       const { items, nextCursor } = keys.page(rows, (row) => row.id);
