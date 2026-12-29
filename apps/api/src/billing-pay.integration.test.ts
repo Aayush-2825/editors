@@ -34,6 +34,8 @@ const invoicesOfA = () =>
 
 beforeEach(async () => {
   await setRole("agency_owner");
+  // Pay goes to the unpaid plan invoice when there is one (D17): each test starts with none.
+  await handle.db.update(workspaceInvoices).set({ status: "void", voidedAt: new Date() }).where(eq(workspaceInvoices.workspaceId, "a"));
   await setWorkspace({
     status: "active",
     planConfig: { ...DEFAULT_PLAN_CONFIG, priceCents: 9900, currency: "USD" },
@@ -65,7 +67,8 @@ describe("owner plan payment", () => {
     const both = randomUUID();
     const raced = await Promise.all([pay({ provider: "stripe" }, both), pay({ provider: "stripe" }, both)]);
     expect(raced.map((r) => r.statusCode)).toContain(201);
-    expect((await invoicesOfA()).length).toBe(before + 2);
+    // The second press found the first's invoice unpaid and went to it.
+    expect((await invoicesOfA()).length).toBe(before + 1);
   });
 
   it("requires a key, and refuses one reused for another request", async () => {
@@ -197,8 +200,10 @@ describe("production configuration", () => {
     SHARE_LINK_TOKEN_KEYS: `k1:${Buffer.alloc(32, 1).toString("base64")}`,
   };
 
-  it("does not start without the webhook secret", () => {
-    expect(() => validateApiEnv(env)).toThrow(/BILLING_WEBHOOK_SECRET/);
-    expect(() => validateApiEnv({ ...env, BILLING_WEBHOOK_SECRET: "whsec" })).not.toThrow();
+  it("starts with no payment provider, and not with half of one", () => {
+    expect(() => validateApiEnv(env)).not.toThrow();
+    expect(() => validateApiEnv({ ...env, STRIPE_SECRET_KEY: "sk_test_fixture" })).toThrow(/stripe is half configured/);
+    expect(() => validateApiEnv({ ...env, STRIPE_SECRET_KEY: "sk_test_fixture", STRIPE_WEBHOOK_SECRET: "whsec_fixture" })).not.toThrow();
+    expect(() => validateApiEnv({ ...env, RAZORPAY_KEY_ID: "rzp_test_fixture" })).toThrow(/razorpay is half configured/);
   });
 });

@@ -1,4 +1,5 @@
 import cors from "@fastify/cors";
+import { paymentProvidersFromEnv, type PaymentProviders } from "@repo/billing";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import {
@@ -111,6 +112,8 @@ export interface BuildApiServerDeps {
   authRateLimit?: boolean;
   /** Signs billing webhooks; without one every delivery is refused. Defaults to `BILLING_WEBHOOK_SECRET`. */
   billingWebhookSecret?: string;
+  /** Stripe and Razorpay. Defaults to those whose variables are set. */
+  paymentProviders?: PaymentProviders;
   /** Proxy hops whose `X-Forwarded-For` is believed (Fastify `trustProxy`). Default: loopback only. */
   trustProxy?: string;
   authMethods?: AuthMethodsSummary;
@@ -325,8 +328,10 @@ export async function buildApiServer(
     }),
   );
 
+  const paymentProviders = deps.paymentProviders ?? paymentProvidersFromEnv(process.env);
   await app.register(
     createPlatformBillingRoutes({
+      providers: paymentProviders,
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
@@ -594,6 +599,7 @@ export async function buildApiServer(
       auth: deps.auth,
       domainConfig: deps.domainConfig,
       webhookSecret: deps.billingWebhookSecret ?? process.env.BILLING_WEBHOOK_SECRET,
+      providers: paymentProviders,
     }),
   );
 

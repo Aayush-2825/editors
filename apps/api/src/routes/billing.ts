@@ -1,8 +1,12 @@
 import type { AppAuth } from "@repo/auth";
 import { actorUserId, toPerm } from "@repo/authz";
-import { verifyBillingWebhook } from "@repo/billing";
+import { insertInvoice, isBillingCurrency, taxRateOf } from "@repo/commands";
+import { verifyBillingWebhook, type OnlineProvider, type PaymentProviders } from "@repo/billing";
 import {
   and,
+  auditLogs,
+  billingPaymentAttempts,
+  billingReceipts,
   billingWebhookEvents,
   desc,
   eq,
@@ -13,6 +17,8 @@ import {
   mergePlanConfig,
   not,
   storageUsageSnapshots,
+  workspaceBillingProfiles,
+  workspaceInvoiceLines,
   workspaceInvoices,
   workspaces,
   type Database,
@@ -21,8 +27,11 @@ import {
 } from "@repo/db";
 import {
   BILLING_PROVIDERS,
+  billingDetailsSchema,
   billingWebhookSchema,
   computeStorageQuotaState,
+  CURRENCY_PROVIDER,
+  invoiceCheckoutSchema,
   pageQuerySchema,
   planCheckoutSchema,
   purchaseStorageSchema,
@@ -33,13 +42,18 @@ import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provid
 import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import {
+  billingPageOf,
   confirmPayment,
-  createInvoice,
   failPayment,
   INVOICE_COLUMNS,
+  invoiceRow,
+  lockWorkspace,
+  orderStorage,
   planPrice,
-  storagePrice,
+  auditNewInvoice,
 } from "../commands/billing.js";
+import { pay, unpaidPlanInvoice } from "../commands/checkout.js";
+import { applyProviderMessage } from "../commands/provider-messages.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
@@ -49,12 +63,30 @@ export interface BillingRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
-  /** No secret: every delivery is refused (401), in every environment. */
+  /** Signs our own test envelope. Without it, and always in production, that envelope is refused. */
   webhookSecret?: string;
+  /** Those with all of their secrets; a provider that is not here is not offered. */
+  providers: PaymentProviders;
 }
 
 /** Raw webhook bodies, kept by the webhook route's parser for the signature check. */
-const rawBodies = new WeakMap<FastifyRequest, string>();
+const rawBodies = new WeakMap<FastifyRequest, Buffer>();
+
+type Profile = typeof workspaceBillingProfiles.$inferSelect;
+
+/** What the owner filled in; version 0 while there is nothing. */
+const detailsOf = (profile: Profile | undefined) => ({
+  legalName: profile?.legalName ?? "",
+  address: profile?.address ?? "",
+  country: profile?.country ?? "",
+  taxNumber: profile?.taxNumber ?? "",
+  rowVersion: profile?.rowVersion ?? 0,
+});
+
+const planConfig_currency = (plan: { currency?: string } | undefined) => {
+  const currency = plan?.currency ?? "USD";
+  return isBillingCurrency(currency) ? currency : null;
+};
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
@@ -96,24 +128,112 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       return { invoices: items.map((row) => row.invoice), nextCursor, _perm };
     });
 
+    app.get("/api/v1/workspace/billing/invoices/:invoiceId", { schema: { params: z.object({ invoiceId: z.string().min(1) }) } }, async (request) => {
+      const { repo, _perm } = await billingReader(request);
+      const invoice = await invoiceRow(repo, request.params.invoiceId);
+      const [lines, [attempt], [receipt]] = await Promise.all([
+        repo
+          .select({ kind: workspaceInvoiceLines.kind, description: workspaceInvoiceLines.description, quantity: workspaceInvoiceLines.quantity, amountCents: workspaceInvoiceLines.amountCents })
+          .from(workspaceInvoiceLines)
+          .where(eq(workspaceInvoiceLines.invoiceId, invoice.id))
+          .orderBy(workspaceInvoiceLines.position),
+        repo.select().from(billingPaymentAttempts).where(eq(billingPaymentAttempts.invoiceId, invoice.id)).orderBy(desc(billingPaymentAttempts.createdAt)).limit(1),
+        repo.select({ number: billingReceipts.number }).from(billingReceipts).where(eq(billingReceipts.invoiceId, invoice.id)).limit(1),
+      ]);
+      // In words only: no provider's text, id or address of a payment page.
+      const lastPayment = !attempt
+        ? null
+        : attempt.outcome === "duplicate" || attempt.outcome === "mismatch"
+          ? attempt.outcome
+          : invoice.status !== "paid" && attempt.providerPaidSeenAt
+            ? "confirming"
+            : invoice.status !== "paid" && attempt.failureCode
+              ? "failed"
+              : null;
+      return { invoice, lines, lastPayment, receiptNumber: receipt?.number ?? null, _perm };
+    });
+
+    app.get("/api/v1/workspace/billing/invoices/:invoiceId/receipt", { schema: { params: z.object({ invoiceId: z.string().min(1) }) } }, async (request) => {
+      const { repo, _perm } = await billingReader(request);
+      const invoice = await invoiceRow(repo, request.params.invoiceId);
+      const [receipt] = await repo
+        .select({ number: billingReceipts.number, issuedAt: billingReceipts.issuedAt, seller: billingReceipts.seller, buyer: billingReceipts.buyer })
+        .from(billingReceipts)
+        .where(eq(billingReceipts.invoiceId, invoice.id))
+        .limit(1);
+      if (!receipt) throw new ApiHttpError(404, "RECEIPT_NOT_FOUND", "There is no receipt until the invoice is paid.");
+      const lines = await repo
+        .select({ description: workspaceInvoiceLines.description, amountCents: workspaceInvoiceLines.amountCents })
+        .from(workspaceInvoiceLines)
+        .where(eq(workspaceInvoiceLines.invoiceId, invoice.id))
+        .orderBy(workspaceInvoiceLines.position);
+      return { receipt, invoice, lines, _perm };
+    });
+
+    app.patch("/api/v1/workspace/billing/profile", { schema: { body: billingDetailsSchema } }, async (request) => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo, actor } = authz;
+      await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "billing_pay");
+      const { expectedRowVersion, ...details } = request.body;
+      return repo.transaction(async (tx) => {
+        await lockWorkspace(tx);
+        const [current] = await tx.select().from(workspaceBillingProfiles).limit(1);
+        // No row yet reads as version 0.
+        if ((current?.rowVersion ?? 0) !== expectedRowVersion) {
+          throw new ApiHttpError(409, "STALE_RESOURCE", "These details changed meanwhile. Reload and try again.");
+        }
+        const [saved] = current
+          ? await tx
+              .update(workspaceBillingProfiles)
+              .set({ ...details, rowVersion: current.rowVersion + 1, updatedAt: new Date() })
+              .where(eq(workspaceBillingProfiles.id, current.id))
+              .returning()
+          : await tx.insert(workspaceBillingProfiles).values({ id: generateId(), ...details }).returning();
+        // Which fields, never what is in them.
+        await tx.insert(auditLogs).values({
+          id: generateId(),
+          actorUserId: actorUserId(actor)!,
+          action: "billing.profile_updated",
+          targetType: "billing_profile",
+          targetId: saved!.id,
+          ipAddress: getClientIp(request),
+          userAgent: getUserAgent(request),
+          metadata: { fields: Object.keys(details) },
+        });
+        return { profile: detailsOf(saved!) };
+      });
+    });
+
     app.get("/api/v1/workspace/billing", async (request) => {
       const { repo, workspaceId, _perm } = await billingReader(request);
 
-      const [ws, usage, snapshots, invoices] = await Promise.all([
+      const [ws, usage, snapshots, invoices, [profile]] = await Promise.all([
         repo
           .select({ planConfig: workspaces.planConfig, status: workspaces.status })
           .from(workspaces)
           .where(eq(workspaces.id, workspaceId))
           .limit(1),
         repo.storageUsage(),
+        // Named, so that a new column is not sent without being asked for.
         repo
-          .select()
+          .select({
+            id: storageUsageSnapshots.id,
+            workspaceId: storageUsageSnapshots.workspaceId,
+            billedBytes: storageUsageSnapshots.billedBytes,
+            previewBytes: storageUsageSnapshots.previewBytes,
+            egressBytes: storageUsageSnapshots.egressBytes,
+            snapshotDate: storageUsageSnapshots.snapshotDate,
+            createdAt: storageUsageSnapshots.createdAt,
+            quotaBytes: storageUsageSnapshots.quotaBytes,
+          })
           .from(storageUsageSnapshots)
           .where(eq(storageUsageSnapshots.workspaceId, workspaceId))
           .orderBy(desc(storageUsageSnapshots.snapshotDate))
           .limit(30),
         recentInvoices(repo, workspaceId),
+        repo.select().from(workspaceBillingProfiles).limit(1),
       ]);
+      const currency = planConfig_currency(ws[0]?.planConfig);
 
       const planConfig = ws[0]?.planConfig ?? {
         tierName: "standard",
@@ -132,39 +252,83 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         quotaState,
         snapshots,
         invoices,
+        profile: detailsOf(profile),
+        nextInvoiceDate: profile?.automatic ? profile.nextPeriodStart : null,
+        /** The providers that can take this plan's currency. */
+        providers: currency && deps.providers[CURRENCY_PROVIDER[currency]] ? [CURRENCY_PROVIDER[currency]] : [],
         _perm,
       };
     });
 
     // §5.7: paying is allowed in a read-only workspace. The body names only the
     // provider; anything else the client sends (an amount) is dropped.
+    const auditOf = (request: FastifyRequest, userId: string) => ({ actorUserId: userId, ipAddress: getClientIp(request), userAgent: getUserAgent(request) });
+    const payer = async (request: FastifyRequest, action: "billing_pay" | "billing_purchase_storage") => {
+      const authz = await requireRequestAuthz(deps, request);
+      const { repo, actor } = authz;
+      await authz.authorize({ kind: "workspace", id: repo.workspaceId }, action);
+      const userId = actorUserId(actor)!;
+      return { repo, userId, audit: auditOf(request, userId) };
+    };
+
     app.post(
       "/api/v1/workspace/billing/invoices",
       { schema: { body: planCheckoutSchema } },
       async (request, reply) => {
-        const authz = await requireRequestAuthz(deps, request);
-        const { repo, actor } = authz;
-        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "billing_pay");
-        const userId = actorUserId(actor)!;
-        return idempotently(repo, request, reply, userId, async (complete) => {
-          const { amountCents, currency, tierName } = await planPrice(repo);
-          return createInvoice(
-            repo,
-            {
-              amountCents,
-              currency,
-              provider: request.body.provider,
-              domainConfig: deps.domainConfig,
-              audit: {
-                actorUserId: userId,
-                ipAddress: getClientIp(request),
-                userAgent: getUserAgent(request),
-              },
-              metadata: { plan: tierName },
+        const { repo, userId, audit } = await payer(request, "billing_pay");
+        const { provider } = request.body;
+        return idempotently(repo, request, reply, userId, async (complete) =>
+          pay(repo, {
+            provider,
+            providers: deps.providers,
+            billingPage: await billingPageOf(repo, deps.domainConfig),
+            known: await unpaidPlanInvoice(repo),
+            // The invoice that is unpaid; only a manual workspace with none gets a new one (D17).
+            resolve: async (tx) => {
+              const unpaid = await unpaidPlanInvoice(tx);
+              if (unpaid) return { invoiceId: unpaid, created: false };
+              const [profile] = await tx.select({ automatic: workspaceBillingProfiles.automatic }).from(workspaceBillingProfiles).limit(1);
+              if (profile?.automatic) {
+                throw new ApiHttpError(409, "PLAN_INVOICED_AUTOMATICALLY", "Your plan is invoiced every month. There is nothing to pay now.");
+              }
+              const { amountCents, currency, tierName } = await planPrice(tx);
+              if (!isBillingCurrency(currency)) throw new ApiHttpError(422, "PROVIDER_NOT_AVAILABLE", "This payment method isn't available for your currency.");
+              const created = await insertInvoice(tx, {
+                kind: "plan",
+                currency,
+                provider,
+                charges: [{ kind: "plan", description: `${tierName} plan`, quantity: 1, amountCents, detail: { tierName } }],
+                taxRateBp: await taxRateOf(tx),
+              });
+              await auditNewInvoice(tx, audit, "billing.invoice_created", created.id, { amountCents: created.amountCents, currency, provider, plan: tierName });
+              return { invoiceId: created.id, created: true };
             },
+            respond: (invoice, page) => ({ invoice, checkoutUrl: page.url }),
             complete,
-          );
-        });
+          }),
+        );
+      },
+    );
+
+    app.post(
+      "/api/v1/workspace/billing/invoices/:invoiceId/checkout",
+      { schema: { params: z.object({ invoiceId: z.string().min(1) }), body: invoiceCheckoutSchema } },
+      async (request, reply) => {
+        const { repo, userId } = await payer(request, "billing_pay");
+        const { invoiceId } = request.params;
+        // Another workspace's invoice is 404 before anything else happens.
+        await invoiceRow(repo, invoiceId);
+        return idempotently(repo, request, reply, userId, async (complete) =>
+          pay(repo, {
+            provider: request.body.provider,
+            providers: deps.providers,
+            billingPage: await billingPageOf(repo, deps.domainConfig),
+            known: invoiceId,
+            resolve: async () => ({ invoiceId, created: false }),
+            respond: (_invoice, page) => ({ url: page.url, expiresAt: page.expiresAt }),
+            complete,
+          }),
+        );
       },
     );
 
@@ -174,31 +338,19 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
       "/api/v1/workspace/billing/storage",
       { schema: { body: purchaseStorageSchema } },
       async (request, reply) => {
-        const authz = await requireRequestAuthz(deps, request);
-        const { repo, actor } = authz;
-        await authz.authorize({ kind: "workspace", id: repo.workspaceId }, "billing_purchase_storage");
-        const userId = actorUserId(actor)!;
+        const { repo, userId, audit } = await payer(request, "billing_purchase_storage");
         const { gigabytes, provider } = request.body;
-        return idempotently(repo, request, reply, userId, async (complete) => {
-          const { amountCents, currency, pricePerGbCents } = await storagePrice(repo, gigabytes);
-          return createInvoice(
-            repo,
-            {
-              amountCents,
-              currency,
-              provider,
-              storageGb: gigabytes,
-              domainConfig: deps.domainConfig,
-              audit: {
-                actorUserId: userId,
-                ipAddress: getClientIp(request),
-                userAgent: getUserAgent(request),
-              },
-              metadata: { pricePerGbCents },
-            },
+        return idempotently(repo, request, reply, userId, async (complete) =>
+          pay(repo, {
+            provider,
+            providers: deps.providers,
+            billingPage: await billingPageOf(repo, deps.domainConfig),
+            known: null,
+            resolve: async (tx) => ({ invoiceId: await orderStorage(tx, gigabytes, provider, audit), created: true }),
+            respond: (invoice, page) => ({ invoice, checkoutUrl: page.url }),
             complete,
-          );
-        });
+          }),
+        );
       },
     );
 
@@ -208,8 +360,8 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
     await app.register(async (plain) => {
       const webhooks = plain.withTypeProvider<ZodTypeProvider>();
       webhooks.removeContentTypeParser("application/json");
-      webhooks.addContentTypeParser("application/json", { parseAs: "string" }, (request, body, done) => {
-        rawBodies.set(request, String(body));
+      webhooks.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, body, done) => {
+        rawBodies.set(request, body as Buffer);
         done(null, undefined);
       });
       webhooks.post(
@@ -219,7 +371,6 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             params: z.object({
               provider: z.enum(BILLING_PROVIDERS),
             }),
-            body: billingWebhookSchema,
           },
           // Before parsing and validation: an unsigned delivery learns nothing,
           // not even whether its body is JSON. No secret configured refuses all.
@@ -228,24 +379,47 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               const value = request.headers[name];
               return typeof value === "string" ? value : undefined;
             };
-            const valid = verifyBillingWebhook({
-              secret: deps.webhookSecret,
-              rawBody: rawBodies.get(request),
-              signature: header("x-billing-signature"),
-              timestamp: header("x-billing-timestamp"),
-            });
-            if (!valid) throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+            const { provider } = request.params as { provider: BillingProviderName };
+            const raw = rawBodies.get(request) ?? Buffer.alloc(0);
+            const refused = new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+            // A provider's own message is told by its signature header.
+            if (provider !== "manual" && (header("stripe-signature") ?? header("x-razorpay-signature")) !== undefined) {
+              if (!deps.providers[provider]?.verify(raw, request.headers)) throw refused;
+              return;
+            }
+            const valid =
+              deps.domainConfig.nodeEnv !== "production" &&
+              verifyBillingWebhook({
+                secret: deps.webhookSecret,
+                rawBody: raw.toString("utf8"),
+                signature: header("x-billing-signature"),
+                timestamp: header("x-billing-timestamp"),
+              });
+            if (!valid) throw refused;
+            let body: unknown;
             try {
-              request.body = JSON.parse(rawBodies.get(request) ?? "") as typeof request.body;
+              body = JSON.parse(raw.toString("utf8"));
             } catch {
               throw new ApiHttpError(400, "INVALID_JSON", "The webhook body is not valid JSON.");
             }
+            const envelope = billingWebhookSchema.safeParse(body);
+            if (!envelope.success) throw new ApiHttpError(400, "VALIDATION_ERROR", "Request validation failed.");
+            request.body = envelope.data as typeof request.body;
           },
         },
         async (request) => {
-
-          const { eventId, eventType, workspaceId, invoiceId, amountCents, currency, occurredAt } = request.body;
           const provider = request.params.provider as BillingProviderName;
+          // Only the envelope leaves a body here; a provider's message is read from its bytes.
+          if (!request.body) {
+            const name = provider as OnlineProvider;
+            const webhook = deps.providers[name]!.read(rawBodies.get(request)!);
+            if (!webhook) throw new ApiHttpError(400, "INVALID_JSON", "The webhook body is not a message of this provider.");
+            if (webhook.testMode && deps.domainConfig.nodeEnv === "production") {
+              throw new ApiHttpError(400, "TEST_MODE_MESSAGE", "Test mode messages are refused.");
+            }
+            return applyProviderMessage(deps.db, deps.providers, name, webhook, (line) => request.log.warn(line));
+          }
+          const { eventId, eventType, workspaceId, invoiceId, amountCents, currency, occurredAt } = request.body as z.infer<typeof billingWebhookSchema>;
           const overageToggle =
             eventType === "subscription.overage_enabled" || eventType === "subscription.overage_disabled";
           if (eventType === "invoice.paid" && (!invoiceId || amountCents === undefined || !currency)) {
@@ -281,7 +455,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
                 provider,
                 eventId,
                 eventType,
-                payload: request.body as unknown as Record<string, unknown>,
+                payload: request.body as Record<string, unknown>,
                 occurredAt: occurredAt ? new Date(occurredAt) : null,
               })
               .onConflictDoNothing({ target: [billingWebhookEvents.provider, billingWebhookEvents.eventId] })

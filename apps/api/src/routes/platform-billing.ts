@@ -2,6 +2,7 @@
  * Billing console actions for one workspace (F11, D17): platform admins only.
  * Responses carry billing metadata and storage totals, never content rows.
  */
+import type { PaymentProviders } from "@repo/billing";
 import { requirePlatformAdmin, type AppAuth, type SendAuthEmailFn } from "@repo/auth";
 import { createRepository, desc, eq, workspaceInvoices, workspaces, type Database } from "@repo/db";
 import {
@@ -29,6 +30,7 @@ export interface PlatformBillingRoutesDeps {
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
   sendEmail: SendAuthEmailFn;
+  providers: PaymentProviders;
 }
 
 const params = z.object({ workspaceId: z.string().min(1) });
@@ -118,13 +120,13 @@ export function createPlatformBillingRoutes(deps: PlatformBillingRoutesDeps): Fa
     app.post(`${invoiceBase}/record-payment`, { schema: { params: invoiceParams, body: recordPaymentSchema } }, async (request, reply) => {
       const { repo, audit } = await open(request, request.params.workspaceId);
       return idempotently(repo, request, reply, audit.actorUserId, (complete) =>
-        recordPayment(repo, request.params.invoiceId, request.body, audit, complete), 200);
+        recordPayment(repo, deps.providers, request.params.invoiceId, request.body, audit, complete), 200);
     });
 
     app.post(`${invoiceBase}/void`, { schema: { params: invoiceParams, body: voidInvoiceSchema } }, async (request, reply) => {
       const { repo, audit } = await open(request, request.params.workspaceId);
       return idempotently(repo, request, reply, audit.actorUserId, (complete) =>
-        voidInvoice(repo, request.params.invoiceId, request.body, audit, complete), 200);
+        voidInvoice(repo, deps.providers, request.params.invoiceId, request.body, audit, complete), 200);
     });
 
     app.post(`${invoiceBase}/extend-grace`, { schema: { params: invoiceParams, body: extendGraceSchema } }, async (request, reply) => {

@@ -17,6 +17,10 @@ import {
   uploadReservations,
   uploadSessions,
   workspaceInvoices,
+  billingPaymentAttempts,
+  billingReceipts,
+  workspaceBillingProfiles,
+  workspaceInvoiceLines,
   eq,
   guestIdentities,
   guestSessions,
@@ -61,6 +65,7 @@ import type { StorageClient } from "@repo/storage";
 import { createHash } from "node:crypto";
 import type { Redis } from "ioredis";
 import { buildApiServer, type BuildApiServerDeps } from "../src/app.js";
+import { testProviders } from "./providers.js";
 import { createMailbox, signUpInvited, type InvitedUser, type InvitedUserInput } from "./invited-user.js";
 import type { DomainConfig } from "../src/lib/domain.js";
 import type { LiveScripts } from "../src/lib/live-scripts.js";
@@ -385,6 +390,10 @@ export async function snapshot(ws: "a" | "b") {
       editorLedgerEntries,
       payoutRequests,
       workspaceInvoices,
+      workspaceInvoiceLines,
+      billingPaymentAttempts,
+      billingReceipts,
+      workspaceBillingProfiles,
       projectFileMedia,
       rawAssignments,
       rawFolders,
@@ -482,6 +491,7 @@ export async function startHarnessWith(
     sendGuestCode: (mail) => guestMail.send(mail),
     rateLimitMax: 1000,
     billingWebhookSecret: WEBHOOK_SECRET,
+    paymentProviders: testProviders(),
     allowPublicSignUp: false,
     storage,
     liveScripts: storedScripts,
