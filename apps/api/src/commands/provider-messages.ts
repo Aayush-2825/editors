@@ -80,8 +80,6 @@ async function apply(tx: ScopedRepository, eventId: string, attempt: Attempt, me
   switch (message.type) {
     case "paid": {
       if (attempt.status === "succeeded") return paidAgain(tx, eventId, attempt, message);
-      // "Paid" can come before the page's own id was stored.
-      if (!attempt.externalId && message.externalId) await set({ externalId: message.externalId });
       const result = await confirmPayment(tx, {
         eventId,
         invoiceId: attempt.invoiceId,
@@ -89,6 +87,9 @@ async function apply(tx: ScopedRepository, eventId: string, attempt: Attempt, me
         currency: message.currency,
         attempt: { id: attempt.id, paymentId: message.paymentId },
       });
+      // "Paid" can come before the page's own id was stored. Written after the invoice: rows are
+      // taken in the order of MASTER-EXECUTION-PLAN §5.
+      if (!attempt.externalId && message.externalId) await set({ externalId: message.externalId });
       return result.outcome;
     }
     case "expired":
