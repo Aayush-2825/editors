@@ -2,6 +2,7 @@ import { getTableName } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import type { Database as RawDatabase } from "../client.js";
 import { rawDatabase, type Database } from "../handle.js";
+import { nextDocumentNumber, type DocumentSeries } from "./document-numbers.js";
 import { containerQueries, type ContainerQueries } from "./containers.js";
 import { rawQueries, type RawQueries } from "./raw.js";
 import { storeProjectAccessRequest, type StoreProjectAccessRequest } from "./project-access.js";
@@ -26,6 +27,8 @@ export interface ScopedRepository extends Queries {
   storeProjectAccessRequest: (input: StoreProjectAccessRequest) => Promise<boolean>;
   /** What this workspace stores (B7-PLAN §5.4): the one number every reader shows. Sees the transaction it runs in. */
   storageUsage: () => Promise<StorageUsage>;
+  /** The next invoice or receipt number. Take it last: every payment on the platform queues for this row. */
+  nextDocumentNumber: (series: DocumentSeries) => Promise<string>;
   /** Tree A: containers and what lies below them. Sees the transaction it runs in. */
   readonly containers: ContainerQueries;
   /** Tree B: raw folders and files. Sees the transaction it runs in. */
@@ -83,6 +86,7 @@ function buildScope(
     updateVersioned: createUpdateVersioned(queries),
     storeProjectAccessRequest: (input) => storeProjectAccessRequest(executor, workspaceId, input),
     storageUsage: () => storageUsage(executor, workspaceId),
+    nextDocumentNumber: (series) => nextDocumentNumber(executor, series),
     containers: containerQueries(executor, workspaceId),
     raw: rawQueries(executor, workspaceId),
     transaction: (work) => executor.transaction((tx) => work(buildScope(tx, workspaceId))),
