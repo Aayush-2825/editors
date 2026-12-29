@@ -61,8 +61,9 @@ async function paidAgain(tx: ScopedRepository, eventId: string, attempt: Attempt
     return "mismatch";
   }
   if (!attempt.externalPaymentId || !message.paymentId) return "repeat";
-  // A second, different payment on one page: somebody has to give it back.
-  await set({ outcome: "duplicate", ...listed });
+  // A second, different payment on one page: somebody has to give it back. A page whose money did not
+  // match stays listed as that, or the console would show only the lesser of its two troubles.
+  await set({ outcome: attempt.outcome === "mismatch" ? "mismatch" : "duplicate", ...listed });
   await audit(tx, "billing.payment_duplicate", attempt.invoiceId, {
     eventId,
     amountCents: message.amountCents,

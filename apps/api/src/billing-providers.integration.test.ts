@@ -197,6 +197,16 @@ describe("a paid message", () => {
     expect(await receipts(id)).toHaveLength(1);
   });
 
+  it("a later payment on a page whose money did not match stays listed as a mismatch", async () => {
+    const { id, attempt } = await opened();
+    await ok(deliver(app, "stripe", paid(attempt, { amount_total: 1 })));
+    await handle.db.update(billingPaymentAttempts).set({ resolvedAt: new Date(), resolutionNote: "looked at" }).where(eq(billingPaymentAttempts.id, attempt.id));
+    expect(await ok(deliver(app, "stripe", paid(attempt, { payment_intent: "pi_second" })))).toMatchObject({ applied: false });
+    expect((await attempts(id))[0]).toMatchObject({ outcome: "mismatch", resolvedAt: null, resolutionNote: null });
+    expect((await row(id)).status).toBe("open");
+    expect(await audits(id)).toEqual(["billing.payment_duplicate", "billing.payment_mismatch"]);
+  });
+
   it("is honoured for a voided invoice", async () => {
     const { id, attempt } = await opened();
     await handle.db.update(workspaceInvoices).set({ status: "void", voidedAt: new Date() }).where(eq(workspaceInvoices.id, id));
