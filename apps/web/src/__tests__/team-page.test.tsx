@@ -150,6 +150,15 @@ describe("the members", () => {
     expect(within((await screen.findByText("Priya")).closest("tr")!).getByText("In-house")).toBeDefined();
   });
 
+  it("call a client reviewer a client contact, whatever was stored for them", async () => {
+    const stored = { employmentType: "in_house", clientId: "acme", projectIds: ["p1"] };
+    api.listMembers.mockResolvedValue({ members: [member("sofia", "Sofia", "client_reviewer", stored)], nextCursor: null });
+    open();
+    const row = (await screen.findByText("Sofia")).closest("tr")!;
+    expect(within(row).getByText("Client contact")).toBeDefined();
+    expect(within(row).queryByText("In-house")).toBeNull();
+  });
+
   it("show no address of a member or of somebody invited, anywhere", async () => {
     const { container } = open();
     await screen.findByText("Priya");
