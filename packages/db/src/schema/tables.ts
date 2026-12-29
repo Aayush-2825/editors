@@ -1702,6 +1702,11 @@ export const comments = pgTable(
     plainText: text("plain_text").notNull(),
     /** D9: set by the command (staff top level internal, client/guest client, replies inherit). */
     audience: text("audience").$type<CommentAudience>().notNull(),
+    /**
+     * The company the project was of when a note on a published version was written; only it,
+     * outside the team, reads the note. Its project may move. Null on the team's own subjects.
+     */
+    clientId: text("client_id"),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1790,6 +1795,11 @@ export const comments = pgTable(
       name: "comments_ws_guest_identity_fk",
       columns: [table.workspaceId, table.guestIdentityId],
       foreignColumns: [guestIdentities.workspaceId, guestIdentities.id],
+    }),
+    foreignKey({
+      name: "comments_ws_client_fk",
+      columns: [table.workspaceId, table.clientId],
+      foreignColumns: [clients.workspaceId, clients.id],
     }),
     check(
       "comments_one_author",

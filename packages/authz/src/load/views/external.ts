@@ -3,6 +3,8 @@
  * name: never spread a database row into a view here.
  */
 import type { PolicyContext } from "../../policy-context.js";
+import { resolveTarget } from "../../rules/target.js";
+import { companyReads } from "../../rules/visibility.js";
 import type { ViewData } from "../view-data.js";
 import { commentContent, iso, perm, person, visible, type RequestRow } from "./common.js";
 import type {
@@ -78,8 +80,14 @@ function outsideContent(said: ReturnType<typeof commentContent>) {
   return { ...said, body, mentions };
 }
 
-const repliesShown = (data: ViewData, id: string) =>
-  [...data.comments.values()].filter((c) => c.parentId === id && c.audience === "client" && c.deletedAt === null).length;
+/** Of the replies loaded, those this reader is given: a client's own company, a guest's the project's. */
+function repliesShown(ctx: PolicyContext, data: ViewData, id: string): number {
+  const reader =
+    ctx.actor.kind === "client" ? ctx.actor.clientId : (resolveTarget(ctx, { kind: "comment", id })?.project?.clientId ?? null);
+  return [...data.comments.values()].filter(
+    (c) => c.parentId === id && c.audience === "client" && c.deletedAt === null && companyReads(c.clientId, reader),
+  ).length;
+}
 
 /** The views shared by clients and guests; `audience` is checked on every call. */
 function externalViews(audience: "client" | "guest") {
@@ -145,7 +153,7 @@ function externalViews(audience: "client" | "guest") {
         ...(mentions ? { mentions } : {}),
         ...said,
         versionId: row.versionId,
-        replyCount: repliesShown(data, id),
+        replyCount: repliesShown(ctx, data, id),
         _perm: perm(ctx, "comment", id),
       };
     },
@@ -182,7 +190,7 @@ function externalViews(audience: "client" | "guest") {
         updatedAt: said.updatedAt,
         resolvedAt: said.resolvedAt,
         deleted: said.deleted,
-        replyCount: repliesShown(data, id),
+        replyCount: repliesShown(ctx, data, id),
         _perm: perm(ctx, "comment", id),
       };
     },
@@ -234,7 +242,7 @@ function externalViews(audience: "client" | "guest") {
         updatedAt: said.updatedAt,
         resolvedAt: said.resolvedAt,
         deleted: said.deleted,
-        replyCount: repliesShown(data, id),
+        replyCount: repliesShown(ctx, data, id),
         _perm: perm(ctx, "comment", id),
       };
     },

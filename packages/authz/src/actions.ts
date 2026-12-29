@@ -373,7 +373,7 @@ export const DENY_STATUS = {
  * refuses deleting what a permanent ledger row points at (Invariant 14, A8);
  * `SCRIPT_HAS_REVIEW_HISTORY` refuses deleting a script that was reviewed,
  * `HAS_REVIEW_HISTORY` a board. `CHANNEL_COMPANY_CHANGED` refuses writing into the client
- * channel of a company the project has since left.
+ * channel of a company the project has since left, `COMMENT_COMPANY_CHANGED` into its thread.
  */
 export const STATE_DENY_CODES = [
   "INVALID_TRANSITION",
@@ -384,6 +384,7 @@ export const STATE_DENY_CODES = [
   "SCRIPT_HAS_REVIEW_HISTORY",
   "HAS_REVIEW_HISTORY",
   "CHANNEL_COMPANY_CHANGED",
+  "COMMENT_COMPANY_CHANGED",
 ] as const;
 export type StateDenyCode = (typeof STATE_DENY_CODES)[number];
 
