@@ -5,6 +5,7 @@ import {
   clientDeliverableCondition,
   domainActorFor,
   loadViewData,
+  outsideCommentCondition,
   toClientView,
   toPerm,
   toStaffView,
@@ -552,7 +553,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const authz = await requireRequestAuthz(deps, request);
         const { repo, actor } = authz;
         const ref = { kind: "version", id: request.params.versionId } as const;
-        await authz.authorize(ref, "view");
+        const reading = await authz.authorize(ref, "view");
 
         const keys = keyset({
           list: "comments",
@@ -570,7 +571,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
             and(
               eq(comments.versionId, ref.id),
               // Clients read client notes only (a deleted one stays, emptied); staff see no deleted ones.
-              actor.kind === "client" ? eq(comments.audience, "client") : isNull(comments.deletedAt),
+              actor.kind === "client" ? and(eq(comments.audience, "client"), outsideCommentCondition(reading, ref)) : isNull(comments.deletedAt),
               keys.after,
             ),
           )

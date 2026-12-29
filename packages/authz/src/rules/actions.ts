@@ -54,6 +54,7 @@ function ruleOf(ctx: PolicyContext, target: Target, action: Action): Decision {
     case "change_audience":
       // A comment on a task or beside a live draft is the team's for good.
       if (!isManager(actor) || (target.comment && !isOnVersion(target.comment))) return deny("role");
+      if (otherCompanysNote(target)) return deny("state", "COMMENT_COMPANY_CHANGED");
       return target.comment?.deleted ? deny("state") : ALLOW;
     case "set_client_visible":
       if (!isManager(actor)) return deny("role");
@@ -268,6 +269,11 @@ function otherCompanys(target: Target): boolean {
   return target.channel?.kind === "client" && target.channel.clientId !== target.project?.clientId;
 }
 
+/** A note written for a company the project has since left. */
+function otherCompanysNote(target: Target): boolean {
+  return Boolean(target.comment?.clientId) && target.comment!.clientId !== target.project?.clientId;
+}
+
 /** The live script, for whoever may view it: an archived one is put back before it changes. */
 function writeScript(actor: Actor, target: Target, roles: readonly MemberRole[]): Decision {
   const may = allowRoles(actor, roles);
@@ -433,6 +439,10 @@ function comment(ctx: PolicyContext, target: Target): Decision {
   }
   // A reply inherits its parent's audience (D9); visibility already hid
   // internal threads from clients and guests. Tombstones take no replies.
+  // The team reads another company's thread and adds nothing its client would read.
+  if (actor.kind === "member" && target.comment?.audience === "client" && otherCompanysNote(target)) {
+    return deny("state", "COMMENT_COMPANY_CHANGED");
+  }
   return target.comment?.deleted ? deny("state") : ALLOW;
 }
 
