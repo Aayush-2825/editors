@@ -3,10 +3,11 @@
  * records against a page the provider called paid (§5.4).
  */
 import { randomUUID } from "node:crypto";
-import { issueMonthlyInvoice } from "@repo/commands";
+import { issueMonthlyInvoice, voidStaleStorageInvoices } from "@repo/commands";
 import {
   auditLogs,
   billingPaymentAttempts,
+  billingWebhookEvents,
   createRepository,
   DEFAULT_PLAN_CONFIG,
   eq,
@@ -19,7 +20,7 @@ import {
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app, cookie, handle, startHarnessWith, stopHarness } from "../test/fixtures.js";
-import { deliver, fakeProviders } from "../test/providers.js";
+import { deliver, fakeProviders, testProviders } from "../test/providers.js";
 
 beforeAll(async () => {
   await startHarnessWith(undefined);
@@ -73,6 +74,12 @@ describe("the month's invoice", () => {
     await handle.db.update(workspaceBillingProfiles).set({ nextPeriodStart: "2027-03-05" });
     expect(await run()).toMatchObject({ outcome: "exists" });
     expect(await handle.db.select().from(workspaceInvoices)).toHaveLength(1);
+  });
+
+  it("cannot exist twice for one period, whatever writes it", async () => {
+    await run();
+    const [first] = await handle.db.select().from(workspaceInvoices);
+    await expect(handle.db.insert(workspaceInvoices).values({ ...first!, id: "copy", number: null })).rejects.toThrow();
   });
 
   it("charges the measured days above the allowance, and no other day", async () => {
@@ -143,6 +150,44 @@ describe("recording a payment against a page", () => {
       data: { object: { id: attempt.externalId, client_reference_id: attempt.id, payment_intent: "pi_late", amount_total: 1, currency: "usd", payment_status: "paid" } },
     });
     expect((await handle.db.select().from(billingPaymentAttempts).where(eq(billingPaymentAttempts.id, attempt.id)))[0]).toMatchObject({ outcome: "mismatch" });
+    // Ids, amounts and the type are all that is kept of a message.
+    const kept = await handle.db.select().from(billingWebhookEvents);
+    expect(Object.keys(kept.at(-1)!.payload as object).sort()).toEqual(["amountCents", "currency", "externalId", "paymentId"]);
     expect(await handle.db.select().from(auditLogs).where(eq(auditLogs.action, "billing.payment_mismatch"))).not.toEqual([]);
+  });
+});
+
+describe("a page that must no longer take money", () => {
+  const pay = (invoiceId: string) =>
+    app.inject({
+      method: "POST",
+      url: `/api/v1/workspace/billing/invoices/${invoiceId}/checkout`,
+      headers: { cookie, "x-workspace-slug": "studio-a", "idempotency-key": randomUUID() },
+      payload: { provider: "stripe" },
+    });
+  async function opened(over: Partial<typeof workspaceInvoices.$inferInsert> = {}) {
+    const id = `inv-${randomUUID()}`;
+    await handle.db.insert(workspaceInvoices).values({ id, workspaceId: "a", amountCents: PRICE, currency: "USD", status: "open", dueAt: new Date(Date.now() + 86_400_000), ...over });
+    expect((await pay(id)).statusCode).toBe(201);
+    const [attempt] = await handle.db.select().from(billingPaymentAttempts).where(eq(billingPaymentAttempts.invoiceId, id));
+    return { id, attempt: attempt! };
+  }
+
+  it("is not handed out again past its time, even when the provider does not answer", async () => {
+    const { id, attempt } = await opened();
+    await handle.db.update(billingPaymentAttempts).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(billingPaymentAttempts.id, attempt.id));
+    fakeProviders.down = true;
+    const again = await pay(id);
+    expect(again.statusCode, again.body).toBe(503);
+  });
+
+  it("is closed before a stale storage order is voided, and a paid one keeps the order", async () => {
+    const stale = { kind: "storage" as const, storageGb: 1, createdAt: new Date(Date.now() - 8 * 86_400_000) };
+    const paid = await opened(stale);
+    const unpaid = await opened(stale);
+    fakeProviders.pages.get(paid.attempt.externalId!)!.status = "paid";
+    const voided = await voidStaleStorageInvoices(createRepository(handle.db).systemScope("a", "test"), new Date(), testProviders());
+    expect(voided).toEqual([unpaid.id]);
+    expect(fakeProviders.pages.get(unpaid.attempt.externalId!)).toEqual({ status: "closed" });
   });
 });
