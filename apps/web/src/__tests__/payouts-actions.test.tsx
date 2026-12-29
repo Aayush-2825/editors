@@ -273,3 +273,36 @@ describe("a second press while the first is on its way", () => {
     expect(mocks.reviewPayoutRequest).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("whose money the figures at the top are", () => {
+  const show = async (userId: string) => {
+    mocks.getCurrentWorkspace.mockResolvedValue({ workspace: { name: "Starship Studio", status: "active" }, actor: { userId, role: "agency_owner", name: "Maya", email: "maya@starship.test" } });
+    mocks.getPayoutSummary.mockResolvedValue({
+      payoutsEnabled: true,
+      editors: [{ ...editor("u2", "Sam"), owedNowCents: 7700 }, editor("u1", "Maya")],
+      ledgerEntries: [],
+      requests: [{ id: "r1", rowVersion: 1, editorName: "Priya", amountCents: 85000, currency: "USD", payoutMethod: "bank_transfer", payoutDetails: "handle", status: "pending", externalReference: null, _perm: { actions: ["view"] } }],
+      _perm: { actions: ["view_payouts", "manage_payouts"] },
+    });
+    renderWithTooltips(<PayoutsWorkspaceClient />);
+    await screen.findByText(/Priya/);
+  };
+
+  it("are said to be the reader's own, above the team's requests", async () => {
+    await show("u1");
+    expect(screen.getByRole("heading", { name: "Your earnings" })).toBeTruthy();
+    expect(screen.queryByText("$77.00")).toBeNull();
+  });
+
+  it("are never another person's, for a reader who has none", async () => {
+    await show("u9");
+    expect(screen.queryByText("Owed Now")).toBeNull();
+    expect(screen.queryByText("$77.00")).toBeNull();
+  });
+
+  it("name a payout method in words", async () => {
+    await show("u1");
+    expect(screen.getByText(/via Bank transfer$/)).toBeTruthy();
+    expect(screen.queryByText(/bank_transfer/)).toBeNull();
+  });
+});
