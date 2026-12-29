@@ -73,7 +73,10 @@ export async function pay(repo: ScopedRepository, input: PayInput): Promise<obje
     });
   }
 
-  if (input.known) {
+  // A provider that cannot take the invoice is refused further down, and must not cost it its open page.
+  const takes = (currency: string) => Boolean(input.providers[name]) && isBillingCurrency(currency) && CURRENCY_PROVIDER[currency] === name;
+
+  if (input.known && takes((await invoiceRow(repo, input.known)).currency)) {
     const earlier = await liveAttempt(repo, input.known);
     if (earlier?.externalId && (earlier.provider !== name || (earlier.expiresAt && earlier.expiresAt <= new Date()))) {
       const closed = await closeLivePage(repo, input.providers, input.known);
@@ -88,7 +91,7 @@ export async function pay(repo: ScopedRepository, input: PayInput): Promise<obje
     const invoice = await invoiceRow(tx, invoiceId);
     if (!UNPAID.some((status) => status === invoice.status)) throw notPayable();
     const provider = input.providers[name];
-    if (!provider || !isBillingCurrency(invoice.currency) || CURRENCY_PROVIDER[invoice.currency] !== name) {
+    if (!provider || !takes(invoice.currency)) {
       throw new ApiHttpError(422, "PROVIDER_NOT_AVAILABLE", "This payment method isn't available for your currency.");
     }
     // The provider said it has this money and no message has come: a second page could take it twice.

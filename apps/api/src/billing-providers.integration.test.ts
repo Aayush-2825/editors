@@ -376,6 +376,16 @@ describe("pressing Pay", () => {
     expect(fakeProviders.calls).toEqual([]);
   });
 
+  it("with a provider that cannot take the invoice is 422 and leaves the open page open", async () => {
+    const { id, attempt } = await opened();
+    const response = await checkout(id, "razorpay");
+    expect(response.statusCode, response.body).toBe(422);
+    expect(response.json()).toMatchObject({ code: "PROVIDER_NOT_AVAILABLE" });
+    expect((await attempts(id)).map((one) => one.status)).toEqual(["open"]);
+    expect(fakeProviders.pages.get(attempt.externalId!)).toEqual({ status: "open" });
+    expect((await checkout(id)).json()).toMatchObject({ url: attempt.url });
+  });
+
   it("with the wrong provider for the currency is 422", async () => {
     const response = await checkout(await invoice(), "razorpay");
     expect(response.json()).toMatchObject({ code: "PROVIDER_NOT_AVAILABLE" });
