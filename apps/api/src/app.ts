@@ -608,6 +608,7 @@ export async function buildApiServer(
       db: deps.db,
       auth: deps.auth,
       domainConfig: deps.domainConfig,
+      storage: deps.storage,
     }),
   );
 
