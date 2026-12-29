@@ -34,6 +34,7 @@ export function DeletedSettings() {
             </p>
             {perm.actions.includes("view_billing") ? <StorageTaken /> : null}
             <DeletedList
+              emptyMessage="No deleted projects or folders."
               readOnly={locked(perm, "manage_projects") ? readOnlyReason(perm.actions.includes("view_billing")) : undefined}
             />
           </div>
@@ -50,6 +51,6 @@ function StorageTaken() {
   // Under the lists, which are read again when one of them has been restored.
   const { data } = useQuery({ queryKey: ["deleted", "bytes"], queryFn: ({ signal }) => getDeletedBytes(signal), staleTime: 0 });
   return data ? (
-    <p className="text-body-sm text-fg-secondary">{`Deleted files take ${storageSize(data)} of your storage until they are removed for good.`}</p>
+    <p className="text-body-sm text-fg-secondary">{`Deleted files across the whole workspace take ${storageSize(data)} of your storage until they are removed for good. This includes what was deleted from inside projects, which is not listed here.`}</p>
   ) : null;
 }

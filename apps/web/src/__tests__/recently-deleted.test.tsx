@@ -98,7 +98,7 @@ describe("of the workspace", () => {
     );
     renderWithTooltips(<DeletedSettings />);
     const more = await screen.findByRole("button", { name: "Load more" });
-    expect(screen.queryByText("Nothing was deleted lately.")).toBeNull();
+    expect(screen.queryByText("No deleted projects or folders.")).toBeNull();
     fireEvent.click(more);
     expect(within(await list()).getByText("Brand film")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
@@ -106,7 +106,7 @@ describe("of the workspace", () => {
 
   it("says when there is nothing, and when it could not be read", async () => {
     const { unmount } = renderWithTooltips(<DeletedSettings />);
-    expect(await screen.findByText("Nothing was deleted lately.")).toBeTruthy();
+    expect(await screen.findByText("No deleted projects or folders.")).toBeTruthy();
     unmount();
     mocks.request.mockRejectedValue(new TypeError("Failed to fetch"));
     renderWithTooltips(<DeletedSettings />);
@@ -148,13 +148,13 @@ describe("the storage it takes", () => {
     mocks.session.perm = { actions: ["view", "view_studio", "view_billing"], denied: { manage_projects: "read_only" } };
     answers[BILLING] = { deletedBytes: 12e9 };
     renderWithTooltips(<DeletedSettings />);
-    expect(await screen.findByText("Deleted files take 12 GB of your storage until they are removed for good.")).toBeTruthy();
+    expect(await screen.findByText("Deleted files across the whole workspace take 12 GB of your storage until they are removed for good. This includes what was deleted from inside projects, which is not listed here.")).toBeTruthy();
   });
 
   it("is told to nobody else, and not asked for", async () => {
     answers[BILLING] = { deletedBytes: 12e9 };
     renderWithTooltips(<DeletedSettings />);
-    await screen.findByText("Nothing was deleted lately.");
+    await screen.findByText("No deleted projects or folders.");
     expect(asked()).not.toContain(BILLING);
     expect(screen.queryByText(/of your storage/)).toBeNull();
   });
@@ -163,7 +163,7 @@ describe("the storage it takes", () => {
     mocks.session.perm = { actions: [...MANAGER.actions, "view_billing"] };
     answers[BILLING] = { deletedBytes: 0 };
     const { unmount } = renderWithTooltips(<DeletedSettings />);
-    await screen.findByText("Nothing was deleted lately.");
+    await screen.findByText("No deleted projects or folders.");
     await waitFor(() => expect(asked()).toContain(BILLING));
     expect(screen.queryByText(/of your storage/)).toBeNull();
     unmount();
@@ -172,7 +172,7 @@ describe("the storage it takes", () => {
       return { items: [], nextCursor: null };
     });
     renderWithTooltips(<DeletedSettings />);
-    await screen.findByText("Nothing was deleted lately.");
+    await screen.findByText("No deleted projects or folders.");
     expect(screen.queryByText(/of your storage/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
