@@ -479,7 +479,10 @@ export function createStoryboardRoutes(deps: StoryboardRoutesDeps): FastifyPlugi
       if (authz.actor.kind !== "client") throw storyboardVersionGone();
       const version = await outsideStoryboardVersion(authz, versionId, deps.storage);
       if (!version) throw storyboardVersionGone();
-      return { version };
+      // The export route is asked by board, so its id comes exactly while that route would take them.
+      if (!version._perm.actions.includes("download")) return { version };
+      const policy = await authz.load({ storyboardVersionIds: [versionId] });
+      return { version: { ...version, storyboardId: policy.storyboardVersions.get(versionId)!.storyboardId } };
     });
 
     /**

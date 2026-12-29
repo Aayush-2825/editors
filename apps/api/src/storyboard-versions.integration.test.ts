@@ -391,8 +391,13 @@ describe("taking a board out as a file", () => {
     expect((await asking()).statusCode).toBe(404);
     await flip("visibility", { isClientVisible: true });
     expect((await asking()).statusCode).toBe(403);
+    // The board's id is for asking for the file, so it comes only while they may.
+    const portal = async () => ok(await as("client", "GET", `/portal/storyboard-versions/${versionId}`)).version;
+    expect(await portal()).not.toHaveProperty("storyboardId");
     await flip("download-access", { clientDownloadEnabled: true });
-    const made = ok(await asking(), 202).export;
+    const { storyboardId } = await portal();
+    expect(storyboardId).toBe(b.boardId);
+    const made = ok(await request("client", storyboardId, { versionId, layout: 6 }), 202).export;
     expect(made.audience).toBe("client");
     await flip("download-access", { clientDownloadEnabled: false });
     expect((await as("client", "GET", `/storyboard-exports/${made.id}`)).statusCode).toBe(403);
