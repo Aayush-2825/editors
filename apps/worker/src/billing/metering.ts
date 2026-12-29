@@ -1,4 +1,4 @@
-import { appendEvent, issueMonthlyInvoice, remindOfGrace, runGraceCheck, voidStaleStorageInvoices, type PageClosers, type SentGraceReminder } from "@repo/commands";
+import { appendEvent, checkPaymentPages, issueMonthlyInvoice, remindOfGrace, runGraceCheck, voidStaleStorageInvoices, type PageCheckers, type PageClosers, type SentGraceReminder } from "@repo/commands";
 import {
   createRepository,
   desc,
@@ -151,4 +151,11 @@ export async function voidStaleStorageInvoicesOf(db: Database, onError?: OnWorks
   const voided: string[] = [];
   await forEachWorkspace(db, "void stale storage invoices", onError, async (repo) => void voided.push(...(await voidStaleStorageInvoices(repo, new Date(), pages))));
   return voided;
+}
+
+/** Daily: the providers are asked about pages no message has settled. Returns the attempts first seen paid there. */
+export async function checkPaymentPagesOf(db: Database, pages: PageCheckers, onError?: OnWorkspaceError, now = new Date()): Promise<string[]> {
+  const seen: string[] = [];
+  await forEachWorkspace(db, "provider check", onError, async (repo) => void seen.push(...(await checkPaymentPages(repo, pages, now)).seenPaid));
+  return seen;
 }

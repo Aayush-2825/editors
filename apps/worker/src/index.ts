@@ -4,6 +4,7 @@ import { createDb } from "@repo/db";
 import { createStorageClient, type SignedUrlOptions } from "@repo/storage";
 import { Redis } from "ioredis";
 import { createGraceWorker, scheduleGraceCheck } from "./billing/grace-worker.js";
+import { createPaymentCheckWorker, schedulePaymentCheck } from "./billing/payment-check-worker.js";
 import { createStorageSnapshotWorker, scheduleStorageSnapshot } from "./billing/storage-snapshot-worker.js";
 import { createSmtpTransport } from "./email/transport.js";
 import { EMAIL_QUEUE_NAME } from "./email/types.js";
@@ -105,7 +106,16 @@ void scheduleDailyDigest(redis)
     );
   });
 
-const graceWorker = createGraceWorker({ connection: redis, db: dbHandle.db, pages: paymentProvidersFromEnv(process.env) });
+const paymentProviders = paymentProvidersFromEnv(process.env);
+const graceWorker = createGraceWorker({ connection: redis, db: dbHandle.db, pages: paymentProviders });
+
+const paymentCheckWorker = createPaymentCheckWorker({ connection: redis, db: dbHandle.db, pages: paymentProviders });
+paymentCheckWorker.on("failed", (job, err) => {
+  console.error(`[worker] Provider check ${job?.id ?? "unknown"} failed: ${err.message}`);
+});
+void schedulePaymentCheck(redis).catch((err: unknown) => {
+  console.error("[worker] Could not schedule the provider check:", err instanceof Error ? err.message : String(err));
+});
 
 graceWorker.on("completed", (job, { locked }) => {
   if (locked.length > 0) {
@@ -285,6 +295,7 @@ const workers = [
   emailWorker,
   digestWorker,
   graceWorker,
+  paymentCheckWorker,
   storageSnapshotWorker,
   videoWorker,
   previewWorker,
