@@ -47,7 +47,8 @@ export const CONSOLE_ACTOR = { kind: "platform" } as const;
 const SHOWN = ["assigned", "cause", "command", "decision", "granted", "isFinal", "mode", "outcome", "role", "rule", "scope", "stage"];
 /** Amounts and storage are the owner's alone. */
 const SHOWN_TO_OWNERS = [
-  "amountCents", "currency", "gigabytes", "graceDays", "method", "priceCents", "rateCents", "storageGb", "storagePricePerGbCents",
+  "amountCents", "currency", "gigabytes", "graceDays", "method", "priceCents", "rateCents", "storageGb", "storagePricePerGbCents", "overagePricePerGbCents", "setupFeeCents",
+  "periodStart", "periodEnd", "kind", "what",
 ];
 
 /** Where an action keeps what it changed: `[from, to]`, a dot for one level down. */
@@ -113,7 +114,7 @@ const shownOf = (metadata: Metadata, owner: boolean): Metadata =>
   );
 
 const CONSOLE_ONLY = [
-  "access_request.status_updated", "billing.grace_extended", "billing.invoice_voided", "billing.payment_recorded", "invitation.resent",
+  "access_request.status_updated", "billing.attempt_resolved", "billing.automation_changed", "billing.grace_extended", "billing.invoice_voided", "billing.payment_recorded", "invitation.resent",
 ];
 /** Written by the console alone, or marked by it where a workspace does the same (`CONSOLE_ACTOR`). */
 const byConsole = ({ action, metadata }: Row) =>

@@ -11,6 +11,7 @@ import type { ExtendGraceInput, RecordPaymentInput, RecordSetupFeeInput, VoidInv
 import { randomUUID } from "node:crypto";
 import { ApiHttpError } from "../lib/errors.js";
 import type { Complete } from "../lib/idempotency.js";
+import { refuseWhileSetupInvoiced } from "./billing-console.js";
 import { BILLING, confirmPayment, lockWorkspace } from "./billing.js";
 import { paymentInProgress, providerUnavailable } from "./checkout.js";
 import { versioned, type AuditSource } from "./support.js";
@@ -150,6 +151,9 @@ export const extendGrace = (repo: ScopedRepository, invoiceId: string, input: Ex
 
 export const recordSetupFee = (repo: ScopedRepository, input: RecordSetupFeeInput, audit: AdminAudit, complete: Complete) =>
   repo.transaction(async (tx) => {
+    // The money of an open setup invoice is recorded on it, not beside it.
+    await lockWorkspace(tx);
+    await refuseWhileSetupInvoiced(tx);
     const { setupFeeStatus: from } = await workspaceNow(tx);
     const workspace = await versioned("workspace", (row: typeof workspaces.$inferSelect) => row, workspaceGone, () =>
       tx.updateVersioned(workspaces, {

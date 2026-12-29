@@ -293,12 +293,13 @@ describe("the setup fee", () => {
       method: "PATCH",
       url: "/api/v1/platform/workspaces/a/settings",
       headers: { cookie },
-      payload: { setupFeeStatus: "waived" },
+      // The fee has its own route: the settings no longer write it.
+      payload: { setupFeeStatus: "waived", priceCents: 4200 },
     });
     expect(patched.statusCode, patched.body).toBe(200);
-    expect(patched.json()).toMatchObject({ workspace: { setupFeeStatus: "waived", rowVersion: rowVersion + 1 } });
+    expect(patched.json()).toMatchObject({ workspace: { setupFeeStatus: "pending", rowVersion: rowVersion + 1 } });
     expect(answer(await fee("paid", rowVersion))).toEqual([409, "STALE_RESOURCE"]);
-    expect(await workspaceA()).toMatchObject({ setupFeeStatus: "waived" });
+    expect(await workspaceA()).toMatchObject({ setupFeeStatus: "pending" });
   });
 });
 

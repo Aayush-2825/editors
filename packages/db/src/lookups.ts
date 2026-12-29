@@ -4,8 +4,9 @@
  * returns the smallest result and always includes `workspaceId`, so that the
  * caller continues inside `scoped()` or `systemScope()`.
  */
-import { and, asc, count, eq, gt, inArray, isNull, lt, lte, min, or, sql, sum } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, lte, min, or, sql, sum } from "drizzle-orm";
 import { rawDatabase, type Database } from "./handle.js";
+import { keyset } from "./pagination.js";
 import { sumBilledStorage } from "./repository/storage-usage.js";
 import {
   billingPaymentAttempts,
@@ -298,4 +299,44 @@ export async function findPaymentAttempt(
     if (row) return row;
   }
   return null;
+}
+
+/**
+ * Exempt: the platform console's list of payment problems across workspaces,
+ * newest first: paid twice, another amount, or seen paid at the provider with no
+ * message. Billing data only, and never a page's address.
+ */
+export async function listBillingAttention(db: Database, page: { readonly limit: number; readonly cursor?: string }) {
+  const attempts = billingPaymentAttempts;
+  const keys = keyset({ list: "billing-attention", sortBy: attempts.createdAt, id: attempts.id, direction: "desc", ...page });
+  const rows = await rawDatabase(db)
+    .select({
+      id: attempts.id,
+      workspaceId: attempts.workspaceId,
+      workspaceName: workspaces.name,
+      invoiceId: attempts.invoiceId,
+      invoiceNumber: workspaceInvoices.number,
+      provider: attempts.provider,
+      externalId: attempts.externalId,
+      externalPaymentId: attempts.externalPaymentId,
+      amountCents: attempts.amountCents,
+      currency: attempts.currency,
+      outcome: attempts.outcome,
+      providerPaidSeenAt: attempts.providerPaidSeenAt,
+      createdAt: attempts.createdAt,
+      cursorKey: keys.key,
+    })
+    .from(attempts)
+    .innerJoin(workspaces, eq(workspaces.id, attempts.workspaceId))
+    .innerJoin(workspaceInvoices, eq(workspaceInvoices.id, attempts.invoiceId))
+    .where(
+      and(
+        isNull(attempts.resolvedAt),
+        or(inArray(attempts.outcome, ["duplicate", "mismatch"]), and(isNotNull(attempts.providerPaidSeenAt), isNull(attempts.outcome))),
+        keys.after,
+      ),
+    )
+    .orderBy(...keys.orderBy)
+    .limit(keys.fetch);
+  return keys.page(rows, (row) => row.id);
 }

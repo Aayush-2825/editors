@@ -357,6 +357,11 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
     }
     await settle("applied");
     if (paid.storageGb) await addStorageQuota(tx, paid.storageGb * BYTES_PER_GB_DECIMAL);
+    // Also one paid after it was waived or voided: the money came.
+    if (paid.kind === "setup") {
+      const [row] = await tx.select({ rowVersion: workspaces.rowVersion }).from(workspaces).where(eq(workspaces.id, tx.workspaceId)).limit(1);
+      await tx.updateVersioned(workspaces, { id: tx.workspaceId, expectedRowVersion: row!.rowVersion, set: { setupFeeStatus: "paid", updatedAt: new Date() } });
+    }
     // Real money for an order the stale-invoice job voided is honoured (B7 Q3); the one audit row says so.
     await audit(recorded ? "billing.payment_recorded" : "billing.invoice_paid", {
       amountCents: paid.amountCents,

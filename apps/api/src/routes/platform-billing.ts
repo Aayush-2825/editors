@@ -3,19 +3,25 @@
  * Responses carry billing metadata and storage totals, never content rows.
  */
 import type { PaymentProviders } from "@repo/billing";
+import { listBillingAttention } from "@repo/db/lookups";
 import { requirePlatformAdmin, type AppAuth, type SendAuthEmailFn } from "@repo/auth";
-import { createRepository, desc, eq, workspaceInvoices, workspaces, type Database } from "@repo/db";
+import { billingPaymentAttempts, createRepository, desc, eq, workspaceBillingProfiles, workspaceInvoices, workspaces, type Database } from "@repo/db";
 import {
+  billingAutomationSchema,
   computeStorageQuotaState,
   createInvoiceSchema,
   extendGraceSchema,
   recordPaymentSchema,
+  MAX_PERIOD_DAY,
+  pageQuerySchema,
   recordSetupFeeSchema,
+  resolveAttemptSchema,
   voidInvoiceSchema,
 } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { issueSetupInvoice, previewInvoice, resolveAttempt, setAutomation } from "../commands/billing-console.js";
 import { createInvoice, runGraceCheck } from "../commands/billing.js";
 import { resendOwnerInvitation } from "../commands/invitations.js";
 import { extendGrace, recordPayment, recordSetupFee, voidInvoice } from "../commands/invoices.js";
@@ -32,6 +38,23 @@ export interface PlatformBillingRoutesDeps {
   sendEmail: SendAuthEmailFn;
   providers: PaymentProviders;
 }
+
+const ATTEMPT_COLUMNS = {
+  id: billingPaymentAttempts.id,
+  invoiceId: billingPaymentAttempts.invoiceId,
+  provider: billingPaymentAttempts.provider,
+  status: billingPaymentAttempts.status,
+  amountCents: billingPaymentAttempts.amountCents,
+  currency: billingPaymentAttempts.currency,
+  externalId: billingPaymentAttempts.externalId,
+  externalPaymentId: billingPaymentAttempts.externalPaymentId,
+  failureCode: billingPaymentAttempts.failureCode,
+  outcome: billingPaymentAttempts.outcome,
+  providerPaidSeenAt: billingPaymentAttempts.providerPaidSeenAt,
+  resolvedAt: billingPaymentAttempts.resolvedAt,
+  resolutionNote: billingPaymentAttempts.resolutionNote,
+  createdAt: billingPaymentAttempts.createdAt,
+};
 
 const params = z.object({ workspaceId: z.string().min(1) });
 const invoiceParams = params.extend({ invoiceId: z.string().min(1) });
@@ -93,16 +116,46 @@ export function createPlatformBillingRoutes(deps: PlatformBillingRoutesDeps): Fa
   return async (app) => {
     app.get(base, { schema: { params } }, async (request) => {
       const { repo, workspace } = await open(request, request.params.workspaceId);
-      const [usage, invoices] = await Promise.all([
+      const [usage, invoices, [profile], attempts] = await Promise.all([
         repo.storageUsage(),
         repo.select().from(workspaceInvoices).orderBy(desc(workspaceInvoices.createdAt)).limit(20),
+        repo.select().from(workspaceBillingProfiles).limit(1),
+        // Not the page's address: whoever holds it can see the payment.
+        repo.select(ATTEMPT_COLUMNS).from(billingPaymentAttempts).orderBy(desc(billingPaymentAttempts.createdAt)).limit(20),
       ]);
       return {
         workspace,
         ...usage,
         quotaState: computeStorageQuotaState({ ...workspace.planConfig, billedBytes: usage.billedBytes }),
         invoices,
+        profile: profile ?? null,
+        attempts,
       };
+    });
+
+    app.get(`${base}/preview`, { schema: { params, querystring: z.object({ periodDay: z.coerce.number().int().min(1).max(MAX_PERIOD_DAY).optional() }) } }, async (request) => {
+      const { repo } = await open(request, request.params.workspaceId);
+      return previewInvoice(repo, request.query.periodDay);
+    });
+
+    app.patch(`${base}/automation`, { schema: { params, body: billingAutomationSchema } }, async (request) => {
+      const { repo, audit } = await open(request, request.params.workspaceId);
+      return setAutomation(repo, request.body, audit);
+    });
+
+    app.post(`${base}/setup-invoice`, { schema: { params } }, async (request, reply) => {
+      const { repo, audit } = await open(request, request.params.workspaceId);
+      return idempotently(repo, request, reply, audit.actorUserId, (complete) => issueSetupInvoice(repo, audit, complete));
+    });
+
+    app.post(`${base}/attempts/:attemptId/resolve`, { schema: { params: params.extend({ attemptId: z.string().min(1) }), body: resolveAttemptSchema } }, async (request) => {
+      const { repo, audit } = await open(request, request.params.workspaceId);
+      return resolveAttempt(repo, deps.providers, request.params.attemptId, request.body.note, audit);
+    });
+
+    app.get("/api/v1/platform/billing/attention", { schema: { querystring: pageQuerySchema } }, async (request) => {
+      requirePlatformAdmin(await requireAuthenticatedActor(deps.auth, deps.db, request));
+      return listBillingAttention(deps.db, request.query);
     });
 
     app.post(`${base}/invoices`, { schema: { params, body: createInvoiceSchema } }, async (request, reply) => {
