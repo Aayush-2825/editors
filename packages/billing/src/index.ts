@@ -1,28 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export type SetupFeeStatus = "pending" | "paid" | "waived";
-export type BillingProviderKind = "stripe" | "razorpay" | "manual";
-
-export interface CheckoutSessionInput {
-  workspaceId: string;
-  workspaceName: string;
-  amountCents: number;
-  currency: string;
-  successUrl: string;
-  cancelUrl: string;
-}
-
-export interface CheckoutSessionResult {
-  provider: BillingProviderKind;
-  externalId: string;
-  checkoutUrl: string;
-}
-
-export interface BillingProvider {
-  readonly kind: BillingProviderKind;
-  createCheckoutSession(input: CheckoutSessionInput): Promise<CheckoutSessionResult>;
-  verifyWebhookSignature(payload: string, signature: string, secret: string): boolean;
-}
 
 export function verifyHmacSha256(
   payload: string,
@@ -65,62 +43,4 @@ export function verifyBillingWebhook(input: {
   return verifyHmacSha256(`${timestamp}.${rawBody}`, signature, secret);
 }
 
-export class StripeBillingAdapter implements BillingProvider {
-  readonly kind = "stripe" as const;
-
-  async createCheckoutSession(
-    input: CheckoutSessionInput,
-  ): Promise<CheckoutSessionResult> {
-    return {
-      provider: "stripe",
-      externalId: `cs_stripe_${input.workspaceId}_${Date.now()}`,
-      checkoutUrl: `${input.successUrl}?provider=stripe&workspaceId=${encodeURIComponent(input.workspaceId)}`,
-    };
-  }
-
-  verifyWebhookSignature(payload: string, signature: string, secret: string): boolean {
-    return verifyHmacSha256(payload, signature, secret);
-  }
-}
-
-export class RazorpayBillingAdapter implements BillingProvider {
-  readonly kind = "razorpay" as const;
-
-  async createCheckoutSession(
-    input: CheckoutSessionInput,
-  ): Promise<CheckoutSessionResult> {
-    return {
-      provider: "razorpay",
-      externalId: `order_rzp_${input.workspaceId}_${Date.now()}`,
-      checkoutUrl: `${input.successUrl}?provider=razorpay&workspaceId=${encodeURIComponent(input.workspaceId)}`,
-    };
-  }
-
-  verifyWebhookSignature(payload: string, signature: string, secret: string): boolean {
-    return verifyHmacSha256(payload, signature, secret);
-  }
-}
-
-export class ManualBillingAdapter implements BillingProvider {
-  readonly kind = "manual" as const;
-
-  async createCheckoutSession(
-    input: CheckoutSessionInput,
-  ): Promise<CheckoutSessionResult> {
-    return {
-      provider: "manual",
-      externalId: `manual_${input.workspaceId}_${Date.now()}`,
-      checkoutUrl: input.successUrl,
-    };
-  }
-
-  verifyWebhookSignature(payload: string, signature: string, secret: string): boolean {
-    return verifyHmacSha256(payload, signature, secret);
-  }
-}
-
-export function getBillingProvider(kind: BillingProviderKind): BillingProvider {
-  if (kind === "stripe") return new StripeBillingAdapter();
-  if (kind === "razorpay") return new RazorpayBillingAdapter();
-  return new ManualBillingAdapter();
-}
+export * from "./providers.js";
