@@ -34,7 +34,7 @@ export function BillingReceiptPage({ invoiceId }: { invoiceId: string }) {
         ) : !data ? (
           <SkeletonRows />
         ) : (
-          <article className="flex flex-col gap-6 text-body-sm">
+          <article data-receipt className="flex flex-col gap-6 text-body-sm">
             <header className="flex flex-col gap-1">
               <h1 className="text-h1 text-fg-strong">{`Receipt ${data.receipt.number}`}</h1>
               <p className="text-fg-secondary">
