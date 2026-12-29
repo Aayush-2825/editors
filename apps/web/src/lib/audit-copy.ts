@@ -94,6 +94,7 @@ const DID: Record<string, string> = {
   "script.created": "created",
   "script.deleted": "deleted",
   "script.moved": "moved",
+  "script.restored": "restored a version of",
   "script.reviewed": "reviewed",
   "script.unarchived": "unarchived",
   "script.version_published": "published a version of",

@@ -136,7 +136,7 @@ review.completed review.decided review.no_eligible_reviewers review.requested re
 review_request.cancelled review_request.completed review_request.created review_request.decided
 review_request.no_eligible_reviewers review_request.reviewer_ineligible review_request.reviewers_amended review_request.superseded
 script.access_changed script.archived script.client_visibility_changed script.converted script.converted_to_project script.created
-script.deleted script.moved script.reviewed script.unarchived script.version_published seed.completed share_link.created
+script.deleted script.moved script.restored script.reviewed script.unarchived script.version_published seed.completed share_link.created
 share_link.revoked share_link.updated share_link.url_copied storyboard.archived storyboard.created storyboard.deleted
 storyboard.export_requested storyboard.exported storyboard.image_uploaded storyboard.unarchived storyboard.version_published
 storyboard.visibility_changed subscription.overage_disabled subscription.overage_enabled task.assigned task.created task.deleted
