@@ -340,10 +340,12 @@ describe("what a client and a guest are shown", () => {
     const opened = await app.inject({ method: "GET", url: `/api/v1/share/${made.token}`, headers: HEADERS });
     const body = ok(opened);
     expect(body.storyboard.version.id).toBe(b.versionId);
+    expect(body.storyboard.version).not.toHaveProperty("storyboardId");
+    expect([made.shareLink.scope, body.scope]).toEqual(["storyboard", "storyboard"]);
     expect(body.storyboard.comments.map((comment: { plainText: string }) => comment.plainText)).toEqual(["for you"]);
     for (const hidden of [SECRET, "team talk", "draft talk", other.versionId, other.boardId]) expect(opened.body).not.toContain(hidden);
     const listedLinks = ok(await as("pm", "GET", "/share-links?projectId=project-a")).shareLinks;
-    expect(listedLinks.find((link: { id: string }) => link.id === made.shareLink.id).target).toMatchObject({ type: "storyboard", name: "Cold open" });
+    expect(listedLinks.find((link: { id: string }) => link.id === made.shareLink.id)).toMatchObject({ scope: "storyboard", target: { type: "storyboard", name: "Cold open" } });
     ok(await as("pm", "POST", `/storyboards/${other.boardId}/archive`, { expectedRowVersion: (await boardRow(other.boardId)).rowVersion }));
     expect(outcome(await as("pm", "POST", "/share-links", { scope: "storyboard", storyboardId: other.boardId }))).toEqual([422, "EMPTY_SCOPE"]);
     await show(b.versionId, false);
