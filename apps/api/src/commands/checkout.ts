@@ -149,7 +149,9 @@ export async function pay(repo: ScopedRepository, input: PayInput): Promise<obje
       amountCents: attempt.amountCents,
       currency: attempt.currency,
       description: prepared.description,
-      returnUrl: input.billingPage,
+      // Says which payment to wait for, and nothing more: only a signed message pays.
+      returnUrl: new URL(`/settings/billing?returned=${encodeURIComponent(invoiceId)}`, input.billingPage).toString(),
+      cancelUrl: new URL("/settings/billing", input.billingPage).toString(),
     });
   } catch (error) {
     // The attempt stays `creating`: the next press carries on with the same reference.

@@ -16,6 +16,8 @@ export interface PaymentPageRequest {
   readonly description: string;
   /** Where the payer's browser comes back to. It changes nothing by itself. */
   readonly returnUrl: string;
+  /** Where "back" on the payment page leads, when that is not the same place. */
+  readonly cancelUrl?: string;
 }
 
 export interface PaymentPage {
@@ -162,7 +164,7 @@ export function stripeProvider(config: { secretKey: string; webhookSecrets: read
           "line_items[0][price_data][unit_amount]": String(input.amountCents),
           "line_items[0][price_data][product_data][name]": input.description,
           success_url: input.returnUrl,
-          cancel_url: input.returnUrl,
+          cancel_url: input.cancelUrl ?? input.returnUrl,
         }),
         input.reference,
       );
