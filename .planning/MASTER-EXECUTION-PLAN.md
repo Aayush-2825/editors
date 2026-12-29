@@ -198,7 +198,7 @@ B6a ──────────────────────┴→ P2-
 3. Read without a lock to learn which rows to take; lock in order; read again and judge again.
 4. A foreign key locks its target too (`FOR KEY SHARE`), which waits behind `FOR UPDATE`. A command that inserts rows pointing at several tables takes those targets itself, in this order, first.
 5. A row inserted in the same transaction cannot be waited for, so inserting out of order is safe. Locking an existing row out of order is not.
-6. `users` rows go with `workspace_members`. `workspace_invoices` are locked only while the `workspaces` row is held.
+6. `users` rows go with `workspace_members`. `workspace_invoices` are locked only while the `workspaces` row is held. The billing tables follow in one order, ascending id in each: `workspaces → workspace_billing_profiles → workspace_invoices → billing_payment_attempts → billing_receipts → billing_document_counters`.
 7. **Outside the order:** `channels`, `messages`, `import_*`, view preferences, dashboard and branding settings. No transaction holds one of these together with a row of the line.
 8. `comments` is last: a command takes a comment row after everything else, or only that row. A hard delete of a comment, if one is ever added, locks the `canvas_items` that reference it **before** the comment.
 
