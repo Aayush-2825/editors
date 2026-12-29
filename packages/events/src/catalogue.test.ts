@@ -72,12 +72,13 @@ describe("routes", () => {
     expect(queues("delivery.sent_to_client")).toEqual([EMAIL_QUEUE]);
     expect(queues("deliverable.delivered")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     expect(queues("workspace.storage_level_raised")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
+    expect(queues("billing.invoice_issued")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     expect(queues("billing.grace_reminder")).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
     for (const type of ["review.decided", "review.cancelled", "review.superseded", "review.no_eligible_reviewers", "version.ready", "version.failed"] as const) {
       expect(queues(type)).toEqual([INBOX_QUEUE]);
     }
-    for (const type of ["task.assigned", "comment.created", "chat.message_created"] as const) expect(queues(type)).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
-    for (const type of ["raw.assigned", "billing.payment_confirmed", "billing.payment_failed", "billing.payment_due", "billing.invoice_voided", "billing.grace_extended", "workspace.grace_ended"] as const) {
+    for (const type of ["task.assigned", "comment.created", "chat.message_created", "billing.payment_confirmed"] as const) expect(queues(type)).toEqual([INBOX_QUEUE, EMAIL_QUEUE]);
+    for (const type of ["raw.assigned", "billing.payment_failed", "billing.payment_due", "billing.invoice_voided", "billing.grace_extended", "workspace.grace_ended"] as const) {
       expect(queues(type)).toEqual([INBOX_QUEUE]);
     }
     expect(queues("member.access_changed")).toEqual([REALTIME_ACCESS_QUEUE]);
@@ -120,7 +121,7 @@ describe("routes", () => {
     expect(typesForQueue(REALTIME_ACCESS_QUEUE)).toEqual(["workspace.status_changed", "member.access_changed"]);
     expect(typesForQueue(EMAIL_QUEUE)).toEqual([
       "review.requested", "delivery.sent_to_client", "deliverable.delivered", "review.completed", "review.reviewers_amended", "workspace.storage_level_raised",
-      "task.assigned", "comment.created", "comment.mentioned", "chat.message_created", "billing.grace_reminder", "canvas.published",
+      "task.assigned", "comment.created", "comment.mentioned", "chat.message_created", "billing.invoice_issued", "billing.payment_confirmed", "billing.grace_reminder", "canvas.published",
     ]);
   });
 
