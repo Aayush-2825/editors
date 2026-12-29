@@ -1,5 +1,5 @@
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, domainActorFor, linkPermits, toPerm, type PolicyContext, type ResourceAction } from "@repo/authz";
+import { actorUserId, authorize, domainActorFor, linkPermits, outsideCommentCondition, toPerm, type PolicyContext, type ResourceAction } from "@repo/authz";
 import type { ShareTokens } from "@repo/commands";
 import {
   and,
@@ -202,7 +202,14 @@ export function createShareLinkRoutes(
     const said = await repo
       .select({ id: comments.id, parentId: comments.parentId, plainText: comments.plainText, ordinal: comments.canvasOrdinal, createdAt: comments.createdAt })
       .from(comments)
-      .where(and(eq(comments.canvasPublicationId, publication.id), eq(comments.audience, "client"), isNull(comments.deletedAt)))
+      .where(
+        and(
+          eq(comments.canvasPublicationId, publication.id),
+          eq(comments.audience, "client"),
+          outsideCommentCondition(policy, { kind: "canvas_publication", id: publication.id }),
+          isNull(comments.deletedAt),
+        ),
+      )
       .orderBy(asc(comments.createdAt), asc(comments.id));
     return { ...wire, comments: said.map((note) => counted(note)) };
   }

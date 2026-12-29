@@ -1720,6 +1720,11 @@ export const comments = pgTable(
     plainText: text("plain_text").notNull(),
     /** D9: set by the command (staff top level internal, client/guest client, replies inherit). */
     audience: text("audience").$type<CommentAudience>().notNull(),
+    /**
+     * The company the project was of when a note on a published version was written; only it,
+     * outside the team, reads the note. Its project may move. Null on the team's own subjects.
+     */
+    clientId: text("client_id"),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1808,6 +1813,11 @@ export const comments = pgTable(
       name: "comments_ws_guest_identity_fk",
       columns: [table.workspaceId, table.guestIdentityId],
       foreignColumns: [guestIdentities.workspaceId, guestIdentities.id],
+    }),
+    foreignKey({
+      name: "comments_ws_client_fk",
+      columns: [table.workspaceId, table.clientId],
+      foreignColumns: [clients.workspaceId, clients.id],
     }),
     check(
       "comments_one_author",
@@ -2962,6 +2972,7 @@ export const workspaceInvoiceLines = pgTable(
   },
   (table) => [
     uniqueIndex("workspace_invoice_lines_position_uidx").on(table.invoiceId, table.position),
+    check("workspace_invoice_lines_amount_check", sql`${table.amountCents} >= 0`),
     check("workspace_invoice_lines_kind_check", sql`${table.kind} IN (${oneOf(INVOICE_LINE_KINDS)})`),
     check("workspace_invoice_lines_description_check", sql`char_length(${table.description}) <= ${sql.raw(String(INVOICE_LINE_DESCRIPTION_LENGTH))}`),
     foreignKey({
@@ -3002,6 +3013,7 @@ export const billingPaymentAttempts = pgTable(
     uniqueIndex("billing_payment_attempts_one_live_uidx").on(table.invoiceId).where(sql`${table.status} IN ('creating', 'open')`),
     index("billing_payment_attempts_invoice_idx").on(table.workspaceId, table.invoiceId),
     index("billing_payment_attempts_payment_idx").on(table.provider, table.externalPaymentId),
+    check("billing_payment_attempts_amount_check", sql`${table.amountCents} >= 0`),
     check("billing_payment_attempts_provider_check", sql`${table.provider} IN ('stripe', 'razorpay')`),
     check("billing_payment_attempts_status_check", sql`${table.status} IN (${oneOf(PAYMENT_ATTEMPT_STATUSES)})`),
     check("billing_payment_attempts_outcome_check", sql`${table.outcome} IN (${oneOf(PAYMENT_ATTEMPT_OUTCOMES)})`),
@@ -3081,7 +3093,11 @@ export const billingDocumentCounters = pgTable(
     year: integer("year").notNull(),
     lastNumber: integer("last_number").notNull().default(0),
   },
-  (table) => [primaryKey({ columns: [table.series, table.year] })],
+  (table) => [
+    primaryKey({ columns: [table.series, table.year] }),
+    check("billing_document_counters_series_check", sql`${table.series} IN ('INV', 'RCT')`),
+    check("billing_document_counters_number_check", sql`${table.lastNumber} >= 0`),
+  ],
 );
 
 export const workspaceResources = pgTable(

@@ -1,5 +1,5 @@
 {
-  "id": "bda304ac-4351-46e0-a22c-0d8424e9746e",
+  "id": "c81bb33d-a5af-4495-8e8f-d1c47faf4a76",
   "prevId": "4a3c638f-0650-47e7-90d2-7233bf27490e",
   "version": "7",
   "dialect": "postgresql",
@@ -481,437 +481,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.billing_document_counters": {
-      "name": "billing_document_counters",
-      "schema": "",
-      "columns": {
-        "series": {
-          "name": "series",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "year": {
-          "name": "year",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last_number": {
-          "name": "last_number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "billing_document_counters_series_year_pk": {
-          "name": "billing_document_counters_series_year_pk",
-          "columns": [
-            "series",
-            "year"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.billing_payment_attempts": {
-      "name": "billing_payment_attempts",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "invoice_id": {
-          "name": "invoice_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "external_id": {
-          "name": "external_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_payment_id": {
-          "name": "external_payment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'creating'"
-        },
-        "amount_cents": {
-          "name": "amount_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "currency": {
-          "name": "currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "url": {
-          "name": "url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "failure_code": {
-          "name": "failure_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "provider_paid_seen_at": {
-          "name": "provider_paid_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "outcome": {
-          "name": "outcome",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "resolved_at": {
-          "name": "resolved_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "resolved_by_id": {
-          "name": "resolved_by_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "resolution_note": {
-          "name": "resolution_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "billing_payment_attempts_external_uidx": {
-          "name": "billing_payment_attempts_external_uidx",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "external_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "billing_payment_attempts_one_live_uidx": {
-          "name": "billing_payment_attempts_one_live_uidx",
-          "columns": [
-            {
-              "expression": "invoice_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"billing_payment_attempts\".\"status\" IN ('creating', 'open')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "billing_payment_attempts_invoice_idx": {
-          "name": "billing_payment_attempts_invoice_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "invoice_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "billing_payment_attempts_payment_idx": {
-          "name": "billing_payment_attempts_payment_idx",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "external_payment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "billing_payment_attempts_workspace_id_workspaces_id_fk": {
-          "name": "billing_payment_attempts_workspace_id_workspaces_id_fk",
-          "tableFrom": "billing_payment_attempts",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "billing_payment_attempts_resolved_by_id_users_id_fk": {
-          "name": "billing_payment_attempts_resolved_by_id_users_id_fk",
-          "tableFrom": "billing_payment_attempts",
-          "tableTo": "users",
-          "columnsFrom": [
-            "resolved_by_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "billing_payment_attempts_ws_invoice_fk": {
-          "name": "billing_payment_attempts_ws_invoice_fk",
-          "tableFrom": "billing_payment_attempts",
-          "tableTo": "workspace_invoices",
-          "columnsFrom": [
-            "workspace_id",
-            "invoice_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "billing_payment_attempts_provider_check": {
-          "name": "billing_payment_attempts_provider_check",
-          "value": "\"billing_payment_attempts\".\"provider\" IN ('stripe', 'razorpay')"
-        },
-        "billing_payment_attempts_status_check": {
-          "name": "billing_payment_attempts_status_check",
-          "value": "\"billing_payment_attempts\".\"status\" IN ('creating', 'open', 'succeeded', 'expired', 'abandoned')"
-        },
-        "billing_payment_attempts_outcome_check": {
-          "name": "billing_payment_attempts_outcome_check",
-          "value": "\"billing_payment_attempts\".\"outcome\" IN ('applied', 'duplicate', 'mismatch', 'recorded')"
-        },
-        "billing_payment_attempts_currency_check": {
-          "name": "billing_payment_attempts_currency_check",
-          "value": "\"billing_payment_attempts\".\"currency\" IN ('USD', 'INR')"
-        },
-        "billing_payment_attempts_open_check": {
-          "name": "billing_payment_attempts_open_check",
-          "value": "\"billing_payment_attempts\".\"status\" <> 'open' OR (\"billing_payment_attempts\".\"external_id\" IS NOT NULL AND \"billing_payment_attempts\".\"url\" IS NOT NULL AND \"billing_payment_attempts\".\"expires_at\" IS NOT NULL)"
-        },
-        "billing_payment_attempts_note_check": {
-          "name": "billing_payment_attempts_note_check",
-          "value": "char_length(\"billing_payment_attempts\".\"resolution_note\") <= 500"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.billing_receipts": {
-      "name": "billing_receipts",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "invoice_id": {
-          "name": "invoice_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "number": {
-          "name": "number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "issued_at": {
-          "name": "issued_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "seller": {
-          "name": "seller",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "buyer": {
-          "name": "buyer",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "billing_receipts_invoice_uidx": {
-          "name": "billing_receipts_invoice_uidx",
-          "columns": [
-            {
-              "expression": "invoice_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "billing_receipts_number_uidx": {
-          "name": "billing_receipts_number_uidx",
-          "columns": [
-            {
-              "expression": "number",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "billing_receipts_workspace_id_workspaces_id_fk": {
-          "name": "billing_receipts_workspace_id_workspaces_id_fk",
-          "tableFrom": "billing_receipts",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "billing_receipts_ws_invoice_fk": {
-          "name": "billing_receipts_ws_invoice_fk",
-          "tableFrom": "billing_receipts",
-          "tableTo": "workspace_invoices",
-          "columnsFrom": [
-            "workspace_id",
-            "invoice_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "billing_receipts_number_check": {
-          "name": "billing_receipts_number_check",
-          "value": "char_length(\"billing_receipts\".\"number\") <= 16"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.billing_webhook_events": {
       "name": "billing_webhook_events",
       "schema": "",
@@ -965,18 +534,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "outcome": {
-          "name": "outcome",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "attempt_id": {
-          "name": "attempt_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -1020,12 +577,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "billing_webhook_events_outcome_check": {
-          "name": "billing_webhook_events_outcome_check",
-          "value": "char_length(\"billing_webhook_events\".\"outcome\") <= 40"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.canvas_edges": {
@@ -3293,6 +2845,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "client_id": {
+          "name": "client_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "resolved_at": {
           "name": "resolved_at",
           "type": "timestamp with time zone",
@@ -3758,6 +3316,21 @@
           "columnsFrom": [
             "workspace_id",
             "guest_identity_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "comments_ws_client_fk": {
+          "name": "comments_ws_client_fk",
+          "tableFrom": "comments",
+          "tableTo": "clients",
+          "columnsFrom": [
+            "workspace_id",
+            "client_id"
           ],
           "columnsTo": [
             "workspace_id",
@@ -12737,18 +12310,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "quota_bytes": {
-          "name": "quota_bytes",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "overage_enabled": {
-          "name": "overage_enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -16124,287 +15685,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.workspace_billing_profiles": {
-      "name": "workspace_billing_profiles",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "automatic": {
-          "name": "automatic",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "period_day": {
-          "name": "period_day",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "next_period_start": {
-          "name": "next_period_start",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tax_rate_bp": {
-          "name": "tax_rate_bp",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "legal_name": {
-          "name": "legal_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "address": {
-          "name": "address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "country": {
-          "name": "country",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "tax_number": {
-          "name": "tax_number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "row_version": {
-          "name": "row_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "workspace_billing_profiles_ws_uidx": {
-          "name": "workspace_billing_profiles_ws_uidx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "workspace_billing_profiles_workspace_id_workspaces_id_fk": {
-          "name": "workspace_billing_profiles_workspace_id_workspaces_id_fk",
-          "tableFrom": "workspace_billing_profiles",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "workspace_billing_profiles_day_check": {
-          "name": "workspace_billing_profiles_day_check",
-          "value": "\"workspace_billing_profiles\".\"period_day\" BETWEEN 1 AND 28"
-        },
-        "workspace_billing_profiles_automatic_check": {
-          "name": "workspace_billing_profiles_automatic_check",
-          "value": "NOT \"workspace_billing_profiles\".\"automatic\" OR (\"workspace_billing_profiles\".\"period_day\" IS NOT NULL AND \"workspace_billing_profiles\".\"next_period_start\" IS NOT NULL)"
-        },
-        "workspace_billing_profiles_tax_check": {
-          "name": "workspace_billing_profiles_tax_check",
-          "value": "\"workspace_billing_profiles\".\"tax_rate_bp\" BETWEEN 0 AND 5000"
-        },
-        "workspace_billing_profiles_name_check": {
-          "name": "workspace_billing_profiles_name_check",
-          "value": "char_length(\"workspace_billing_profiles\".\"legal_name\") <= 160"
-        },
-        "workspace_billing_profiles_address_check": {
-          "name": "workspace_billing_profiles_address_check",
-          "value": "char_length(\"workspace_billing_profiles\".\"address\") <= 500"
-        },
-        "workspace_billing_profiles_country_check": {
-          "name": "workspace_billing_profiles_country_check",
-          "value": "char_length(\"workspace_billing_profiles\".\"country\") <= 2"
-        },
-        "workspace_billing_profiles_tax_number_check": {
-          "name": "workspace_billing_profiles_tax_number_check",
-          "value": "char_length(\"workspace_billing_profiles\".\"tax_number\") <= 40"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.workspace_invoice_lines": {
-      "name": "workspace_invoice_lines",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "invoice_id": {
-          "name": "invoice_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "quantity": {
-          "name": "quantity",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "amount_cents": {
-          "name": "amount_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "detail": {
-          "name": "detail",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        }
-      },
-      "indexes": {
-        "workspace_invoice_lines_position_uidx": {
-          "name": "workspace_invoice_lines_position_uidx",
-          "columns": [
-            {
-              "expression": "invoice_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "position",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "workspace_invoice_lines_workspace_id_workspaces_id_fk": {
-          "name": "workspace_invoice_lines_workspace_id_workspaces_id_fk",
-          "tableFrom": "workspace_invoice_lines",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "workspace_invoice_lines_ws_invoice_fk": {
-          "name": "workspace_invoice_lines_ws_invoice_fk",
-          "tableFrom": "workspace_invoice_lines",
-          "tableTo": "workspace_invoices",
-          "columnsFrom": [
-            "workspace_id",
-            "invoice_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "workspace_invoice_lines_kind_check": {
-          "name": "workspace_invoice_lines_kind_check",
-          "value": "\"workspace_invoice_lines\".\"kind\" IN ('plan', 'overage', 'seats', 'storage', 'setup', 'manual', 'tax')"
-        },
-        "workspace_invoice_lines_description_check": {
-          "name": "workspace_invoice_lines_description_check",
-          "value": "char_length(\"workspace_invoice_lines\".\"description\") <= 200"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.workspace_invoices": {
       "name": "workspace_invoices",
       "schema": "",
@@ -16514,38 +15794,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'plan'"
-        },
-        "period_start": {
-          "name": "period_start",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "period_end": {
-          "name": "period_end",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "number": {
-          "name": "number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "tax_cents": {
-          "name": "tax_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         }
       },
       "indexes": {
@@ -16566,49 +15814,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "workspace_invoices_number_uidx": {
-          "name": "workspace_invoices_number_uidx",
-          "columns": [
-            {
-              "expression": "number",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "workspace_invoices_period_uidx": {
-          "name": "workspace_invoices_period_uidx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "period_start",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"workspace_invoices\".\"period_start\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -16643,42 +15848,9 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "workspace_invoices_ws_id_key": {
-          "name": "workspace_invoices_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "workspace_invoices_kind_check": {
-          "name": "workspace_invoices_kind_check",
-          "value": "\"workspace_invoices\".\"kind\" IN ('plan', 'storage', 'setup')"
-        },
-        "workspace_invoices_storage_kind_check": {
-          "name": "workspace_invoices_storage_kind_check",
-          "value": "(\"workspace_invoices\".\"kind\" = 'storage') = (\"workspace_invoices\".\"storage_gb\" IS NOT NULL)"
-        },
-        "workspace_invoices_period_check": {
-          "name": "workspace_invoices_period_check",
-          "value": "(\"workspace_invoices\".\"period_start\" IS NULL) = (\"workspace_invoices\".\"period_end\" IS NULL) AND (\"workspace_invoices\".\"period_end\" IS NULL OR \"workspace_invoices\".\"period_end\" >= \"workspace_invoices\".\"period_start\")"
-        },
-        "workspace_invoices_number_check": {
-          "name": "workspace_invoices_number_check",
-          "value": "char_length(\"workspace_invoices\".\"number\") <= 16"
-        },
-        "workspace_invoices_tax_check": {
-          "name": "workspace_invoices_tax_check",
-          "value": "\"workspace_invoices\".\"tax_cents\" >= 0"
-        },
-        "workspace_invoices_currency_check": {
-          "name": "workspace_invoices_currency_check",
-          "value": "\"workspace_invoices\".\"currency\" IN ('USD', 'INR')"
-        },
         "workspace_invoices_storage_gb_check": {
           "name": "workspace_invoices_storage_gb_check",
           "value": "\"workspace_invoices\".\"storage_gb\" BETWEEN 1 AND 1000"

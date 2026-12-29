@@ -1,14 +1,20 @@
 /**
- * The audit log in words (B8). A row is told as who, did what, to what. What is not
- * named here is not shown: no action code, no free text of the row.
+ * The audit log in words (B8). A row is told as who, did what, to what. No free text of the
+ * row is shown. An action with no sentence here shows its own key, read as words.
  */
 import type { AuditLogEntry } from "@repo/shared";
 import { money } from "./money";
 
 const DID: Record<string, string> = {
   "access_request.status_updated": "answered an access request for",
+  "account.linked": "linked a sign-in account",
   "asset.download_authorized": "downloaded",
+  "auth.email_verified": "verified an email address",
+  "auth.password_reset": "reset a password",
+  "auth.session.created": "signed in",
+  "auth.session.revoked": "ended a sign-in session",
   "billing.grace_extended": "gave more time to pay",
+  "billing.grace_reminder": "sent a grace period reminder",
   "billing.invoice_created": "made an invoice",
   "billing.invoice_paid": "paid an invoice",
   "billing.invoice_voided": "voided an invoice",
@@ -20,15 +26,21 @@ const DID: Record<string, string> = {
   "billing.payment_mismatch": "received a payment that does not match",
   "billing.payment_recorded": "recorded a payment",
   "billing.storage_purchase_requested": "ordered storage",
+  "canvas.changed": "changed the canvas of",
+  "canvas.items_deleted": "deleted cards from the canvas of",
+  "canvas.published": "published the canvas of",
+  "canvas.withdrawn": "withdrew the canvas of",
   "client.created": "added the client",
   "comment.audience_changed": "changed who sees",
   "comment.created": "commented on",
+  "comment.mentioned": "mentioned someone on",
   "comment.reopened": "reopened",
   "comment.resolved": "resolved",
   "deliverable.delivered": "delivered",
   "deliverable.payable_editor_changed": "changed who is paid for",
   "deliverable.planned": "planned",
   "deliverable.reopened": "reopened",
+  "delivery.sent_to_client": "sent the delivery of",
   "guest.verified": "confirmed the address of",
   "invitation.resent": "sent the invitation again to",
   "ledger.earning_accrued": "recorded an earning for",
@@ -44,6 +56,7 @@ const DID: Record<string, string> = {
   "payout.profile_updated": "changed the payout details of",
   "payout.settings_updated": "changed the payout settings",
   "payout.tip_sent": "sent a tip to",
+  "platform.admin_seeded": "set up a platform administrator",
   "project.access_decided": "answered an access request for",
   "project.access_requested": "asked for access to",
   "project.client_access_updated": "changed client access to",
@@ -55,12 +68,16 @@ const DID: Record<string, string> = {
   "project.updated": "updated",
   // Links were handed out for a batch. Whether the files were fetched is not known.
   "project_file.download_authorized": "requested raw file downloads from",
+  "project_file.preview_requested": "asked for a preview of",
   "raw.assigned": "assigned",
   "raw.unassigned": "unassigned",
+  "review.cancelled": "cancelled the review of",
+  "review.completed": "completed the review of",
   "review.decided": "decided the review of",
+  "review.no_eligible_reviewers": "found no reviewer for",
   "review.requested": "asked for a review of",
   "review.reviewers_amended": "changed the reviewers of",
-  "review.no_eligible_reviewers": "found no reviewer for",
+  "review.superseded": "replaced the review of",
   "review_request.cancelled": "cancelled the review of",
   "review_request.completed": "completed the review of",
   "review_request.created": "asked for a review of",
@@ -69,12 +86,34 @@ const DID: Record<string, string> = {
   "review_request.reviewer_ineligible": "dropped a reviewer of",
   "review_request.reviewers_amended": "changed the reviewers of",
   "review_request.superseded": "replaced the review of",
+  "script.access_changed": "changed who may open",
+  "script.archived": "archived",
+  "script.client_visibility_changed": "changed whether the client sees",
+  "script.converted": "made a project from",
   "script.converted_to_project": "made a project from",
+  "script.created": "created",
+  "script.deleted": "deleted",
+  "script.moved": "moved",
+  "script.restored": "restored a version of",
   "script.reviewed": "reviewed",
+  "script.unarchived": "unarchived",
+  "script.version_published": "published a version of",
+  "seed.completed": "set up the sample data",
   "share_link.created": "made a share link for",
   "share_link.revoked": "revoked a share link for",
   "share_link.updated": "changed a share link for",
   "share_link.url_copied": "copied a share link for",
+  "storyboard.archived": "archived",
+  "storyboard.created": "created",
+  "storyboard.deleted": "deleted",
+  "storyboard.export_requested": "asked for an export of",
+  "storyboard.exported": "exported",
+  "storyboard.image_uploaded": "uploaded a picture to",
+  "storyboard.unarchived": "unarchived",
+  "storyboard.version_published": "published a version of",
+  "storyboard.visibility_changed": "changed whether the client sees",
+  "subscription.overage_disabled": "turned off storage overage",
+  "subscription.overage_enabled": "turned on storage overage",
   "task.assigned": "assigned",
   "task.created": "created",
   "task.deleted": "deleted",
@@ -84,6 +123,10 @@ const DID: Record<string, string> = {
   "upload.aborted": "cancelled an upload to",
   "upload.expired": "let an upload expire in",
   "upload.rejected": "rejected an upload to",
+  "user.consent_recorded": "recorded consent",
+  "user.gdpr_anonymized": "erased a person’s account data",
+  "user.gdpr_exported": "exported a person’s account data",
+  "user.updated": "updated an account",
   "version.client_visibility_changed": "changed whether the client sees",
   "version.download_access_changed": "changed downloading of",
   "version.failed": "could not process",
@@ -99,17 +142,19 @@ const DID: Record<string, string> = {
   "video.version_restored": "restored a version of",
   "workflow_status.created": "added the status",
   "workspace.created": "created the workspace",
+  "workspace.grace_ended": "ended the workspace’s grace period",
   "workspace.grace_read_only": "locked the workspace over an unpaid invoice",
   "workspace.past_due": "marked the workspace overdue",
   "workspace.payment_recorded": "recorded a payment for the workspace",
   "workspace.settings_updated": "changed the workspace settings",
   "workspace.setup_fee_recorded": "recorded the setup fee",
+  "workspace.status_changed": "changed the workspace status",
   "workspace.status_updated": "changed the workspace status",
   "workspace.storage_level_raised": "raised the storage warning",
 };
 
 /** Folders and files share their verbs. */
-const DID_TO: Record<string, string> = { created: "created", uploaded: "uploaded", renamed: "renamed", moved: "moved", deleted: "deleted" };
+const DID_TO: Record<string, string> = { created: "created", uploaded: "uploaded", renamed: "renamed", moved: "moved", deleted: "deleted", restored: "restored" };
 
 export function auditDid(action: string, targetType?: string): string {
   // Of a raw file there is nothing but the file.
@@ -119,12 +164,19 @@ export function auditDid(action: string, targetType?: string): string {
   if (Object.hasOwn(DID, action)) return DID[action]!;
   const [kind, verb = ""] = action.split(".");
   const isThing = kind === "project_container" || kind === "project_file" || kind === "raw_folder";
-  return isThing && Object.hasOwn(DID_TO, verb) ? DID_TO[verb]! : "made a change to";
+  return isThing && Object.hasOwn(DID_TO, verb) ? DID_TO[verb]! : `recorded “${humanKey(action)}”`;
 }
 
-/** These say the whole thing: no target follows. */
+/** `something.new_thing` as words: "Something new thing". */
+const humanKey = (action: string) => {
+  const words = action.replaceAll(/[._]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** These say the whole thing: no target follows. Nor does one after a key read as words. */
+const WHOLE = new Set(["payout.settings_updated", "team_dashboard.exported", "account.linked"]);
 export const standsAlone = (action: string) =>
-  action.startsWith("workspace.") || action.startsWith("billing.") || action === "payout.settings_updated" || action === "team_dashboard.exported";
+  /^(workspace|billing|auth|user|subscription|platform|seed)\./.test(action) || WHOLE.has(action) || auditDid(action).startsWith("recorded “");
 
 export function auditActor({ kind, name }: AuditLogEntry["actor"]): string {
   if (kind === "platform") return "Codec support";
@@ -152,6 +204,8 @@ const NOUN: Record<string, string> = {
   upload_session: "a project",
   version: "a video",
   video_version: "a video",
+  canvas: "a canvas",
+  storyboard: "a storyboard",
   workflow_status: "a status",
 };
 

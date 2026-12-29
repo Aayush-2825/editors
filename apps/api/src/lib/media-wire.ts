@@ -149,7 +149,7 @@ export const toVersionCommentWire = (row: typeof comments.$inferSelect, authorNa
  * `folder` with no folder name.
  */
 export function shareScopeWire(scopeType: StoredLinkScope): ShareLinkScope {
-  if (scopeType === "script" || scopeType === "canvas") return scopeType;
+  if (scopeType === "script" || scopeType === "storyboard" || scopeType === "canvas") return scopeType;
   return scopeType === "deliverable" ? "video" : "folder";
 }
 

@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
 import {
   BellIcon,
   ClockIcon,
@@ -10,7 +9,6 @@ import {
   ThumbsUpIcon,
 } from "lucide-react";
 import {
-  Button,
   Card,
   CardContent,
   CardDescription,
@@ -48,7 +46,6 @@ export function NotificationSettingsClient({
   initialMode: "control-plane" | "tenant";
   initialTenantSlug: string | null;
 }) {
-  const router = useRouter();
   const [hostMode] = React.useState(initialMode);
   const [tenantSlug] = React.useState(initialTenantSlug);
   const [me, setMe] = React.useState<MeResponse | null>(null);
@@ -200,20 +197,11 @@ export function NotificationSettingsClient({
               payout updates appear here as soon as they happen.
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3 text-xs text-muted-foreground">
+          <CardContent className="text-xs text-muted-foreground">
             <p>
-              The bell icon in the top bar shows every unread notification and
-              lets you open the item that triggered it.
+              Your Inbox shows every unread notification and lets you open the item
+              that triggered it.
             </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => router.push("/chat")}
-            >
-              <MessageSquareIcon className="size-3.5" />
-              Open chat
-            </Button>
           </CardContent>
         </Card>
 

@@ -526,3 +526,24 @@ describe("epochs (§5.8)", () => {
     expect(isPolicyContextStale(ctxFor(guest()))).toBe(false);
   });
 });
+
+describe("a client channel whose project is another company's now", () => {
+  const channel = { kind: "channel", id: "ch-1" } as const;
+  const message = { kind: "message", id: "msg-1" } as const;
+  /** `ch-1` as a client channel made for `clientId`, with the PM's message in it; `p-1` is `c-1`'s. */
+  const madeFor = (clientId: string) =>
+    ctxFor(pm(), (w) => {
+      Object.assign(w.channels[0]!, { kind: "client", clientId });
+      w.messages[0]!.authorUserId = IDS.pm;
+    });
+
+  it("is written to by nobody, not even whoever wrote the message", () => {
+    expect(authorize(madeFor("c-1"), channel, "post")).toEqual(allow);
+    expect(authorize(madeFor("c-1"), message, "edit_message")).toEqual(allow);
+    for (const [ref, action] of [[channel, "post"], [message, "react"], [message, "edit_message"]] as const) {
+      expect(authorize(madeFor("c-2"), ref, action), action).toEqual(conflict("CHANNEL_COMPANY_CHANGED"));
+    }
+    // It is still read.
+    expect(authorize(madeFor("c-2"), channel, "view")).toEqual(allow);
+  });
+});

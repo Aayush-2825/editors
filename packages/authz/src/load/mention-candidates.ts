@@ -14,6 +14,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  or,
   projectMemberAssignments,
   publishedScriptVersion,
   scriptMembers,
@@ -84,7 +85,12 @@ function placeOf(ctx: PolicyContext, subject: MentionSubject) {
  * The team who already wrote to the client about this video, or about this script, on a
  * version the client still sees: a name from a hidden one would tell them of it.
  */
-async function wroteToClient(repo: ScopedRepository, place: { versionId: string | null; scriptId: string | null }): Promise<Set<string>> {
+async function wroteToClient(
+  repo: ScopedRepository,
+  place: { versionId: string | null; scriptId: string | null },
+  /** The project's company: a name from another's thread would tell them of it. */
+  company: string | null,
+): Promise<Set<string>> {
   const about =
     place.versionId !== null
       ? inArray(
@@ -111,7 +117,15 @@ async function wroteToClient(repo: ScopedRepository, place: { versionId: string 
   const rows = await repo
     .select({ userId: comments.authorUserId })
     .from(comments)
-    .where(and(about, eq(comments.audience, "client"), isNotNull(comments.authorUserId), isNull(comments.deletedAt)));
+    .where(
+      and(
+        about,
+        or(isNull(comments.clientId), company === null ? undefined : eq(comments.clientId, company)),
+        eq(comments.audience, "client"),
+        isNotNull(comments.authorUserId),
+        isNull(comments.deletedAt),
+      ),
+    );
   return new Set(rows.map((row) => row.userId!));
 }
 
@@ -151,7 +165,7 @@ export async function loadMentionCandidates(
       )
       .where(isNull(users.deletedAt)),
     scriptId === null ? [] : repo.select({ userId: scriptMembers.userId }).from(scriptMembers).where(eq(scriptMembers.scriptId, scriptId)),
-    author.kind === "client" ? wroteToClient(repo, place) : new Set<string>(),
+    author.kind === "client" ? wroteToClient(repo, place, ctx.projects.get(projectId ?? "")?.clientId ?? null) : new Set<string>(),
   ]);
   // Who the task of the video, or the task itself, is assigned to: the one way in without the project.
   const assignee = task === null ? null : (ctx.tasks.get(task)?.assigneeId ?? null);
