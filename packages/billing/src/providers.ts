@@ -359,6 +359,9 @@ const PROVIDER_VARIABLES = {
   razorpay: ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"],
 } as const satisfies Record<OnlineProvider, readonly string[]>;
 
+/** How each provider's own test keys begin: another's is not one. */
+const TEST_KEY: Record<OnlineProvider, RegExp> = { stripe: /^(sk_test_|rk_test_)/, razorpay: /^rzp_test_/ };
+
 const secretsOf = (value: string) => value.split(",").map((one) => one.trim()).filter(Boolean);
 
 /**
@@ -379,7 +382,7 @@ export function paymentProvidersFromEnv(source: Readonly<Record<string, string |
       continue;
     }
     const key = set(name === "stripe" ? "STRIPE_SECRET_KEY" : "RAZORPAY_KEY_ID");
-    if (!production && !/^(sk_test_|rk_test_|rzp_test_)/.test(key)) {
+    if (!production && !TEST_KEY[name].test(key)) {
       throw new Error(`Only test keys may be used outside production; the ${name} key is not one.`);
     }
     providers[name] =

@@ -153,4 +153,16 @@ describe("the providers a server offers", () => {
     expect(() => paymentProvidersFromEnv(live)).not.toThrow(/DO_NOT_PRINT/);
     expect(Object.keys(paymentProvidersFromEnv({ ...live, NODE_ENV: "production" }))).toContain("stripe");
   });
+
+  it.each([
+    ["stripe", { STRIPE_SECRET_KEY: "rzp_test_a" }],
+    ["razorpay", { RAZORPAY_KEY_ID: "sk_test_a" }],
+    ["razorpay", { RAZORPAY_KEY_ID: "rk_test_a" }],
+  ])("do not take another provider's test key as %s's", (name, swapped) => {
+    expect(() => paymentProvidersFromEnv({ ...full, ...swapped })).toThrow(new RegExp(`the ${name} key`));
+  });
+
+  it("take a restricted Stripe test key", () => {
+    expect(Object.keys(paymentProvidersFromEnv({ ...full, STRIPE_SECRET_KEY: "rk_test_a" }))).toContain("stripe");
+  });
 });
