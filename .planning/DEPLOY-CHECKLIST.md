@@ -9,7 +9,8 @@ Hosting a small demo for friends: [DEMO-RUNBOOK.md](DEMO-RUNBOOK.md) (cheap setu
 Still open from P3-A1 (recorded again when P3-A2 started): migration 0025 needs 0 void invoices with the worker stopped; the grace-check query runs on staging and on production; the worker is deployed before the API. They are the three items below that name them.
 
 - [ ] **R2 CORS** (before A7a deploys): the bucket's CORS rule allows `PUT`, `POST`, `DELETE`, `GET` and `HEAD` from the app origins, allows the `Content-Type` header, and exposes `ETag`. Multipart create and abort are `POST` and `DELETE`; without them uploads fail at the preflight.
-- [ ] **`BILLING_WEBHOOK_SECRET`** is set. The API refuses to start in production without it, and the webhook answers `401` to any delivery that is unsigned, badly signed or outside the ±5 minute timestamp window (A9).
+- [ ] **Payment providers**: each of Stripe and Razorpay has all of its variables, the same on the API and the worker, or none (payments are then recorded by hand). The API refuses to start in production with half a set. Its webhook address is registered at the provider, and a delivery that is unsigned or badly signed answers `401`. `BILLING_WEBHOOK_SECRET` is not used in production.
+- [ ] **Migration 0032 preflight** (P7-A2): run the query in BILLING-AUTOMATION-PLAN §3 on staging and production; both counts must be 0.
 - [ ] **`SHARE_LINK_TOKEN_KEYS`** is set, the same for the API and the worker: `<id>:<secret of 32 or more characters>[,…]`, the current key first. Both refuse to start in production without it. A key that links were made with stays in the list (P2-A).
 - [ ] **`BETTER_AUTH_SECRET`** is at least 32 characters and differs from staging.
 - [ ] **`AUTH_RATE_LIMIT`** is unset or `on`. The API refuses to start in production with `off` (A9).
