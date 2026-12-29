@@ -26,7 +26,6 @@ import {
   computeStorageQuotaState,
   createWorkspaceSchema,
   platformWorkspacesQuerySchema,
-  setupFeeStatusSchema,
   updateWorkspaceStatusSchema,
   workspacePlanConfigSchema,
   billingCurrencySchema,
