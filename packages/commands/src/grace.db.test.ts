@@ -99,7 +99,7 @@ describe("runGraceCheck", () => {
       dueAt: ago(row.invoice.dueDaysAgo),
       voidedAt: row.invoice.status === "void" ? ago(1) : null,
       graceUntil: row.invoice.graceInDays === undefined ? null : ago(-row.invoice.graceInDays),
-      ...(row.invoice.kind === "storage" ? { storageGb: 1 } : {}),
+      ...(row.invoice.kind === "storage" ? { kind: "storage", storageGb: 1 } : {}),
     });
 
     const result = await runGraceCheck(scope(workspaceId), { actorUserId: null });
@@ -162,7 +162,7 @@ describe("remindOfGrace", () => {
   it.each<[string, Partial<typeof workspaceInvoices.$inferInsert>, WorkspaceStatus]>([
     ["a paid invoice", { status: "paid" }, "active"],
     ["a void invoice", { status: "void", voidedAt: new Date() }, "active"],
-    ["storage, which never locks anyone", { status: "open", storageGb: 1 }, "active"],
+    ["storage, which never locks anyone", { status: "open", kind: "storage", storageGb: 1 }, "active"],
     ["a workspace that is locked already", {}, "read_only"],
     ["a suspended workspace", {}, "suspended"],
   ])("never for %s", async (_name, set, status) => {
@@ -183,7 +183,7 @@ describe("voidStaleStorageInvoices", () => {
         status: row.status,
         dueAt: ago(-3),
         createdAt: new Date(Date.now() - row.ageDays * DAY),
-        ...(row.storage ? { storageGb: 1 } : {}),
+        ...(row.storage ? { kind: "storage", storageGb: 1 } : {}),
       })),
     );
     return workspaceId;

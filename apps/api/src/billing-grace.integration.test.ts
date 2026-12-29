@@ -135,7 +135,7 @@ describe("what the owners are told", () => {
   it("an open invoice, once a day however many checks run at once; never a storage one", async () => {
     await planInvoice("remind", "open", -3);
     await planInvoice("remind-late", "open", 1);
-    await handle.db.insert(workspaceInvoices).values({ id: "remind-storage", workspaceId: "a", amountCents: 1, storageGb: 5, status: "open", dueAt: new Date() });
+    await handle.db.insert(workspaceInvoices).values({ id: "remind-storage", workspaceId: "a", amountCents: 1, kind: "storage", storageGb: 5, status: "open", dueAt: new Date() });
     const [a, b] = await inOrder(WORKSPACE_A, runGrace, runGrace);
     expect([a.statusCode, b.statusCode, (await runGrace()).statusCode]).toEqual([200, 200, 200]);
     expect((await eventRows(handle, ["remind", "remind-late", "remind-storage"])).map((row) => row.payload)).toEqual([
@@ -241,7 +241,7 @@ describe("a stale storage order racing a payment, both orders forced", () => {
       id,
       workspaceId: "a",
       amountCents: 500,
-      storageGb: 1,
+      kind: "storage", storageGb: 1,
       status: "open",
       dueAt: new Date(Date.now() + DAY),
       createdAt: new Date(Date.now() - 8 * DAY),

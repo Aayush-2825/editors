@@ -168,7 +168,7 @@ describe("each event is applied once", () => {
         amountCents: 500,
         currency: "usd",
         status: "open",
-        storageGb: 1,
+        kind: "storage", storageGb: 1,
         dueAt: new Date(Date.now() + 86_400_000),
       });
       const quotaBefore = await quota();
@@ -207,7 +207,7 @@ describe("what the owners are told", () => {
   };
 
   it("a payment, and the storage it bought, once however often it is delivered", async () => {
-    await invoice("told-paid", { storageGb: 50 });
+    await invoice("told-paid", { kind: "storage", storageGb: 50 });
     const event = { ...paid(), invoiceId: "told-paid" };
     for (let i = 0; i < 2; i++) expect((await signedWebhook("manual", event)).statusCode).toBe(200);
     await signedWebhook("stripe", { ...event, eventId: `${event.eventId}-again` });

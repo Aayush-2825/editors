@@ -93,9 +93,9 @@ export const voidInvoice = (repo: ScopedRepository, invoiceId: string, { reason 
 /** Moves the day an unpaid plan invoice locks the workspace. A workspace locked already stays so. */
 export const extendGrace = (repo: ScopedRepository, invoiceId: string, input: ExtendGraceInput, audit: AdminAudit, complete: Complete) =>
   repo.transaction(async (tx) => {
-    const { unpaid, storageGb, locksAt } = await lockInvoice(tx, invoiceId);
-    // Storage is optional: its invoice never locks anyone, so there is no day to move.
-    if (!unpaid || storageGb !== null) throw notPayable();
+    const { unpaid, kind, locksAt } = await lockInvoice(tx, invoiceId);
+    // Only a plan invoice locks anyone, so for no other is there a day to move.
+    if (!unpaid || kind !== "plan") throw notPayable();
     const until = new Date(input.until);
     if (until <= locksAt || until <= new Date()) {
       throw new ApiHttpError(400, "GRACE_NOT_LATER", `Choose a date that is still to come and later than ${locksAt.toISOString()}, when the grace period ends now.`);

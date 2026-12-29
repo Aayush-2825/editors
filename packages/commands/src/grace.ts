@@ -14,6 +14,7 @@ import {
   generateId,
   gte,
   inArray,
+  invoiceCanLock,
   invoiceLocksAt,
   isNotNull,
   isNull,
@@ -57,7 +58,7 @@ const NOTHING_DUE: GraceCheckResult = { overdueCount: 0, invoiceIds: [], transit
  */
 const dueInvoices = (now: Date) =>
   and(
-    isNull(workspaceInvoices.storageGb),
+    invoiceCanLock(),
     inArray(workspaceInvoices.status, ["open", "overdue"]),
     lt(invoiceLocksAt(), now),
   );
@@ -161,7 +162,7 @@ async function graceRemindersDue(repo: ScopedRepository, now: Date): Promise<Sen
     .from(workspaceInvoices)
     .where(
       and(
-        isNull(workspaceInvoices.storageGb),
+        invoiceCanLock(),
         inArray(workspaceInvoices.status, ["open", "overdue"]),
         lte(workspaceInvoices.dueAt, now),
         gte(invoiceLocksAt(), now),

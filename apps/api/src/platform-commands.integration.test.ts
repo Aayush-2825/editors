@@ -116,7 +116,7 @@ describe("who may, and on what", () => {
 
 describe("record a payment", () => {
   it("runs the code of a provider's payment: space once, the overdue lock lifted, method and reference kept", async () => {
-    const [plan, storage] = [await add({ status: "overdue", dueAt: at(-9) }), await add({ storageGb: 2 })];
+    const [plan, storage] = [await add({ status: "overdue", dueAt: at(-9) }), await add({ kind: "storage", storageGb: 2 })];
     await setWorkspace({ status: "read_only", lockSource: "overdue" });
     const quota = (await workspaceA()).planConfig.storageQuotaBytes;
     const paidAt = at(-2).toISOString();
@@ -151,7 +151,7 @@ describe("record a payment", () => {
   });
 
   it("money that comes twice is noted, and changes nothing", async () => {
-    const id = await add({ storageGb: 2 });
+    const id = await add({ kind: "storage", storageGb: 2 });
     expect((await record(id)).statusCode).toBe(200);
     const [before, quota] = [await invoice(id), (await workspaceA()).planConfig.storageQuotaBytes];
     expect((await pay(id)).statusCode).toBe(200);
@@ -249,7 +249,7 @@ describe("extend the grace of an invoice", () => {
   });
 
   it("not of an invoice that is paid, void or for storage, which no grace is about", async () => {
-    for (const set of [{ status: "paid" }, { status: "void", voidedAt: at(0) }, { storageGb: 1 }] as const) {
+    for (const set of [{ status: "paid" }, { status: "void", voidedAt: at(0) }, { kind: "storage", storageGb: 1 }] as const) {
       expect(answer(await extend(await add(set)))).toEqual([409, "INVOICE_NOT_PAYABLE"]);
     }
   });
@@ -477,7 +477,7 @@ describe("workspace.status_changed", () => {
 
 describe("races, each order forced", () => {
   it("two admins record one payment: one is told it is paid, the space is added once", async () => {
-    const id = await add({ storageGb: 3 });
+    const id = await add({ kind: "storage", storageGb: 3 });
     const quota = (await workspaceA()).planConfig.storageQuotaBytes;
     const [one, two] = await inOrder(WORKSPACE_A, () => record(id), () => record(id, { method: "cash" }));
     expect([answer(one)[0], ...answer(two)]).toEqual([200, 409, "INVOICE_NOT_PAYABLE"]);

@@ -12,6 +12,7 @@ import {
   generateId,
   gt,
   inArray,
+  invoiceCanLock,
   invoiceLocksAt,
   isNotNull,
   isNull,
@@ -192,7 +193,7 @@ async function remindOfOpenInvoices(tx: ScopedRepository): Promise<void> {
   const open = await tx
     .select({ id: workspaceInvoices.id, dueAt: workspaceInvoices.dueAt })
     .from(workspaceInvoices)
-    .where(and(eq(workspaceInvoices.status, "open"), isNull(workspaceInvoices.storageGb), gt(workspaceInvoices.dueAt, new Date())))
+    .where(and(eq(workspaceInvoices.status, "open"), invoiceCanLock(), gt(workspaceInvoices.dueAt, new Date())))
     .orderBy(workspaceInvoices.id);
   const reminders = await tx
     .select({ invoiceId: outboxEvents.aggregateId, daysLeft: outboxEvents.aggregateSeq })
@@ -317,7 +318,7 @@ export async function confirmPayment(repo: ScopedRepository, event: PaymentEvent
       .from(workspaceInvoices)
       .where(
         and(
-          isNull(workspaceInvoices.storageGb),
+          invoiceCanLock(),
           or(
             // One whose payment failed counts at once (F11), unless a platform admin gave it more time.
             and(eq(workspaceInvoices.status, "overdue"), isNull(workspaceInvoices.graceUntil)),
@@ -360,7 +361,7 @@ export async function failPayment(repo: ScopedRepository, eventId: string, invoi
         and(
           eq(workspaceInvoices.id, invoiceId),
           eq(workspaceInvoices.status, "open"),
-          isNull(workspaceInvoices.storageGb),
+          invoiceCanLock(),
         ),
       )
       .returning({ id: workspaceInvoices.id });

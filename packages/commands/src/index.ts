@@ -18,6 +18,18 @@ export type { StoryboardReviewChain } from "./storyboard-subject.js";
 export { replaceStoryboardVersions } from "./storyboard-versions.js";
 export { syncDeliverableStatus } from "./video-subject.js";
 export { appendEvent, appendStatusChanged, eventActorOf, InvalidEventError, type AppendEventInput } from "./events.js";
+export {
+  BILLING_JOB,
+  draftMonthlyInvoice,
+  insertInvoice,
+  INVOICE_DUE_DAYS,
+  isBillingCurrency,
+  issueMonthlyInvoice,
+  numberInvoice,
+  taxRateOf,
+  type MonthlyOutcome,
+  type NewInvoiceRow,
+} from "./invoicing.js";
 export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";
 export { ReviewNotFoundError } from "./errors.js";
 export { purgeWorkspace, type DeleteMedia, type PurgedMedia, type PurgeResult } from "./purge.js";

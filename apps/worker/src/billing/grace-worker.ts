@@ -5,11 +5,13 @@
  */
 import type { Database } from "@repo/db";
 import { Queue, Worker, type ConnectionOptions } from "bullmq";
-import { enforceOverdueGracePeriods, remindOfGracePeriods, voidStaleStorageInvoicesOf } from "./metering.js";
+import { enforceOverdueGracePeriods, issueDueInvoices, remindOfGracePeriods, voidStaleStorageInvoicesOf } from "./metering.js";
 
 export const GRACE_QUEUE_NAME = "billing-grace";
 
 export interface GraceJobResult {
+  /** Monthly invoices written this run. */
+  readonly invoiced: string[];
   /** Workspaces locked this run. */
   readonly locked: string[];
   /** Overdue invoices the owners were reminded of this run. */
@@ -24,6 +26,7 @@ export async function runGraceJob(db: Database): Promise<GraceJobResult> {
   const failed = new Set<string>();
   const onError = (workspaceId: string) => void failed.add(workspaceId);
   return {
+    invoiced: await issueDueInvoices(db, onError),
     locked: await enforceOverdueGracePeriods(db, onError),
     reminded: (await remindOfGracePeriods(db, onError)).map((sent) => sent.invoiceId),
     voided: await voidStaleStorageInvoicesOf(db, onError),
