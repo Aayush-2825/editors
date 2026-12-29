@@ -180,6 +180,23 @@ describe("a paid message", () => {
     expect(await audits(id)).toEqual(["billing.invoice_paid", "billing.payment_duplicate"]);
   });
 
+  it("through two pages of one invoice pays it once and lists the second", async () => {
+    const { id, attempt: first } = await opened({ kind: "storage", storageGb: 1 });
+    await ok(deliver(app, "stripe", expired(first)));
+    expect((await checkout(id)).statusCode).toBe(201);
+    const second = (await attempts(id)).find((attempt) => attempt.id !== first.id)!;
+    const quota = async () => (await workspace()).planConfig!.storageQuotaBytes;
+    const before = await quota();
+    await ok(deliver(app, "stripe", paid(second, { payment_intent: "pi_second" })));
+    const paidAt = (await row(id)).paidAt;
+    // The first page's money comes late.
+    expect(await ok(deliver(app, "stripe", paid(first)))).toMatchObject({ applied: false });
+    expect((await row(id)).paidAt).toEqual(paidAt);
+    expect((await quota()) - before).toBe(1_000_000_000);
+    expect((await attempts(id)).find((attempt) => attempt.id === first.id)).toMatchObject({ status: "succeeded", outcome: "duplicate" });
+    expect(await receipts(id)).toHaveLength(1);
+  });
+
   it("is honoured for a voided invoice", async () => {
     const { id, attempt } = await opened();
     await handle.db.update(workspaceInvoices).set({ status: "void", voidedAt: new Date() }).where(eq(workspaceInvoices.id, id));
