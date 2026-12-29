@@ -63,8 +63,8 @@ beforeAll(async () => {
     { id: "i-failed", workspaceId: "w-failed", amountCents: 100, status: "overdue", dueAt: ago(8) },
     { id: "i-admin", workspaceId: "w-admin", amountCents: 100, status: "open", dueAt: ago(8) },
     { id: "i-recent", workspaceId: "w-recent", amountCents: 100, status: "open", dueAt: ago(2) },
-    { id: "i-storage-old", workspaceId: "w-storage", amountCents: 500, storageGb: 1, status: "open", dueAt: ago(30), createdAt: ago(8) },
-    { id: "i-storage-new", workspaceId: "w-storage", amountCents: 500, storageGb: 1, status: "open", dueAt: ago(30), createdAt: ago(6) },
+    { id: "i-storage-old", workspaceId: "w-storage", amountCents: 500, kind: "storage", storageGb: 1, status: "open", dueAt: ago(30), createdAt: ago(8) },
+    { id: "i-storage-new", workspaceId: "w-storage", amountCents: 500, kind: "storage", storageGb: 1, status: "open", dueAt: ago(30), createdAt: ago(6) },
     { id: "i-plan-ancient", workspaceId: "w-storage", amountCents: 100, status: "open", dueAt: ago(-1), createdAt: ago(400) },
   ]);
 }, 60_000);
@@ -138,7 +138,7 @@ it("one workspace that fails stops none of the others, nor the steps after it", 
   for (const id of ["w-0-broken", "w-9-late"]) await db.insert(workspaces).values({ id, name: id, slug: id, status: "active" });
   await db.insert(workspaceInvoices).values([
     { id: "i-late", workspaceId: "w-9-late", amountCents: 100, status: "open", dueAt: ago(8) },
-    { id: "i-late-storage", workspaceId: "w-9-late", amountCents: 500, storageGb: 1, status: "open", dueAt: ago(30), createdAt: ago(8) },
+    { id: "i-late-storage", workspaceId: "w-9-late", amountCents: 500, kind: "storage", storageGb: 1, status: "open", dueAt: ago(30), createdAt: ago(8) },
   ]);
   broken.add("w-0-broken");
   const log = vi.spyOn(console, "error").mockImplementation(() => undefined);

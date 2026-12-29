@@ -29,7 +29,7 @@ Boundaries are enforced by `pnpm turbo boundaries` (tags: `frontend`, `shared`, 
 - Audit and ledger writes are in the same transaction as the state change. Emails, notifications and activity go through the outbox once A8 ships; until then do not add new direct sends. Realtime invalidations are emitted after commit.
 - Use text UUIDs for versions and deliverables in code, URLs and FKs. `version_number` is display-only.
 - Library auth endpoints (`/api/auth/*`) are blocked unless classified as kept (see the endpoint classification test). Do not enable a new Better Auth endpoint without classifying it.
-- Billing: payment amounts are always computed server-side from stored plan config; confirmation only by the signed provider webhook (`BILLING_WEBHOOK_SECRET`); payment never lifts an admin lock.
+- Billing: payment amounts are always computed server-side from stored plan config; confirmation only by the signed provider webhook, with that provider's own webhook secret; payment never lifts an admin lock.
 - Out of scope: what MASTER-EXECUTION-PLAN places in a later phase. Canvas, chat and scripts are built in their phases.
 - UI: For these roles (avatar, button, card, dialog, empty state, skeleton, spinner, status badge, table, tabs, toast, tooltip) new and changed screens use `apps/web/src/components/ui/`. The older `@repo/ui` versions are legacy; migrate them as milestones touch them. Do not add a second primitive with the same role in a page. Colours, radii and spacing come from semantic tokens only; raw colour values and arbitrary Tailwind values are lint errors (escape hatch: `apps/web/src/lib/design-tokens.ts`).
 - Pin library majors per ARCHITECTURE §10 and §10.1. If an installed version conflicts, stop and report.

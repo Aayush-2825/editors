@@ -291,6 +291,11 @@ export const EVENT_CATALOGUE = {
     aggregateType: "project",
     payload: z.strictObject({ projectId: id, memberId: id, folderIds: z.array(id), fileIds: z.array(id) }),
   },
+  /** The monthly job wrote an invoice. */
+  "billing.invoice_issued": {
+    aggregateType: "invoice",
+    payload: z.strictObject({ invoiceId: id }),
+  },
   "billing.payment_confirmed": {
     aggregateType: "invoice",
     payload: z.strictObject({ invoiceId: id, storageGb: z.number().int().positive().nullable(), restored: z.boolean() }),

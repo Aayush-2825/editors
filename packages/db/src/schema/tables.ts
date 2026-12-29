@@ -28,6 +28,24 @@ import {
   GUEST_CODE_TEMPLATE,
   IDEMPOTENCY_KEY_STATUSES,
   INVOICE_PAYMENT_METHODS,
+  BILLING_ADDRESS_LENGTH,
+  BILLING_CURRENCIES,
+  BILLING_NAME_LENGTH,
+  BILLING_TAX_NUMBER_LENGTH,
+  INVOICE_KINDS,
+  INVOICE_LINE_DESCRIPTION_LENGTH,
+  INVOICE_LINE_KINDS,
+  INVOICE_NUMBER_LENGTH,
+  MAX_PERIOD_DAY,
+  MAX_TAX_RATE_BP,
+  PAYMENT_ATTEMPT_OUTCOMES,
+  PAYMENT_ATTEMPT_STATUSES,
+  RESOLUTION_NOTE_LENGTH,
+  WEBHOOK_OUTCOME_LENGTH,
+  type InvoiceKind,
+  type InvoiceLineKind,
+  type PaymentAttemptOutcome,
+  type PaymentAttemptStatus,
   OUTBOX_EVENT_STATUSES,
   PAYMENT_REFERENCE_LENGTH,
   PAYOUT_RATE_MODES,
@@ -2844,6 +2862,9 @@ export const storageUsageSnapshots = pgTable(
     previewBytes: bigint("preview_bytes", { mode: "number" }).notNull().default(0),
     egressBytes: bigint("egress_bytes", { mode: "number" }).notNull().default(0),
     snapshotDate: text("snapshot_date").notNull(),
+    /** The day's allowance, for the usage line. Old days have none and are never billed. */
+    quotaBytes: bigint("quota_bytes", { mode: "number" }),
+    overageEnabled: boolean("overage_enabled"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -2868,9 +2889,15 @@ export const billingWebhookEvents = pgTable(
     /** When the provider says the event happened; orders subscription toggles. */
     occurredAt: timestamp("occurred_at", { withTimezone: true }),
     processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+    /** What the message did. */
+    outcome: text("outcome"),
+    attemptId: text("attempt_id"),
   },
   // An event id is the provider's: two providers may use the same one.
-  (table) => [uniqueIndex("billing_webhook_events_provider_event_uidx").on(table.provider, table.eventId)],
+  (table) => [
+    uniqueIndex("billing_webhook_events_provider_event_uidx").on(table.provider, table.eventId),
+    check("billing_webhook_events_outcome_check", sql`char_length(${table.outcome}) <= ${sql.raw(String(WEBHOOK_OUTCOME_LENGTH))}`),
+  ],
 );
 
 export const workspaceInvoices = pgTable(
@@ -2899,15 +2926,177 @@ export const workspaceInvoices = pgTable(
     paymentReference: text("payment_reference"),
     recordedById: text("recorded_by_id").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    kind: text("kind").$type<InvoiceKind>().notNull().default("plan"),
+    periodStart: date("period_start", { mode: "string" }),
+    periodEnd: date("period_end", { mode: "string" }),
+    /** Null on invoices written before numbering. */
+    number: text("number"),
+    taxCents: integer("tax_cents").notNull().default(0),
   },
   (table) => [
     index("workspace_invoices_ws_status_idx").on(table.workspaceId, table.status),
+    unique("workspace_invoices_ws_id_key").on(table.workspaceId, table.id),
+    uniqueIndex("workspace_invoices_number_uidx").on(table.number),
+    // One invoice per workspace, kind and period, for ever, voided ones included.
+    uniqueIndex("workspace_invoices_period_uidx").on(table.workspaceId, table.kind, table.periodStart).where(sql`${table.periodStart} IS NOT NULL`),
+    check("workspace_invoices_kind_check", sql`${table.kind} IN (${oneOf(INVOICE_KINDS)})`),
+    check("workspace_invoices_storage_kind_check", sql`(${table.kind} = 'storage') = (${table.storageGb} IS NOT NULL)`),
+    check("workspace_invoices_period_check", sql`(${table.periodStart} IS NULL) = (${table.periodEnd} IS NULL) AND (${table.periodEnd} IS NULL OR ${table.periodEnd} >= ${table.periodStart})`),
+    check("workspace_invoices_number_check", sql`char_length(${table.number}) <= ${sql.raw(String(INVOICE_NUMBER_LENGTH))}`),
+    check("workspace_invoices_tax_check", sql`${table.taxCents} >= 0`),
+    check("workspace_invoices_currency_check", sql`${table.currency} IN (${oneOf(BILLING_CURRENCIES)})`),
     check("workspace_invoices_storage_gb_check", sql`${table.storageGb} BETWEEN 1 AND 1000`),
     check("workspace_invoices_grace_check", sql`${table.graceUntil} IS NULL OR ${table.graceUntil} > ${table.dueAt}`),
     check("workspace_invoices_voided_check", sql`${table.status} <> 'void' OR ${table.voidedAt} IS NOT NULL`),
     check("workspace_invoices_void_reason_check", sql`char_length(${table.voidReason}) <= ${sql.raw(String(VOID_REASON_LENGTH))}`),
     check("workspace_invoices_payment_method_check", sql`${table.paymentMethod} IN (${oneOf(INVOICE_PAYMENT_METHODS)})`),
     check("workspace_invoices_payment_reference_check", sql`char_length(${table.paymentReference}) <= ${sql.raw(String(PAYMENT_REFERENCE_LENGTH))}`),
+  ],
+);
+
+export const workspaceInvoiceLines = pgTable(
+  "workspace_invoice_lines",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    invoiceId: text("invoice_id").notNull(),
+    position: integer("position").notNull(),
+    kind: text("kind").$type<InvoiceLineKind>().notNull(),
+    description: text("description").notNull(),
+    quantity: bigint("quantity", { mode: "number" }).notNull().default(1),
+    amountCents: integer("amount_cents").notNull(),
+    /** How the amount was reached: days measured, average, price. */
+    detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (table) => [
+    uniqueIndex("workspace_invoice_lines_position_uidx").on(table.invoiceId, table.position),
+    check("workspace_invoice_lines_amount_check", sql`${table.amountCents} >= 0`),
+    check("workspace_invoice_lines_kind_check", sql`${table.kind} IN (${oneOf(INVOICE_LINE_KINDS)})`),
+    check("workspace_invoice_lines_description_check", sql`char_length(${table.description}) <= ${sql.raw(String(INVOICE_LINE_DESCRIPTION_LENGTH))}`),
+    foreignKey({
+      name: "workspace_invoice_lines_ws_invoice_fk",
+      columns: [table.workspaceId, table.invoiceId],
+      foreignColumns: [workspaceInvoices.workspaceId, workspaceInvoices.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const billingPaymentAttempts = pgTable(
+  "billing_payment_attempts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    invoiceId: text("invoice_id").notNull(),
+    provider: text("provider").$type<BillingProviderName>().notNull(),
+    externalId: text("external_id"),
+    externalPaymentId: text("external_payment_id"),
+    status: text("status").$type<PaymentAttemptStatus>().notNull().default("creating"),
+    amountCents: integer("amount_cents").notNull(),
+    currency: text("currency").notNull(),
+    url: text("url"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    failureCode: text("failure_code"),
+    /** The provider said it was paid and no signed message has arrived. Never a payment by itself. */
+    providerPaidSeenAt: timestamp("provider_paid_seen_at", { withTimezone: true }),
+    outcome: text("outcome").$type<PaymentAttemptOutcome>(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedById: text("resolved_by_id").references(() => users.id, { onDelete: "set null" }),
+    resolutionNote: text("resolution_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("billing_payment_attempts_external_uidx").on(table.provider, table.externalId),
+    uniqueIndex("billing_payment_attempts_one_live_uidx").on(table.invoiceId).where(sql`${table.status} IN ('creating', 'open')`),
+    index("billing_payment_attempts_invoice_idx").on(table.workspaceId, table.invoiceId),
+    index("billing_payment_attempts_payment_idx").on(table.provider, table.externalPaymentId),
+    check("billing_payment_attempts_amount_check", sql`${table.amountCents} >= 0`),
+    check("billing_payment_attempts_provider_check", sql`${table.provider} IN ('stripe', 'razorpay')`),
+    check("billing_payment_attempts_status_check", sql`${table.status} IN (${oneOf(PAYMENT_ATTEMPT_STATUSES)})`),
+    check("billing_payment_attempts_outcome_check", sql`${table.outcome} IN (${oneOf(PAYMENT_ATTEMPT_OUTCOMES)})`),
+    check("billing_payment_attempts_currency_check", sql`${table.currency} IN (${oneOf(BILLING_CURRENCIES)})`),
+    check("billing_payment_attempts_open_check", sql`${table.status} <> 'open' OR (${table.externalId} IS NOT NULL AND ${table.url} IS NOT NULL AND ${table.expiresAt} IS NOT NULL)`),
+    check("billing_payment_attempts_note_check", sql`char_length(${table.resolutionNote}) <= ${sql.raw(String(RESOLUTION_NOTE_LENGTH))}`),
+    foreignKey({
+      name: "billing_payment_attempts_ws_invoice_fk",
+      columns: [table.workspaceId, table.invoiceId],
+      foreignColumns: [workspaceInvoices.workspaceId, workspaceInvoices.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+export const workspaceBillingProfiles = pgTable(
+  "workspace_billing_profiles",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    automatic: boolean("automatic").notNull().default(false),
+    /** Chosen when automation is first switched on; never changes after that. */
+    periodDay: integer("period_day"),
+    nextPeriodStart: date("next_period_start", { mode: "string" }),
+    taxRateBp: integer("tax_rate_bp").notNull().default(0),
+    legalName: text("legal_name").notNull().default(""),
+    address: text("address").notNull().default(""),
+    country: text("country").notNull().default(""),
+    taxNumber: text("tax_number").notNull().default(""),
+    rowVersion: integer("row_version").notNull().default(1),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("workspace_billing_profiles_ws_uidx").on(table.workspaceId),
+    check("workspace_billing_profiles_day_check", sql`${table.periodDay} BETWEEN 1 AND ${sql.raw(String(MAX_PERIOD_DAY))}`),
+    check("workspace_billing_profiles_automatic_check", sql`NOT ${table.automatic} OR (${table.periodDay} IS NOT NULL AND ${table.nextPeriodStart} IS NOT NULL)`),
+    check("workspace_billing_profiles_tax_check", sql`${table.taxRateBp} BETWEEN 0 AND ${sql.raw(String(MAX_TAX_RATE_BP))}`),
+    check("workspace_billing_profiles_name_check", sql`char_length(${table.legalName}) <= ${sql.raw(String(BILLING_NAME_LENGTH))}`),
+    check("workspace_billing_profiles_address_check", sql`char_length(${table.address}) <= ${sql.raw(String(BILLING_ADDRESS_LENGTH))}`),
+    check("workspace_billing_profiles_country_check", sql`char_length(${table.country}) <= 2`),
+    check("workspace_billing_profiles_tax_number_check", sql`char_length(${table.taxNumber}) <= ${sql.raw(String(BILLING_TAX_NUMBER_LENGTH))}`),
+  ],
+);
+
+export const billingReceipts = pgTable(
+  "billing_receipts",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    invoiceId: text("invoice_id").notNull(),
+    number: text("number").notNull(),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Seller and buyer as they were on the day. */
+    seller: jsonb("seller").$type<Record<string, string>>().notNull(),
+    buyer: jsonb("buyer").$type<Record<string, string>>().notNull(),
+  },
+  (table) => [
+    uniqueIndex("billing_receipts_invoice_uidx").on(table.invoiceId),
+    uniqueIndex("billing_receipts_number_uidx").on(table.number),
+    check("billing_receipts_number_check", sql`char_length(${table.number}) <= ${sql.raw(String(INVOICE_NUMBER_LENGTH))}`),
+    foreignKey({
+      name: "billing_receipts_ws_invoice_fk",
+      columns: [table.workspaceId, table.invoiceId],
+      foreignColumns: [workspaceInvoices.workspaceId, workspaceInvoices.id],
+    }).onDelete("cascade"),
+  ],
+);
+
+/** Platform data: consecutive numbers per series and year. A row, not a sequence: a sequence leaves gaps. */
+export const billingDocumentCounters = pgTable(
+  "billing_document_counters",
+  {
+    series: text("series").notNull(),
+    year: integer("year").notNull(),
+    lastNumber: integer("last_number").notNull().default(0),
+  },
+  (table) => [
+    primaryKey({ columns: [table.series, table.year] }),
+    check("billing_document_counters_series_check", sql`${table.series} IN ('INV', 'RCT')`),
+    check("billing_document_counters_number_check", sql`${table.lastNumber} >= 0`),
   ],
 );
 

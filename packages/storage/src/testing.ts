@@ -2,6 +2,7 @@
  * In-memory `StorageClient` for tests. Objects and multipart uploads live in maps
  * the test can read and bend (`finalize`, `tamper`); every call is recorded.
  */
+import { objectKeyOfAddress } from "./keys.js";
 import type { MultipartSignInput, ObjectStat, StorageClient, StoredPart } from "./client.js";
 
 type FakeObject = ObjectStat & { body?: string; lastModified?: Date | undefined };
@@ -61,6 +62,7 @@ export function createFakeStorage(): FakeStorage {
       }
       return [...mp.parts.values()].sort((a, b) => a.partNumber - b.partNumber);
     },
+    objectKeyOfAddress: (address) => objectKeyOfAddress(address, { endpoint: "https://storage.test", bucket: "test" }),
     async statObject(key) {
       return objects.get(key) ?? null;
     },

@@ -4,6 +4,7 @@
  * result with `expectedRowVersion` and run the returned effects.
  */
 export * from "./actors.js";
+export * from "./billing.js";
 export * from "./errors.js";
 export * from "./machine.js";
 export * from "./machines/index.js";

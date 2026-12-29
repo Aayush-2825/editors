@@ -25,6 +25,42 @@ export type InvoicePaymentMethod = (typeof INVOICE_PAYMENT_METHODS)[number];
 export const VOID_REASON_LENGTH = 500;
 export const PAYMENT_REFERENCE_LENGTH = 160;
 
+/**
+ * The currencies an invoice can be in. Both have two decimals, so "cents" also means paise;
+ * one without decimals would need more than a new entry here.
+ */
+export const BILLING_CURRENCIES = ["USD", "INR"] as const;
+export type BillingCurrency = (typeof BILLING_CURRENCIES)[number];
+
+/** Which provider takes which currency. The web shows what the server offers. */
+export const CURRENCY_PROVIDER = { INR: "razorpay", USD: "stripe" } as const satisfies Record<BillingCurrency, BillingProviderName>;
+
+/** `plan` is the only kind that can lock a workspace. */
+export const INVOICE_KINDS = ["plan", "storage", "setup"] as const;
+export type InvoiceKind = (typeof INVOICE_KINDS)[number];
+
+export const INVOICE_LINE_KINDS = ["plan", "overage", "seats", "storage", "setup", "manual", "tax"] as const;
+export type InvoiceLineKind = (typeof INVOICE_LINE_KINDS)[number];
+
+/** One visit to a payment page. */
+export const PAYMENT_ATTEMPT_STATUSES = ["creating", "open", "succeeded", "expired", "abandoned"] as const;
+export type PaymentAttemptStatus = (typeof PAYMENT_ATTEMPT_STATUSES)[number];
+
+/** What the money of a paid attempt did. `duplicate` and `mismatch` wait for a person. */
+export const PAYMENT_ATTEMPT_OUTCOMES = ["applied", "duplicate", "mismatch", "recorded"] as const;
+export type PaymentAttemptOutcome = (typeof PAYMENT_ATTEMPT_OUTCOMES)[number];
+
+export const INVOICE_NUMBER_LENGTH = 16;
+export const INVOICE_LINE_DESCRIPTION_LENGTH = 200;
+export const RESOLUTION_NOTE_LENGTH = 500;
+export const WEBHOOK_OUTCOME_LENGTH = 40;
+export const BILLING_NAME_LENGTH = 160;
+export const BILLING_ADDRESS_LENGTH = 500;
+export const BILLING_TAX_NUMBER_LENGTH = 40;
+/** The day of the month a period starts on: 1 to 28, so that every month has it. */
+export const MAX_PERIOD_DAY = 28;
+export const MAX_TAX_RATE_BP = 5000;
+
 export const RESOURCE_CATEGORIES = [
   "editing_kit",
   "editing_assets",
@@ -112,9 +148,11 @@ export const updateGuideSchema = z.object({
   bodyMarkdown: z.string().max(100_000).optional(),
 });
 
+export const billingCurrencySchema = z.string().trim().toUpperCase().pipe(z.enum(BILLING_CURRENCIES));
+
 export const createInvoiceSchema = z.object({
-  amountCents: z.number().int().positive(),
-  currency: z.string().trim().min(3).max(8).default("USD"),
+  amountCents: z.number().int().positive().max(2_000_000_000),
+  currency: billingCurrencySchema.default("USD"),
   provider: z.enum(BILLING_PROVIDERS).default("manual"),
   dueAt: z.string().datetime().optional(),
 });
@@ -128,6 +166,8 @@ export const recordPaymentSchema = z.object({
   method: z.enum(INVOICE_PAYMENT_METHODS).exclude(["provider"]),
   reference: text(PAYMENT_REFERENCE_LENGTH).optional(),
   paidAt: instant.refine(untilNow, "A payment cannot be recorded before it is made.").optional(),
+  /** The payment page this money came through, when the provider calls it paid and sent no message. */
+  attemptId: z.string().trim().min(1).max(64).optional(),
 });
 export type RecordPaymentInput = z.infer<typeof recordPaymentSchema>;
 
@@ -162,6 +202,30 @@ export const purchaseStorageSchema = z.object({
   gigabytes: z.number().int().min(1).max(1000),
   provider: z.enum(BILLING_PROVIDERS).default("manual"),
 });
+
+/** The owner paying one invoice. The amount is the invoice's own. */
+export const invoiceCheckoutSchema = z.object({ provider: z.enum(["stripe", "razorpay"]) });
+
+/** What the owner fills in about themselves; it is copied onto receipts. */
+export const billingDetailsSchema = z.object({
+  legalName: z.string().trim().max(BILLING_NAME_LENGTH),
+  address: z.string().trim().max(BILLING_ADDRESS_LENGTH),
+  country: z.string().trim().toUpperCase().regex(/^([A-Z]{2})?$/, "Use the two letter country code."),
+  taxNumber: z.string().trim().max(BILLING_TAX_NUMBER_LENGTH),
+  expectedRowVersion: z.number().int().min(0),
+});
+export type BillingDetailsInput = z.infer<typeof billingDetailsSchema>;
+
+export const billingAutomationSchema = z.object({
+  automatic: z.boolean(),
+  /** Only while none is set: it never changes afterwards. */
+  periodDay: z.number().int().min(1).max(MAX_PERIOD_DAY).optional(),
+  taxRateBp: z.number().int().min(0).max(MAX_TAX_RATE_BP).optional(),
+  expectedRowVersion: z.number().int().min(0),
+});
+export type BillingAutomationInput = z.infer<typeof billingAutomationSchema>;
+
+export const resolveAttemptSchema = z.object({ note: text(RESOLUTION_NOTE_LENGTH) });
 
 export const billingWebhookSchema = z.object({
   eventId: z.string().trim().min(1).max(160),

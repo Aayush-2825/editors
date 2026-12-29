@@ -1,4 +1,4 @@
-import { appendEvent, remindOfGrace, runGraceCheck, voidStaleStorageInvoices, type SentGraceReminder } from "@repo/commands";
+import { appendEvent, checkPaymentPages, issueMonthlyInvoice, remindOfGrace, runGraceCheck, voidStaleStorageInvoices, type PageCheckers, type PageClosers, type SentGraceReminder } from "@repo/commands";
 import {
   createRepository,
   desc,
@@ -32,11 +32,13 @@ export async function computeWorkspaceStorageUsage(db: Database, workspaceId: st
       if (!ws) return null;
       const usage = await tx.storageUsage();
 
+      // The day's allowance is kept with the bytes: the usage line of a later invoice is worked out from both.
+      const measured = { ...usage, quotaBytes: ws.planConfig.storageQuotaBytes, overageEnabled: ws.planConfig.overageEnabled };
       const id = generateId();
       // On a conflict nothing changes yet: the row comes back as the last run left it, locked.
       const [today] = await tx
         .insert(storageUsageSnapshots)
-        .values({ id, ...usage, egressBytes: 0, snapshotDate })
+        .values({ id, ...measured, egressBytes: 0, snapshotDate })
         .onConflictDoUpdate({
           target: [storageUsageSnapshots.workspaceId, storageUsageSnapshots.snapshotDate],
           set: { snapshotDate },
@@ -53,7 +55,7 @@ export async function computeWorkspaceStorageUsage(db: Database, workspaceId: st
           .orderBy(desc(storageUsageSnapshots.snapshotDate))
           .limit(1);
       } else {
-        await tx.update(storageUsageSnapshots).set(usage).where(eq(storageUsageSnapshots.id, today.id));
+        await tx.update(storageUsageSnapshots).set(measured).where(eq(storageUsageSnapshots.id, today.id));
       }
 
       const stateAt = (billedBytes: number) => computeStorageQuotaState({ ...ws.planConfig, billedBytes });
@@ -134,9 +136,26 @@ export async function remindOfGracePeriods(db: Database, onError?: OnWorkspaceEr
   return reminded;
 }
 
+/** Hourly: the invoice of every automatic workspace whose period has begun. Returns the invoices written. */
+export async function issueDueInvoices(db: Database, onError?: OnWorkspaceError, now = new Date()): Promise<string[]> {
+  const written: string[] = [];
+  await forEachWorkspace(db, "monthly invoice", onError, async (repo) => {
+    const result = await issueMonthlyInvoice(repo, now);
+    if (result.outcome === "written") written.push(result.invoiceId!);
+  });
+  return written;
+}
+
 /** Hourly: storage purchases unpaid after 7 days become `void`. Never plan invoices. Returns the voided ids. */
-export async function voidStaleStorageInvoicesOf(db: Database, onError?: OnWorkspaceError): Promise<string[]> {
+export async function voidStaleStorageInvoicesOf(db: Database, onError?: OnWorkspaceError, pages: PageClosers = {}): Promise<string[]> {
   const voided: string[] = [];
-  await forEachWorkspace(db, "void stale storage invoices", onError, async (repo) => void voided.push(...(await voidStaleStorageInvoices(repo))));
+  await forEachWorkspace(db, "void stale storage invoices", onError, async (repo) => void voided.push(...(await voidStaleStorageInvoices(repo, new Date(), pages))));
   return voided;
+}
+
+/** Daily: the providers are asked about pages no message has settled. Returns the attempts first seen paid there. */
+export async function checkPaymentPagesOf(db: Database, pages: PageCheckers, onError?: OnWorkspaceError, now = new Date()): Promise<string[]> {
+  const seen: string[] = [];
+  await forEachWorkspace(db, "provider check", onError, async (repo) => void seen.push(...(await checkPaymentPages(repo, pages, now)).seenPaid));
+  return seen;
 }

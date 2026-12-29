@@ -45,7 +45,7 @@ beforeAll(async () => {
     id: INVOICE,
     workspaceId: "a",
     amountCents: 9900,
-    currency: "usd",
+    currency: "USD",
     status: "open",
     dueAt: new Date(Date.now() + 86_400_000),
   });
@@ -166,9 +166,9 @@ describe("each event is applied once", () => {
         id: invoiceId,
         workspaceId: "a",
         amountCents: 500,
-        currency: "usd",
+        currency: "USD",
         status: "open",
-        storageGb: 1,
+        kind: "storage", storageGb: 1,
         dueAt: new Date(Date.now() + 86_400_000),
       });
       const quotaBefore = await quota();
@@ -198,7 +198,7 @@ describe("each event is applied once", () => {
 
 describe("what the owners are told", () => {
   const invoice = (id: string, over: Partial<typeof workspaceInvoices.$inferInsert> = {}) =>
-    handle.db.insert(workspaceInvoices).values({ id, workspaceId: "a", amountCents: 9900, currency: "usd", status: "open", dueAt: new Date(Date.now() + 86_400_000), ...over });
+    handle.db.insert(workspaceInvoices).values({ id, workspaceId: "a", amountCents: 9900, currency: "USD", status: "open", dueAt: new Date(Date.now() + 86_400_000), ...over });
   const told = async (invoiceId: string) => {
     await handle.db.delete(notifications).where(eq(notifications.workspaceId, "a"));
     await runInbox(handle, [invoiceId]);
@@ -207,7 +207,7 @@ describe("what the owners are told", () => {
   };
 
   it("a payment, and the storage it bought, once however often it is delivered", async () => {
-    await invoice("told-paid", { storageGb: 50 });
+    await invoice("told-paid", { kind: "storage", storageGb: 50 });
     const event = { ...paid(), invoiceId: "told-paid" };
     for (let i = 0; i < 2; i++) expect((await signedWebhook("manual", event)).statusCode).toBe(200);
     await signedWebhook("stripe", { ...event, eventId: `${event.eventId}-again` });
@@ -235,7 +235,7 @@ describe("what the owners are told", () => {
         id,
         workspaceId: "a",
         amountCents: 9900,
-        currency: "usd",
+        currency: "USD",
         status: "open",
         dueAt: new Date(Date.now() + 86_400_000),
       });

@@ -23,7 +23,7 @@ describe("an error of a BullMQ worker", () => {
   it("is heard for every worker that is started", async () => {
     const source = await readFile(new URL("./index.ts", import.meta.url), "utf8");
     const started = [...source.matchAll(/^const (\w+) = create\w*Workers?\(/gm)].map(([, name]) => name!);
-    expect(started).toHaveLength(13);
+    expect(started).toHaveLength(14);
     const list = /^const workers = \[([^\]]*)\]/m.exec(source)?.[1] ?? "";
     // `consumerWorkers` is three.
     expect(list.split(",").map((name) => name.trim().replace("...", "")).filter(Boolean).sort()).toEqual(started.sort());

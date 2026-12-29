@@ -4,10 +4,12 @@
  * returns the smallest result and always includes `workspaceId`, so that the
  * caller continues inside `scoped()` or `systemScope()`.
  */
-import { and, asc, count, eq, gt, inArray, isNull, lt, lte, min, or, sql, sum } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, lt, lte, min, or, sql, sum } from "drizzle-orm";
 import { rawDatabase, type Database } from "./handle.js";
+import { keyset } from "./pagination.js";
 import { sumBilledStorage } from "./repository/storage-usage.js";
 import {
+  billingPaymentAttempts,
   emailDeliveries,
   invitations,
   notificationPreferences,
@@ -273,4 +275,68 @@ export async function liveSessionIds(db: Database, ids: readonly string[]): Prom
     .from(sessions)
     .where(and(inArray(sessions.id, [...ids]), gt(sessions.expiresAt, new Date())));
   return new Set(rows.map((row) => row.id));
+}
+
+/**
+ * The payment page a provider's signed message is about: by the provider's own
+ * id, else by our reference inside the message, else by the payment's id. Never
+ * by a workspace or invoice id someone could type.
+ */
+export async function findPaymentAttempt(
+  db: Database,
+  provider: "stripe" | "razorpay",
+  by: { readonly externalId?: string | null; readonly reference?: string | null; readonly paymentId?: string | null },
+): Promise<{ id: string; workspaceId: string; invoiceId: string } | null> {
+  const columns = { id: billingPaymentAttempts.id, workspaceId: billingPaymentAttempts.workspaceId, invoiceId: billingPaymentAttempts.invoiceId };
+  const tries = [
+    by.externalId ? eq(billingPaymentAttempts.externalId, by.externalId) : null,
+    by.reference ? eq(billingPaymentAttempts.id, by.reference) : null,
+    by.paymentId ? eq(billingPaymentAttempts.externalPaymentId, by.paymentId) : null,
+  ];
+  for (const where of tries) {
+    if (!where) continue;
+    const [row] = await rawDatabase(db).select(columns).from(billingPaymentAttempts).where(and(eq(billingPaymentAttempts.provider, provider), where)).limit(1);
+    if (row) return row;
+  }
+  return null;
+}
+
+/**
+ * Exempt: the platform console's list of payment problems across workspaces,
+ * newest first: paid twice, another amount, or seen paid at the provider with no
+ * message. Billing data only, and never a page's address.
+ */
+export async function listBillingAttention(db: Database, page: { readonly limit: number; readonly cursor?: string }) {
+  const attempts = billingPaymentAttempts;
+  const keys = keyset({ list: "billing-attention", sortBy: attempts.createdAt, id: attempts.id, direction: "desc", ...page });
+  const rows = await rawDatabase(db)
+    .select({
+      id: attempts.id,
+      workspaceId: attempts.workspaceId,
+      workspaceName: workspaces.name,
+      invoiceId: attempts.invoiceId,
+      invoiceNumber: workspaceInvoices.number,
+      provider: attempts.provider,
+      externalId: attempts.externalId,
+      externalPaymentId: attempts.externalPaymentId,
+      amountCents: attempts.amountCents,
+      currency: attempts.currency,
+      outcome: attempts.outcome,
+      providerPaidSeenAt: attempts.providerPaidSeenAt,
+      createdAt: attempts.createdAt,
+      cursorKey: keys.key,
+    })
+    .from(attempts)
+    .innerJoin(workspaces, eq(workspaces.id, attempts.workspaceId))
+    .innerJoin(workspaceInvoices, eq(workspaceInvoices.id, attempts.invoiceId))
+    .where(
+      and(
+        isNull(attempts.resolvedAt),
+        or(inArray(attempts.outcome, ["duplicate", "mismatch"]), and(isNotNull(attempts.providerPaidSeenAt), isNull(attempts.outcome))),
+        keys.after,
+      ),
+    )
+    .orderBy(...keys.orderBy)
+    .limit(keys.fetch);
+  return keys.page(rows, (row) => row.id);
 }
