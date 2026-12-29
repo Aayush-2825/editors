@@ -30,6 +30,7 @@ export {
   type MonthlyOutcome,
   type NewInvoiceRow,
 } from "./invoicing.js";
+export { closeLivePage, type ClosedPage, type PageCloser, type PageClosers } from "./payment-pages.js";
 export { accrueDeliverableEarning, accrueTaskEarning, type DeliverableEarningInput, type TaskEarningInput } from "./ledger.js";
 export { ReviewNotFoundError } from "./errors.js";
 export { purgeWorkspace, type DeleteMedia, type PurgedMedia, type PurgeResult } from "./purge.js";

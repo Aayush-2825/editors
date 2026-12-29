@@ -99,7 +99,7 @@ describe("runGraceCheck", () => {
       dueAt: ago(row.invoice.dueDaysAgo),
       voidedAt: row.invoice.status === "void" ? ago(1) : null,
       graceUntil: row.invoice.graceInDays === undefined ? null : ago(-row.invoice.graceInDays),
-      ...(row.invoice.kind === "storage" ? { kind: "storage", storageGb: 1 } : {}),
+      ...(row.invoice.kind === "storage" ? { kind: "storage" as const, storageGb: 1 } : {}),
     });
 
     const result = await runGraceCheck(scope(workspaceId), { actorUserId: null });
@@ -183,7 +183,7 @@ describe("voidStaleStorageInvoices", () => {
         status: row.status,
         dueAt: ago(-3),
         createdAt: new Date(Date.now() - row.ageDays * DAY),
-        ...(row.storage ? { kind: "storage", storageGb: 1 } : {}),
+        ...(row.storage ? { kind: "storage" as const, storageGb: 1 } : {}),
       })),
     );
     return workspaceId;

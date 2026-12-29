@@ -1,4 +1,4 @@
-import { appendEvent, issueMonthlyInvoice, remindOfGrace, runGraceCheck, voidStaleStorageInvoices, type SentGraceReminder } from "@repo/commands";
+import { appendEvent, issueMonthlyInvoice, remindOfGrace, runGraceCheck, voidStaleStorageInvoices, type PageClosers, type SentGraceReminder } from "@repo/commands";
 import {
   createRepository,
   desc,
@@ -147,8 +147,8 @@ export async function issueDueInvoices(db: Database, onError?: OnWorkspaceError,
 }
 
 /** Hourly: storage purchases unpaid after 7 days become `void`. Never plan invoices. Returns the voided ids. */
-export async function voidStaleStorageInvoicesOf(db: Database, onError?: OnWorkspaceError): Promise<string[]> {
+export async function voidStaleStorageInvoicesOf(db: Database, onError?: OnWorkspaceError, pages: PageClosers = {}): Promise<string[]> {
   const voided: string[] = [];
-  await forEachWorkspace(db, "void stale storage invoices", onError, async (repo) => void voided.push(...(await voidStaleStorageInvoices(repo))));
+  await forEachWorkspace(db, "void stale storage invoices", onError, async (repo) => void voided.push(...(await voidStaleStorageInvoices(repo, new Date(), pages))));
   return voided;
 }

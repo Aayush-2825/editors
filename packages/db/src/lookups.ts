@@ -8,6 +8,7 @@ import { and, asc, count, eq, gt, inArray, isNull, lt, lte, min, or, sql, sum } 
 import { rawDatabase, type Database } from "./handle.js";
 import { sumBilledStorage } from "./repository/storage-usage.js";
 import {
+  billingPaymentAttempts,
   emailDeliveries,
   invitations,
   notificationPreferences,
@@ -273,4 +274,28 @@ export async function liveSessionIds(db: Database, ids: readonly string[]): Prom
     .from(sessions)
     .where(and(inArray(sessions.id, [...ids]), gt(sessions.expiresAt, new Date())));
   return new Set(rows.map((row) => row.id));
+}
+
+/**
+ * The payment page a provider's signed message is about: by the provider's own
+ * id, else by our reference inside the message, else by the payment's id. Never
+ * by a workspace or invoice id someone could type.
+ */
+export async function findPaymentAttempt(
+  db: Database,
+  provider: "stripe" | "razorpay",
+  by: { readonly externalId?: string | null; readonly reference?: string | null; readonly paymentId?: string | null },
+): Promise<{ id: string; workspaceId: string; invoiceId: string } | null> {
+  const columns = { id: billingPaymentAttempts.id, workspaceId: billingPaymentAttempts.workspaceId, invoiceId: billingPaymentAttempts.invoiceId };
+  const tries = [
+    by.externalId ? eq(billingPaymentAttempts.externalId, by.externalId) : null,
+    by.reference ? eq(billingPaymentAttempts.id, by.reference) : null,
+    by.paymentId ? eq(billingPaymentAttempts.externalPaymentId, by.paymentId) : null,
+  ];
+  for (const where of tries) {
+    if (!where) continue;
+    const [row] = await rawDatabase(db).select(columns).from(billingPaymentAttempts).where(and(eq(billingPaymentAttempts.provider, provider), where)).limit(1);
+    if (row) return row;
+  }
+  return null;
 }

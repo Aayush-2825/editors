@@ -1,4 +1,4 @@
-import type { SetupFeeStatus } from "@repo/billing";
+import { paymentProvidersFromEnv, type SetupFeeStatus } from "@repo/billing";
 import { loadShareTokens } from "@repo/commands";
 import { createDb } from "@repo/db";
 import { createStorageClient, type SignedUrlOptions } from "@repo/storage";
@@ -105,7 +105,7 @@ void scheduleDailyDigest(redis)
     );
   });
 
-const graceWorker = createGraceWorker({ connection: redis, db: dbHandle.db });
+const graceWorker = createGraceWorker({ connection: redis, db: dbHandle.db, pages: paymentProvidersFromEnv(process.env) });
 
 graceWorker.on("completed", (job, { locked }) => {
   if (locked.length > 0) {

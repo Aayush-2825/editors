@@ -17,7 +17,6 @@ import {
   invoiceCanLock,
   invoiceLocksAt,
   isNotNull,
-  isNull,
   lt,
   lte,
   outboxEvents,
@@ -28,6 +27,7 @@ import {
 import { SYSTEM_ACTOR, overdueLockPath, workspaceBillingMachine } from "@repo/domain";
 import { GRACE_LAST_DAYS, GRACE_PERIOD_DAYS, GRACE_REMINDERS, type GraceReminder } from "@repo/shared";
 import { appendEvent, appendStatusChanged } from "./events.js";
+import { closeLivePage, type PageClosers } from "./payment-pages.js";
 
 const DAY_MS = 86_400_000;
 /** Who the events and audit rows of the check name when no admin ran it. */
@@ -229,16 +229,22 @@ const staleStorage = (now: Date) =>
 export async function voidStaleStorageInvoices(
   repo: ScopedRepository,
   now: Date = new Date(),
+  pages: PageClosers = {},
 ): Promise<string[]> {
-  const [candidate] = await repo.select({ id: workspaceInvoices.id }).from(workspaceInvoices).where(staleStorage(now)).limit(1);
-  if (!candidate) return [];
+  const candidates = await repo.select({ id: workspaceInvoices.id }).from(workspaceInvoices).where(staleStorage(now)).orderBy(workspaceInvoices.id);
+  // Its payment page is closed first. One that was paid, or may still be, is left for the next run.
+  const free: string[] = [];
+  for (const { id } of candidates) {
+    if ((await closeLivePage(repo, pages, id, now)) === "free") free.push(id);
+  }
+  if (free.length === 0) return [];
 
   return repo.transaction(async (tx) => {
     await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, tx.workspaceId)).for("no key update");
     const stale = await tx
       .select({ id: workspaceInvoices.id, storageGb: workspaceInvoices.storageGb, createdAt: workspaceInvoices.createdAt })
       .from(workspaceInvoices)
-      .where(staleStorage(now))
+      .where(and(staleStorage(now), inArray(workspaceInvoices.id, free)))
       .orderBy(workspaceInvoices.id)
       .for("no key update");
     if (stale.length === 0) return [];
