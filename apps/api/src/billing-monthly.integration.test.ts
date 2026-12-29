@@ -10,6 +10,7 @@ import {
   billingWebhookEvents,
   createRepository,
   DEFAULT_PLAN_CONFIG,
+  editorLedgerEntries,
   eq,
   storageUsageSnapshots,
   users,
@@ -21,6 +22,7 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { app, cookie, handle, startHarnessWith, stopHarness } from "../test/fixtures.js";
 import { deliver, fakeProviders, testProviders } from "../test/providers.js";
+import { queriesOf } from "../test/queries.js";
 
 beforeAll(async () => {
   await startHarnessWith(undefined);
@@ -189,5 +191,60 @@ describe("a page that must no longer take money", () => {
     const voided = await voidStaleStorageInvoices(createRepository(handle.db).systemScope("a", "test"), new Date(), testProviders());
     expect(voided).toEqual([unpaid.id]);
     expect(fakeProviders.pages.get(unpaid.attempt.externalId!)).toEqual({ status: "closed" });
+  });
+});
+
+describe("what the owner is answered", () => {
+  const get = async (url: string) => {
+    const response = await app.inject({ method: "GET", url: `/api/v1/workspace/billing${url}`, headers: { cookie, "x-workspace-slug": "studio-a" } });
+    expect(response.statusCode, response.body).toBe(200);
+    return response.body;
+  };
+  const invoice = async (over: Partial<typeof workspaceInvoices.$inferInsert> = {}) => {
+    const id = `inv-${randomUUID()}`;
+    await handle.db.insert(workspaceInvoices).values({ id, workspaceId: "a", amountCents: PRICE, currency: "USD", status: "open", dueAt: new Date(Date.now() + 86_400_000), ...over });
+    return id;
+  };
+  const attempt = (invoiceId: string, over: Partial<typeof billingPaymentAttempts.$inferInsert> = {}) =>
+    handle.db.insert(billingPaymentAttempts).values({ id: randomUUID(), workspaceId: "a", invoiceId, provider: "stripe", amountCents: PRICE, currency: "USD", status: "abandoned", ...over });
+
+  it("holds nothing of the platform's notes, the recorder's or the provider's", async () => {
+    const paid = await invoice({ status: "paid", paidAt: new Date(), paymentMethod: "bank_transfer", paymentReference: "SECRET-REFERENCE", voidReason: "SECRET-REASON" });
+    await attempt(paid, { resolutionNote: "SECRET-NOTE", failureCode: "SECRET-CODE", externalId: "SECRET-PAGE", url: "https://SECRET-URL.test", externalPaymentId: "SECRET-PAYMENT", outcome: "duplicate", status: "succeeded" });
+    for (const url of ["", "/invoices", `/invoices/${paid}`]) expect(await get(url)).not.toContain("SECRET");
+  });
+
+  it("is read with the same number of queries for one row and for fifty", async () => {
+    const id = await invoice();
+    const lines = (from: number, to: number) =>
+      handle.db.insert(workspaceInvoiceLines).values(
+        Array.from({ length: to - from }, (_, index) => ({ id: randomUUID(), workspaceId: "a", invoiceId: id, position: from + index, kind: "plan" as const, description: "Line", quantity: 1, amountCents: 1 })),
+      );
+    await lines(0, 1);
+    const one = await queriesOf(() => get(`/invoices/${id}`));
+    expect(one).toBeGreaterThan(0);
+    await lines(1, 50);
+    expect(await queriesOf(() => get(`/invoices/${id}`))).toBe(one);
+
+    const attention = () => app.inject({ method: "GET", url: "/api/v1/platform/billing/attention?limit=50", headers: { cookie } });
+    await attempt(id, { outcome: "mismatch", status: "succeeded" });
+    const single = await queriesOf(async () => expect((await attention()).statusCode).toBe(200));
+    for (let index = 0; index < 49; index++) await attempt(id, { outcome: "mismatch", status: "succeeded" });
+    expect(await queriesOf(attention)).toBe(single);
+  });
+
+  it("a payment writes nothing in the editors' ledger", async () => {
+    const before = await handle.db.select().from(editorLedgerEntries);
+    const id = await invoice();
+    await app.inject({ method: "POST", url: `/api/v1/workspace/billing/invoices/${id}/checkout`, headers: { cookie, "x-workspace-slug": "studio-a", "idempotency-key": randomUUID() }, payload: { provider: "stripe" } });
+    const [open] = await handle.db.select().from(billingPaymentAttempts).where(eq(billingPaymentAttempts.invoiceId, id));
+    await deliver(app, "stripe", {
+      id: `evt_${randomUUID()}`,
+      type: "checkout.session.completed",
+      livemode: false,
+      data: { object: { id: open!.externalId, client_reference_id: open!.id, payment_intent: "pi_ledger", amount_total: PRICE, currency: "usd", payment_status: "paid" } },
+    });
+    expect((await handle.db.select().from(workspaceInvoices).where(eq(workspaceInvoices.id, id)))[0]!.status).toBe("paid");
+    expect(await handle.db.select().from(editorLedgerEntries)).toEqual(before);
   });
 });
