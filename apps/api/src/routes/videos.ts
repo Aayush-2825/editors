@@ -522,12 +522,12 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           uploadedBy: uploaders.get(v.id) ?? null,
         });
 
-        // A drawing goes with its comment: deleted with it, though the row stays.
+        // A drawing goes with its comment: deleted with it, though the row stays. Without a comment there is nobody to say who may read it.
         const annotations = (
           await repo
             .select({ annotation: videoAnnotations })
             .from(videoAnnotations)
-            .leftJoin(comments, eq(comments.id, videoAnnotations.commentId))
+            .innerJoin(comments, eq(comments.id, videoAnnotations.commentId))
             .where(and(eq(videoAnnotations.versionId, row.version.id), isNull(comments.deletedAt)))
             .orderBy(asc(videoAnnotations.timestampMs))
         ).map((drawn) => drawn.annotation);

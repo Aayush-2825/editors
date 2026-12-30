@@ -65,6 +65,12 @@ describe("a drawing with a comment", () => {
     expect(await readBy(versionId)).toEqual({ staff: ["MARKER team"], client: [] });
   });
 
+  it("is never read without a comment to say who may", async () => {
+    const { versionId } = await video();
+    await handle.db.insert(videoAnnotations).values({ id: randomUUID(), workspaceId: "a", versionId, elements: [] });
+    expect(json(await as("editor", "GET", `/videos/versions/${versionId}`)).annotations).toEqual([]);
+  });
+
   it("is refused to a client and to a guest, who store nothing", async () => {
     const { versionId, deliverableId } = await video();
     const client = await post(versionId, { annotation: [stroke] }, "client");
