@@ -119,6 +119,9 @@ export type MediaItemProps = {
 const AREA = "col-span-2 col-start-1 row-span-3 row-start-1 grid grid-cols-subgrid grid-rows-subgrid";
 
 /** One picture with its text under it. The whole of it opens it; the ring goes around the whole. */
+/** A tonal card's ring is the card's own: inside the link it would lie under the picture. */
+const CARD_RING = "has-[[data-media-target]:focus-visible]:outline-2 has-[[data-media-target]:focus-visible]:outline-offset-2 has-[[data-media-target]:focus-visible]:outline-(--focus-ring)";
+
 export function MediaItem({
   picture,
   title,
@@ -139,7 +142,7 @@ export function MediaItem({
   const target = {
     "data-media-target": "",
     // The ring stands 4px off, and the padding keeps it as far from the last line.
-    className: cn(AREA, "text-left", tonal ? "-outline-offset-2" : "pb-1 outline-offset-4"),
+    className: cn(AREA, "text-left", tonal ? "focus-visible:outline-none" : "pb-1 outline-offset-4"),
     onKeyDown: (event: React.KeyboardEvent) => {
       if (event.key !== " " || !canSelect) return;
       event.preventDefault();
@@ -176,7 +179,7 @@ export function MediaItem({
       className={cn(
         "group/media grid min-w-0 grid-cols-media-item data-[drop=over]:bg-selected",
         // Cards of one line are as tall as each other, with their last row at the foot.
-        tonal ? "grid-rows-media-card" : "content-start",
+        tonal ? cn("grid-rows-media-card", CARD_RING) : "content-start",
       )}
     >
       <div role={cell} className={AREA}>

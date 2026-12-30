@@ -121,9 +121,22 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
   const isGbRight = Number.isInteger(gb) && gb >= 1 && gb <= 1000;
   const pricePerGb = planConfig.storagePricePerGbCents;
   // The most pressing one has the page's one Pay button; the next takes it once this is paid.
-  const due =
-    invoices.items.find((invoice) => invoice.id === returned && isUnpaid(invoice)) ??
-    invoices.items.filter(isUnpaid).sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0];
+  // A plan invoice can lock the workspace, so it comes before an optional one, whatever their dates.
+  const optional = (invoice: { kind?: string }) => Number(invoice.kind !== "plan");
+  // One being confirmed gives the card up while another can be paid.
+  const unpaid = invoices.items.filter(isUnpaid).sort((a, b) => optional(a) - optional(b) || a.dueAt.localeCompare(b.dueAt));
+  const payable = unpaid.filter((invoice) => !invoice.isConfirming);
+  const candidates = payable.length > 0 ? payable : unpaid;
+  const due = candidates.find((invoice) => invoice.id === returned) ?? candidates[0];
+  const rowProvider = can("billing_pay") ? (data.providers[0] ?? null) : null;
+
+  // Said here for an invoice the card has moved past; the card says it for its own.
+  const passedOver = unpaid.filter((invoice) => invoice.id !== due?.id && (invoice.isConfirming || (invoice.id === returned && isAwaited)));
+  const confirmingWords = (invoice: BillingInvoiceRow) => {
+    const reference = invoice.number ?? invoice.id;
+    if (invoice.id !== returned) return `We are confirming your payment for ${reference}. If this stays, contact support and quote ${reference}.`;
+    return isSlow ? `Still confirming. Check back shortly, or contact support and quote ${reference}.` : `We are confirming your payment for ${reference}.`;
+  };
 
   /** A request: the space is added when support records the payment. */
   const orderStorage = async () => {
@@ -162,6 +175,11 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
       {banner}
       <div className="flex min-w-0 flex-col xl:col-span-3">
         <Section title={due ? "Amount due" : "Next invoice"} divided>
+          {passedOver.map((invoice) => (
+            <p key={invoice.id} role="status" className="text-body-sm text-fg-primary">
+              {confirmingWords(invoice)}
+            </p>
+          ))}
           {due ? (
             <AmountDue
               key={due.id}
@@ -169,6 +187,7 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
               providers={data.providers}
               canPay={can("billing_pay")}
               returning={due.id === returned && isAwaited ? (isSlow ? "slow" : "waiting") : null}
+              onRefused={reread}
             />
           ) : planConfig.priceCents === undefined ? (
             <p className="text-body-sm text-fg-secondary">Your plan has no price yet. We will contact you.</p>
@@ -196,7 +215,14 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
           ) : (
             <ul>
               {invoices.items.map((invoice) => (
-                <InvoiceRowItem key={invoice.id} invoice={invoice} />
+                <InvoiceRowItem
+                  key={invoice.id}
+                  invoice={invoice}
+                  hasActions={rowProvider !== null}
+                  provider={isUnpaid(invoice) ? rowProvider : null}
+                  isConfirming={invoice.isConfirming === true || (invoice.id === returned && isAwaited && !isSlow)}
+                  onRefused={reread}
+                />
               ))}
             </ul>
           )}

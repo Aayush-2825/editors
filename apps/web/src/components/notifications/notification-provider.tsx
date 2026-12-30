@@ -28,7 +28,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       void client.invalidateQueries({ queryKey: ["edited"] });
       // The Edited section reads each video's task beside it, for its status.
       void client.invalidateQueries({ queryKey: ["tasks", "of-project"] });
-      for (const queryKey of [["version"], ["review-queue"], ["tasks", "board"], ["tasks", "list"]]) {
+      for (const queryKey of [["version"], ["review-queue"], ["tasks", "board"], ["tasks", "list"], ["tasks", "count"]]) {
         void client.invalidateQueries({ queryKey });
       }
     };

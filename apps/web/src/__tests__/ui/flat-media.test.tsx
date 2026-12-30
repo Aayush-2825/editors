@@ -380,3 +380,26 @@ describe("the tonal cards of a project", () => {
     expect(screen.getByRole("button", { name: "Actions for Day 1" })).toBeTruthy();
   });
 });
+
+describe("the focus ring of a tonal card", () => {
+  it("is drawn round the whole card, not inside the link where the picture would cover it", () => {
+    renderWithTooltips(
+      <MediaGrid aria-label="Videos">
+        <MediaItem tonal picture={<span />} title="Reel" onOpen={() => {}} />
+        <MediaItem picture={<span />} title="Plain" onOpen={() => {}} />
+        <MediaItem tonal picture={<MediaGlyph shape="folder" />} title="Day 1" lines={["Empty"]} onOpen={() => {}} />
+      </MediaGrid>,
+    );
+    const [tonal, plain, folder] = screen.getAllByRole("listitem");
+    for (const card of [tonal!, folder!]) {
+      expect(card.className).toContain("has-[[data-media-target]:focus-visible]:outline-2");
+      expect(card.className).toContain("has-[[data-media-target]:focus-visible]:outline-offset-2");
+      const target = card.querySelector("[data-media-target]")!;
+      expect(target.className).toContain("focus-visible:outline-none");
+      expect(target.className).not.toContain("-outline-offset-2");
+    }
+    // One without a box keeps its ring on the link.
+    expect(plain!.className).not.toContain("focus-visible]:outline");
+    expect(plain!.querySelector("[data-media-target]")!.className).toContain("outline-offset-4");
+  });
+});

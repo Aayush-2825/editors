@@ -476,6 +476,39 @@ describe("workspace.status_changed", () => {
   });
 });
 
+describe("locking a workspace that is already locked for non-payment", () => {
+  const lock = async (reason?: string) => {
+    const { rowVersion } = await workspaceA();
+    return app.inject({
+      method: "PATCH",
+      url: "/api/v1/platform/workspaces/a/status",
+      headers: { cookie },
+      payload: { status: "read_only", reason, expectedRowVersion: rowVersion },
+    });
+  };
+
+  it("makes the lock the admin's, audited with the reason, so that the payment leaves it", async () => {
+    const id = await add({ status: "overdue", dueAt: at(-9) });
+    await setWorkspace({ status: "read_only", lockSource: "overdue" });
+
+    const unexplained = await lock();
+    expect(unexplained.statusCode, unexplained.body).toBe(409);
+    expect(await workspaceA()).toMatchObject({ lockSource: "overdue" });
+
+    const response = await lock("Chargeback under review");
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await workspaceA()).toMatchObject({ status: "read_only", lockSource: "admin" });
+    const locks = (await audits("workspace.status_updated", "a")).filter((row) => (row.metadata as { command?: string }).command === "admin_lock");
+    expect(locks.at(-1)!.metadata).toMatchObject({ previousStatus: "read_only", nextStatus: "read_only", reason: "Chargeback under review" });
+    expect((await lock("Again")).statusCode).toBe(409);
+
+    const paid = await record(id, { method: "cash", reference: undefined });
+    expect(paid.statusCode, paid.body).toBe(200);
+    expect(await invoice(id)).toMatchObject({ status: "paid" });
+    expect(await workspaceA()).toMatchObject({ status: "read_only", lockSource: "admin" });
+  });
+});
+
 describe("races, each order forced", () => {
   it("two admins record one payment: one is told it is paid, the space is added once", async () => {
     const id = await add({ kind: "storage", storageGb: 3 });

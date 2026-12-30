@@ -1,6 +1,6 @@
-# UI/UX design spec (OV0, not yet approved)
+# UI/UX design spec (OV0, approved 2026-12-30, PR #128)
 
-Base: `origin/main` `3da2b82` (audit screenshots are from `061c6f7`, before #126, #127, #129). Read with `audit/AUDIT.md` (what is wrong), `audit/RESEARCH.md` (what others do), `OV-API-SPEC.md` (server), `DESIGN_SYSTEM_PROPOSED_CHANGES.md` (tokens and rules) and `mockups/`. `DESIGN_SYSTEM.md` still rules until a change is approved. Stitch references (`C:\dev\stitch-refs`, 21 screens) are used for panel hierarchy, spacing and density only; no image, field or merged route is taken from them.
+Base: `origin/main` `3da2b82` (audit screenshots are from `061c6f7`, before #126, #127, #129). Read with `audit/AUDIT.md` (what is wrong), `audit/RESEARCH.md` (what others do), `OV-API-SPEC.md` (server), `DESIGN_SYSTEM_PROPOSED_CHANGES.md` (tokens and rules) and `mockups/`. The approved changes are copied into `DESIGN_SYSTEM.md`, which rules. Stitch references (`C:\dev\stitch-refs`, 21 screens) are used for panel hierarchy, spacing and density only; no image, field or merged route is taken from them.
 
 ## 0. References, precedence, icons
 

@@ -52,7 +52,10 @@ const utilities = (name: string) =>
 const SPACING_SCALE = new Set(["0", "1", "2", "3", "4", "5", "6", "8", "12", "gutter"]);
 
 it.each([...FLAT_FILES, "button", "input", "empty-state"])("%s never removes the focus ring", (name) => {
-  expect(source(name)).not.toMatch(/outline-(none|hidden|0|transparent)\b/);
+  // The one exception: a tonal card's link hands its ring to the card, which must then draw it.
+  const handed = name === "media-grid" ? /focus-visible:outline-none/g : null;
+  if (handed) expect(source(name)).toContain("has-[[data-media-target]:focus-visible]:outline-2");
+  expect(handed ? source(name).replace(handed, "") : source(name)).not.toMatch(/outline-(none|hidden|0|transparent)\b/);
 });
 
 describe.each(FLAT_FILES)("flat primitive %s", (name) => {

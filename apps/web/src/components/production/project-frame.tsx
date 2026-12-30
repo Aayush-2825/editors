@@ -163,24 +163,31 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
       <span aria-hidden="true">→</span>
     </Link>
   );
-  const title = <h1 className="text-h1 min-w-0 break-words text-fg-strong max-sm:flex-1">{project.name}</h1>;
+  const title = (
+    <h1 title={isBoard ? project.name : undefined} className={cn("text-h1 min-w-0 break-words text-fg-strong max-sm:flex-1", isBoard && "lg:min-w-24 lg:shrink-100 lg:truncate")}>
+      {project.name}
+    </h1>
+  );
+  // The board's header is one row from 1024px: below 1280px Details and Share go under More to fit it.
+  const button = isBoard ? "max-sm:hidden lg:max-xl:hidden" : "max-sm:hidden";
+  const item = isBoard ? "sm:hidden lg:max-xl:flex" : "sm:hidden";
   const actions = (
     <div className="ml-auto flex shrink-0 items-center gap-2">
-      <Button flat variant="ghost" className="max-sm:hidden" aria-expanded={panel?.name === "details"} onClick={() => toggle("details")}>
+      <Button flat variant="ghost" className={button} aria-expanded={panel?.name === "details"} onClick={() => toggle("details")}>
         Details
       </Button>
       {canManageShares ? (
-        <Button flat variant="secondary" className="max-sm:hidden" aria-expanded={panel?.name === "shares"} onClick={() => toggle("shares")}>
+        <Button flat variant="secondary" className={button} aria-expanded={panel?.name === "shares"} onClick={() => toggle("shares")}>
           Share
         </Button>
       ) : null}
       {primary?.(context)}
       <ActionMenu title="this project">
-        <MenuItem className="sm:hidden" onSelect={() => toggle("details")}>
+        <MenuItem className={item} onSelect={() => toggle("details")}>
           Details
         </MenuItem>
         {canManageShares ? (
-          <MenuItem className="sm:hidden" onSelect={() => toggle("shares")}>
+          <MenuItem className={item} onSelect={() => toggle("shares")}>
             Share
           </MenuItem>
         ) : null}
@@ -196,7 +203,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
     <div className="flex gap-6">
       <div className="flex min-w-0 flex-1 flex-col gap-4 pt-4">
         {isBoard ? (
-          <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-subtle">
+          <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-subtle lg:flex-nowrap">
             {title}
             <div className="flex min-w-0 items-center gap-4 max-lg:order-last max-lg:w-full">
               {tabList}
