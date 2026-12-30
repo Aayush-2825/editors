@@ -596,7 +596,7 @@ export function PayoutsWorkspaceClient() {
 
             <Section title="Ledger History" divided>
               {summary.ledgerEntries.length === 0 ? (
-                <EmptyState flat icon={<CodecArt name="empty-invoices" />} message="No earnings or tips recorded yet." />
+                <p className="text-body-sm text-fg-muted">No earnings or tips recorded yet.</p>
               ) : (
                 <ul aria-label="Ledger History" className="divide-y divide-subtle">
                   {summary.ledgerEntries.map((entry) => (

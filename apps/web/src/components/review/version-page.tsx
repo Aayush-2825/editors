@@ -136,7 +136,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
             }
           >
             <CodecIcon name={isClientVisible ? "client-visible" : "team-only"} className="size-4.5" />
-          {isClientVisible ? "Client can see" : "Internal only"}
+            {isClientVisible ? "Client can see" : "Internal only"}
           </ActionButton>
           {offers(asset._perm, "share_link_create") ? (
             <Button

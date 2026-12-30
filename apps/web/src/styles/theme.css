@@ -35,7 +35,7 @@
   --folder-photo: #f0997b;
   --folder-page: #fac775;
   --folder-ink: var(--bg-surface);
-  /* The second part of a two-tone icon (20 to 24px): the folder back is too dark to read so small. */
+  /* The second part of a two-tone icon (18 to 24px): the folder back is too dark to read so small. */
   --icon-secondary: #6058c4;
   /* Not a step: the player stays near black, so that nothing around it skews a grade. */
   --media-stage: #050505;

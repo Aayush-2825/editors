@@ -102,6 +102,26 @@ const fillRate = () => {
   fill("Rate (USD)", "75.5");
 };
 
+describe("nothing yet", () => {
+  it("draws the wallet once, and says the ledger is empty in words", async () => {
+    mocks.getCurrentWorkspace.mockResolvedValue({
+      workspace: { name: "Starship Studio", status: "active" },
+      actor: { userId: "u1", role: "agency_owner", name: "Maya", email: "maya@starship.test" },
+    });
+    mocks.getPayoutSummary.mockResolvedValue({
+      payoutsEnabled: false,
+      editors: [editor("u2", "Sam")],
+      ledgerEntries: [],
+      requests: [],
+      _perm: { actions: ["view_payouts", "manage_payouts"] },
+    });
+    renderWithTooltips(<PayoutsWorkspaceClient />);
+    await screen.findByText("No payout requests submitted yet.");
+    expect(screen.getByText("No earnings or tips recorded yet.")).toBeTruthy();
+    expect(document.querySelectorAll('[data-art="empty-invoices"]')).toHaveLength(1);
+  });
+});
+
 describe("what each action sends", () => {
   it.each([
     [false, "Enable Auto-Accrual", true],
