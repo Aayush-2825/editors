@@ -130,6 +130,14 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
   const due = candidates.find((invoice) => invoice.id === returned) ?? candidates[0];
   const rowProvider = can("billing_pay") ? (data.providers[0] ?? null) : null;
 
+  // Said here for an invoice the card has moved past; the card says it for its own.
+  const passedOver = unpaid.filter((invoice) => invoice.id !== due?.id && (invoice.isConfirming || (invoice.id === returned && isAwaited)));
+  const confirmingWords = (invoice: BillingInvoiceRow) => {
+    const reference = invoice.number ?? invoice.id;
+    if (invoice.id !== returned) return `We are confirming your payment for ${reference}. If this stays, contact support and quote ${reference}.`;
+    return isSlow ? `Still confirming. Check back shortly, or contact support and quote ${reference}.` : `We are confirming your payment for ${reference}.`;
+  };
+
   /** A request: the space is added when support records the payment. */
   const orderStorage = async () => {
     if (isOrdering.current) return;
@@ -167,6 +175,11 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
       {banner}
       <div className="flex min-w-0 flex-col xl:col-span-3">
         <Section title={due ? "Amount due" : "Next invoice"} divided>
+          {passedOver.map((invoice) => (
+            <p key={invoice.id} role="status" className="text-body-sm text-fg-primary">
+              {confirmingWords(invoice)}
+            </p>
+          ))}
           {due ? (
             <AmountDue
               key={due.id}

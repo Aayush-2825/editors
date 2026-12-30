@@ -265,6 +265,27 @@ describe("billing pane", () => {
     await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalledWith("i3", "stripe", expect.any(String)));
   });
 
+  it("back from paying one invoice, still says it is being confirmed while the card offers another", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.history.replaceState(null, "", "/settings/billing?returned=i1");
+    await billingWith({ providers: ["stripe"] });
+    listed(invoice({ isConfirming: true }), invoice({ id: "i2", number: "INV-000002", dueAt: "2027-03-01T00:00:00.000Z" }));
+    mocks.checkoutInvoice.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<BillingSettings />);
+    expect(await screen.findByText("We are confirming your payment for INV-000001.")).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(screen.getByText("Still confirming. Check back shortly, or contact support and quote INV-000001.")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Pay with Stripe" }));
+    await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalledWith("i2", "stripe", expect.any(String)));
+  });
+
+  it("says which invoice is being confirmed when the card has moved past it", async () => {
+    await billingWith({ providers: ["stripe"] });
+    listed(invoice({ isConfirming: true }), invoice({ id: "i2", number: "INV-000002", dueAt: "2027-03-01T00:00:00.000Z" }));
+    renderWithTooltips(<BillingSettings />);
+    expect(await screen.findByText("We are confirming your payment for INV-000001. If this stays, contact support and quote INV-000001.")).toBeDefined();
+  });
+
   it("keeps a lone invoice being confirmed on the card, with what to quote", async () => {
     await billingWith({ providers: ["stripe"] });
     detail({ lastPayment: "confirming" });
