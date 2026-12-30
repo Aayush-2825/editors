@@ -25,6 +25,8 @@ export function isBillingWritable(state: WorkspaceBillingState): boolean {
 export interface WorkspaceBillingContext {
   /** Required by `admin_lock` (audited). */
   readonly reason?: string;
+  /** The locked row's `status`, read by `admin_lock`. */
+  readonly status?: WorkspaceBillingState;
   /** The locked row's `lock_source`, read by `record_payment` and `admin_lock`. */
   readonly lockSource?: "overdue" | "admin" | null;
 }
@@ -38,9 +40,12 @@ const notAdminLocked: Guard<Ctx> = (context, actor) =>
 const reasonGiven: Guard<Ctx> = (context) =>
   context?.reason?.trim() ? pass : fail("reason_required");
 
-/** `admin_lock` says why, and there is nothing to take over from a lock that is the admin's already. */
+/**
+ * `admin_lock` says why, and there is nothing to take over from a lock that is the admin's already.
+ * A `lock_source` on a workspace that is not locked says nothing.
+ */
 const canAdminLock: Guard<Ctx> = (context, actor) =>
-  context?.lockSource === "admin" ? fail("admin_locked") : reasonGiven(context, actor);
+  context?.status === "read_only" && context.lockSource === "admin" ? fail("admin_locked") : reasonGiven(context, actor);
 
 /**
  * The system moves that lock a workspace whose invoice is past the grace

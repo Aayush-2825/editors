@@ -85,9 +85,15 @@ describe("workspace billing", () => {
     }
   });
 
+  it("admin_lock locks an active workspace that still carries an old admin lock source", () => {
+    expect(
+      workspaceBillingMachine.transitionTo({ from: "active", to: "read_only", actor: admin, context: { status: "active", reason: "Chargeback", lockSource: "admin" } }),
+    ).toMatchObject({ to: "read_only", command: "admin_lock" });
+  });
+
   it("admin_lock takes over an overdue lock, with a reason, and not a lock that is already the admin's", () => {
     const lock = (context: { reason?: string; lockSource: "overdue" | "admin" }, actor: Actor = admin) => () =>
-      workspaceBillingMachine.transitionTo({ from: "read_only", to: "read_only", actor, context });
+      workspaceBillingMachine.transitionTo({ from: "read_only", to: "read_only", actor, context: { status: "read_only", ...context } });
 
     expect(lock({ reason: "Chargeback", lockSource: "overdue" })()).toMatchObject({ to: "read_only", command: "admin_lock", effects: ["audit"] });
     expect(lock({ reason: " ", lockSource: "overdue" })).toThrow(expect.objectContaining({ reason: "reason_required" }));
