@@ -17,7 +17,7 @@ import {
   FormDialog,
   InlineSelect,
   LoadMore,
-  MediaGlyph,
+  FolderItem,
   MediaGrid,
   MediaItem,
   OwnerStack,
@@ -383,30 +383,52 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
           }
         />
       ) : lens === "grid" ? (
-        <MediaGrid aria-label="Raw files" selectable={canSelect} selecting={selected.length > 0}>
-          {entries.map((entry) => {
-            const { onOpen, detail, owners, menu, dragProps, picking } = viewOf(entry);
-            return (
-              <MediaItem
-                key={entry.key}
-                title={entry.row.name}
-                onOpen={onOpen}
-                picture={
-                  entry.kind === "folder" ? (
-                    <MediaGlyph shape={entry.row.counts.files + entry.row.counts.folders > 0 ? "folder" : "empty-folder"} />
-                  ) : (
-                    <RawFilePicture file={entry.row} />
-                  )
-                }
-                lines={[detail]}
-                menu={menu}
-                meta={owners ? [owners] : []}
-                dragProps={dragProps}
-                {...picking}
-              />
-            );
-          })}
-        </MediaGrid>
+        // Folders first, in low cards of their own; then the files as pictures.
+        <div className="flex flex-col gap-4">
+          {entries.some((entry) => entry.kind === "folder") ? (
+            <MediaGrid aria-label="Raw folders" compact selectable={canSelect} selecting={selected.length > 0}>
+              {entries
+                .filter((entry) => entry.kind === "folder")
+                .map((entry) => {
+                  const { onOpen, detail, owners, menu, dragProps, picking } = viewOf(entry);
+                  return (
+                    <FolderItem
+                      key={entry.key}
+                      title={entry.row.name}
+                      detail={detail}
+                      onOpen={onOpen}
+                      menu={menu}
+                      owners={owners}
+                      dragProps={dragProps}
+                      {...picking}
+                    />
+                  );
+                })}
+            </MediaGrid>
+          ) : null}
+          {entries.some((entry) => entry.kind === "file") ? (
+            <MediaGrid aria-label="Raw files" selectable={canSelect} selecting={selected.length > 0}>
+              {entries
+                .filter((entry) => entry.kind === "file")
+                .map((entry) => {
+                  const { onOpen, detail, owners, menu, dragProps, picking } = viewOf(entry);
+                  return (
+                    <MediaItem
+                      key={entry.key}
+                      title={entry.row.name}
+                      onOpen={onOpen}
+                      picture={<RawFilePicture file={entry.row} />}
+                      lines={[detail]}
+                      menu={menu}
+                      meta={owners ? [owners] : []}
+                      dragProps={dragProps}
+                      {...picking}
+                    />
+                  );
+                })}
+            </MediaGrid>
+          ) : null}
+        </div>
       ) : (
         <RowList aria-label="Raw files">
           {entries.map((entry) => {

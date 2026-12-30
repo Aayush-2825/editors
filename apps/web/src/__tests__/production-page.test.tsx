@@ -310,15 +310,15 @@ describe("the header", () => {
   });
 });
 
-describe("the status, editor and client of a video", () => {
+describe("the status and editor of a video", () => {
   const pick = (name = "Teaser") => screen.findByRole<HTMLSelectElement>("combobox", { name: `Status of ${name}` });
 
-  it("stand under one another", async () => {
+  it("stand side by side at the foot of the card", async () => {
     mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
     view();
     const pieces = (await pick()).closest("[data-media-meta]")!.children;
-    expect([...pieces].slice(1).map((piece) => piece.textContent)).toEqual(["Editor: PPriya", "Client: Acme"]);
-    expect(pieces).toHaveLength(3);
+    expect([...pieces].slice(1).map((piece) => piece.textContent)).toEqual(["Editor: PPriya"]);
+    expect(pieces).toHaveLength(2);
   });
 
   it("changes the status on the tile, at once and with the version of the task", async () => {
@@ -503,10 +503,12 @@ describe("Edited", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
-  it("names the client on every video", async () => {
+  it("leaves the client to the header, on every video", async () => {
     view();
     const grid = await screen.findByRole("list", { name: "Edited videos" });
-    expect(within(grid).getAllByText("Acme")).toHaveLength(2);
+    expect(within(grid).queryByText("Acme")).toBeNull();
+    expect(within(grid).getAllByText("Priya")).toHaveLength(2);
+    expect(within(grid).getAllByRole("listitem").every((card) => card.hasAttribute("data-tonal-panel"))).toBe(true);
   });
 
   it("says that an internally approved video is ready to send, and finds those", async () => {

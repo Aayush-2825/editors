@@ -57,7 +57,8 @@ it.each([...FLAT_FILES, "button", "input", "empty-state"])("%s never removes the
 
 describe.each(FLAT_FILES)("flat primitive %s", (name) => {
   it("has no radius but the 2px of controls and floating layers", () => {
-    const allowed = AVATARS.has(name) ? ["rounded-control", "rounded-full"] : ["rounded-control"];
+    // A tonal card (12.8) has the panel's 4px, and the picture at its head follows that corner.
+    const allowed = ["rounded-control", ...(AVATARS.has(name) ? ["rounded-full"] : []), ...(name === "media-grid" ? ["rounded-t-panel"] : [])];
     expect(utilities(name).filter((u) => /^rounded/.test(u) && !allowed.includes(u))).toEqual([]);
   });
 

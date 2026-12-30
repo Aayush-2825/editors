@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { BriefcaseIcon, ClapperboardIcon, UserIcon } from "lucide-react";
+import { ClapperboardIcon, UserIcon } from "lucide-react";
 import { MAX_PAGE_SIZE, PURGE_AFTER_DAYS } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
 import { useWorkspaceSession } from "@/components/providers";
@@ -198,10 +198,6 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
     ) : (
       <InlineLabel key="editor" label="Editor" text="No editor" icon={<UserIcon strokeWidth={ICON_STROKE} />} />
     );
-  const clientOf = (video: Video) =>
-    video.client ? (
-      <InlineLabel key="client" label="Client" text={video.client.name} icon={<BriefcaseIcon strokeWidth={ICON_STROKE} />} />
-    ) : null;
   const dueOf = (video: Video) => dueText(video.dueAt);
 
   const isFiltered = Object.keys(filter).length > 0;
@@ -268,11 +264,14 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
               key={video.id}
               title={video.name}
               href={hrefOf(video)}
-              lines={[video.description, dueOf(video)].filter(Boolean)}
+              tonal
+              lines={[dueOf(video)].filter(Boolean)}
+              note={video.description}
               picture={pictureOf(video)}
               menu={menuOf(video)}
               dragProps={dragOf(video)}
-              meta={[statusOf(video), editorOf(video), clientOf(video)].filter(Boolean)}
+              // The client is the project's, and the header names it.
+              meta={[statusOf(video), editorOf(video)].filter(Boolean)}
             />
           ))}
         </MediaGrid>

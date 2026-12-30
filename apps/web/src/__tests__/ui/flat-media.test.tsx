@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as React from "react";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { InlineLabel, InlineSelect, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { FolderItem, InlineLabel, InlineSelect, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
 import { renderWithTooltips } from "../render";
 
 beforeAll(() => {
@@ -336,5 +336,47 @@ describe("ViewToggle", () => {
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.click(button("Grid"));
     expect(onChange.mock.calls).toEqual([["grid"]]);
+  });
+});
+
+describe("the tonal cards of a project", () => {
+  afterEach(() => expect(vi.mocked(console.error)).not.toHaveBeenCalled());
+  beforeEach(() => void vi.spyOn(console, "error"));
+
+  it("is a video card: its text, two lines of description, and a last row under a hairline", () => {
+    renderWithTooltips(
+      <MediaGrid aria-label="Edited">
+        <MediaItem tonal picture={<ThumbnailFrame flat />} title="Teaser" href="/r/1" lines={["Due 4 Jan"]} note="Fast cuts" meta={[<span key="s">In review</span>]} />
+      </MediaGrid>,
+    );
+    const card = screen.getByRole("listitem");
+    expect(card.hasAttribute("data-tonal-panel")).toBe(true);
+    expect(classes(card)).toContain("grid-rows-media-card");
+    expect(classes(screen.getByText("Fast cuts"))).toContain("line-clamp-2");
+    expect(classes(card.querySelector("[data-media-meta]")!)).toEqual(expect.arrayContaining(["border-t", "justify-between"]));
+    expect(screen.getByRole("link", { name: /^Teaser/ }).getAttribute("href")).toBe("/r/1");
+  });
+
+  it("opens a folder, selects it with the space bar and moves between folders with the arrows", () => {
+    layOut(2);
+    const open = vi.fn();
+    const select = vi.fn();
+    renderWithTooltips(
+      <MediaGrid aria-label="Raw folders" compact selectable>
+        <FolderItem title="Day 1" detail="4 files" onOpen={open} selected={false} onSelectedChange={select} menu={<MenuItem>Rename</MenuItem>} />
+        <FolderItem title="Day 2" detail="Empty" onOpen={open} selected onSelectedChange={select} />
+      </MediaGrid>,
+    );
+    expect(classes(screen.getByRole("grid", { name: "Raw folders" }))).toContain("grid-cols-folders");
+    const first = screen.getByRole("button", { name: /^Day 1/ });
+    fireEvent.click(first);
+    expect(open).toHaveBeenCalledTimes(1);
+    first.focus();
+    key(" ");
+    expect(select).toHaveBeenCalledWith(true);
+    key("ArrowRight");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Day 2/ }));
+    expect(screen.getAllByRole("row").map((row) => row.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+    expect(screen.getByRole("button", { name: "Actions for Day 1" })).toBeTruthy();
   });
 });
