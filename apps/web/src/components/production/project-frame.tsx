@@ -164,7 +164,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
     </Link>
   );
   const title = (
-    <h1 title={isBoard ? project.name : undefined} className={cn("text-h1 min-w-0 break-words text-fg-strong max-sm:flex-1", isBoard && "lg:min-w-24 lg:truncate")}>
+    <h1 title={isBoard ? project.name : undefined} className={cn("text-h1 min-w-0 break-words text-fg-strong max-sm:flex-1", isBoard && "lg:min-w-24 lg:shrink-100 lg:truncate")}>
       {project.name}
     </h1>
   );
@@ -205,7 +205,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
         {isBoard ? (
           <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-subtle lg:flex-nowrap">
             {title}
-            <div className="flex min-w-0 items-center gap-4 max-lg:order-last max-lg:w-full lg:shrink-[0.01]">
+            <div className="flex min-w-0 items-center gap-4 max-lg:order-last max-lg:w-full">
               {tabList}
               {tasksLink}
             </div>
