@@ -18,6 +18,7 @@ import {
 } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
 import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
+import { CodecArt } from "@/components/icons/codec-art";
 
 export function LinkExpiredView() {
   const searchParams = useSearchParams();
@@ -93,6 +94,7 @@ export function LinkExpiredView() {
     return (
       <div className="flex flex-col gap-4">
         <div aria-live="polite">
+          <CodecArt name="emblem-envelope" className="mx-auto" />
           <AuthNotice tone="success" title="Check your inbox">
             If an active account exists for {email.trim().toLowerCase()}, a new{" "}
             {isVerification ? "verification" : "sign-in"} link has been sent.

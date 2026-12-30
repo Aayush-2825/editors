@@ -39,6 +39,7 @@ import type { LiveStatus, ScriptEditorHandle } from "./script-blocknote-editor";
 import { ConvertDialog, DetailsDialog, PublishDialog, SCRIPT_STATUS_LABEL } from "./script-dialogs";
 import { blockLabel, DraftNotes, VersionNotes } from "./script-notes";
 import { VersionDialog, VersionList } from "./script-versions";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 type Script = ScriptDetail["script"];
 
@@ -399,6 +400,7 @@ function Review({
             await refresh();
           }}
         >
+          <CodecIcon name={detail.isClientVisible ? "client-visible" : "team-only"} className="size-4.5" />
           {detail.isClientVisible ? "Client can see" : "Internal only"}
         </ActionButton>
         {request ? (

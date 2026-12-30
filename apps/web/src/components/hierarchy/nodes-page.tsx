@@ -2,11 +2,9 @@
 
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ClapperboardIcon, FolderIcon } from "lucide-react";
 import { Button, EmptyState, FilterBar, LoadMore, PageHeader, SkeletonRows, useToast, ViewToggle } from "@/components/ui";
 import { api, type HierarchyNodesResponse, type HierarchyPlace } from "@/lib/api-client";
 import { crumbHref, dueText, HIERARCHY_KEY, insideOf, keyOfPlace, plural, PROJECT_STATUS } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { readOnlyReason } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
@@ -17,6 +15,8 @@ import { NewProjectDialog } from "./new-project-dialog";
 import { NodeCollection, type NodeItem } from "./node-collection";
 import { useLayoutMode } from "./use-layout-mode";
 import { containerOf } from "./use-node-actions";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const projectsOf = (page: HierarchyNodesResponse) => page.projects;
 
@@ -55,7 +55,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       key: folder.id,
       title: folder.name,
       href: crumbHref(folder),
-      icon: <FolderIcon strokeWidth={ICON_STROKE} />,
+      icon: <CodecIcon name={folder.counts.containers + folder.counts.projects > 0 ? "folder-full" : "folder"} />,
       shape: folder.counts.containers + folder.counts.projects > 0 ? ("folder" as const) : ("empty-folder" as const),
       inside: insideOf(folder.counts),
       menu: actions.menuFor(folder, path),
@@ -68,7 +68,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       key: project.id,
       title: project.name,
       href: crumbHref(project),
-      icon: <ClapperboardIcon strokeWidth={ICON_STROKE} />,
+      icon: <CodecIcon name="folder-video" />,
       shape: "project" as const,
       inside: plural(project.counts.videos, "video"),
       status: PROJECT_STATUS[project.status],
@@ -94,7 +94,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
       {items.length === 0 ? (
         <EmptyState
           flat
-          icon={<FolderIcon strokeWidth={ICON_STROKE} />}
+          icon={<CodecArt name="empty-folder" />}
           message="Nothing here yet."
           action={canCreate ? newFolder : undefined}
         />

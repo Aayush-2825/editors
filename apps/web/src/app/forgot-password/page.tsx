@@ -13,6 +13,7 @@ import { authClient } from "@/lib/auth-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { authErrorMessage } from "@/lib/auth-errors";
 import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
+import { CodecArt } from "@/components/icons/codec-art";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = React.useState("");
@@ -63,6 +64,7 @@ export default function ForgotPasswordPage() {
     >
       {submitted ? (
         <div aria-live="polite">
+          <CodecArt name="emblem-envelope" className="mx-auto" />
           <AuthNotice tone="success" title="Check your inbox">
             If an active account exists for {email}, a password reset link has been sent.
           </AuthNotice>

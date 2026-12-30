@@ -126,6 +126,17 @@ it("gives every control of the page a name", async () => {
 });
 
 describe("folders and projects", () => {
+  it("leaves each row's icon at its own size, and lights it from the row", async () => {
+    await mount([{ id: "a" }]);
+    for (const name of [/Spring/, /Launch film/]) {
+      const row = screen.getByRole("button", { name });
+      expect(row.className.split(" ")).toContain("group/ic");
+      const holder = row.querySelector("[data-codec-icon]")!.parentElement!;
+      expect(holder.className.split(" ")).toContain("[&>.lucide]:size-4");
+      expect(holder.className.split(" ")).not.toContain("[&>svg]:size-4");
+    }
+  });
+
   it("counts what is approved, in words", async () => {
     await mount([{ id: "a", status: "approved" }, { id: "b", status: "delivered" }, { id: "c" }]);
     expect(screen.getByRole("button", { name: /Launch film/ }).textContent).toContain("2 of 3 approved · Due 4 Jan 2999");

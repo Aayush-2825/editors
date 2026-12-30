@@ -47,12 +47,13 @@ All values below are the **dark theme**. Components use semantic names only, nev
 | `--border-frame` | `#44444F` | the resting edge of a picture, a secondary button, a segmented control and a floating layer |
 | `--border-control` | `#767686` | fields, selects, checkboxes and toggles only (3:1 on all four steps) |
 | `--overlay-scrim` | `rgba(0,0,0,0.6)` | dialog backdrop |
-| `--folder-back` | `#3C3489` | the drawn folder (12.10): back face |
-| `--folder-front` | `#7F77DD` | the drawn folder: front face |
-| `--folder-clip` | `#5DCAA5` | the drawn folder: the clip that peeks out |
-| `--folder-photo` | `#F0997B` | the drawn folder: the photo that peeks out |
-| `--folder-page` | `#FAC775` | the drawn folder: the page that peeks out |
-| `--folder-ink` | `--bg-surface` | the drawn folder: the marks on what peeks out |
+| `--folder-back` | `#3C3489` | Codec drawings (12.3, 12.10): the face behind. Depth only: too dark to carry a shape |
+| `--folder-front` | `#7F77DD` | Codec drawings: the face in front, and the shape of a two-tone icon |
+| `--folder-clip` | `#5DCAA5` | Codec drawings: green accent (video, a go-ahead) |
+| `--folder-photo` | `#F0997B` | Codec drawings: coral accent (picture, roof, lid) |
+| `--folder-page` | `#FAC775` | Codec drawings: amber accent (script, document) |
+| `--folder-ink` | `--bg-surface` | Codec drawings: the marks and gaps cut out of the faces |
+| `--icon-secondary` | `#6058C4` | the second part of a two-tone icon (12.3, 18 to 24px): 3:1 on `--bg-canvas` and `--bg-surface`, a step below `--folder-front`. Large drawings keep `--folder-back` |
 
 The largest step from the page is 1.38 (canvas to raised). Canvas to panel is only 1.08, so a panel that meets the page always carries the hairline: tone alone is never the separator. Hover and selection share step 3, so what is selected also has a bar or a check (12.2).
 
@@ -132,7 +133,7 @@ The space of Plus Jakarta Sans is only 0.17em wide, so `--word-gap` (0.1em) is a
 
 ### 2.6 Motion
 
-120ms ease-out for hover and press, 200ms for panels, 160ms for Kanban snap-back. All motion off under `prefers-reduced-motion`.
+120ms ease-out for hover and press, 200ms for panels, 160ms for Kanban snap-back. A Codec drawing or icon (12.3) makes its one gesture in 200ms (`--dur-art`) on `ease-snap`, a slight overshoot; parts that follow one another are 25ms apart. Nothing loops. All motion off under `prefers-reduced-motion`: movement is written `motion-safe:`, so that nothing jumps to its moved place either.
 
 ### 2.7 Density
 
@@ -200,7 +201,7 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 - **Timecode**: `MM:SS` in lists, `MM:SS:FF` in the player and when editing a comment's time. Store frames or milliseconds. Details shows the version's fps.
 - **VersionChip** and **VersionStack**: mono labels, latest marked, older versions show a "Superseded" note and Approve is disabled on them.
 - **CommentComposer**: see section 6.4.
-- **Tooltip**, **Toast** (polite live region), **Dialog**, **EmptyState** (icon, one line, at most one action), **Skeleton** (matches final shape), **ReadOnlyBanner**, **Avatar** and **AvatarStack** (max 4 then `+N`).
+- **Tooltip**, **Toast** (polite live region), **Dialog**, **EmptyState** (a drawing of 112 to 140px or a small icon, one line, at most one action), **Skeleton** (matches final shape), **ReadOnlyBanner**, **Avatar** and **AvatarStack** (max 4 then `+N`).
 
 ## 6. Screen rules
 
@@ -215,9 +216,9 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 "My queue", dense list, thumbnail 56px wide: sections **Revisions to do** (top, urgent tint), **In progress**, **Waiting on review**. Each row: title, project, due, open-note count, one row action (`Upload version` on revisions). A small own-earnings section. No team dashboards, no heatmap.Scriptwriters share this queue layout with their next assigned task as the hero and no earnings section.
 
 ### 6.3 Projects, the Production Project and Tasks
-- **Above a project**: `/projects` lists clients; a client and a folder show folders, then Production Projects. Grid or List. Folders carry a name and a count, nothing else; in Grid a folder is the drawn folder of 12.10, and the tiles (clients, folders, projects) stand two to a line on a phone.
+- **Above a project**: `/projects` lists clients; a client and a folder show folders, then Production Projects. Grid or List. Folders carry a name and a count, nothing else; in Grid a folder is the drawn folder of 12.10, standing in a plain frame and not in a panel, and the tiles (clients, folders, projects) stand two to a line on a phone.
 - **Production Project**: one header row with title, status, client, due date, people (opens Members), `Details`, `Share` (opens the Shares panel), one primary `New video` and `⋯` (Members, Recently deleted). **Tabs `Normal`, `Canvas`, `Storyboards`, `Scripts`**, with `Tasks n →` at the right of the row.
-- **`Normal`** is one scrolling page with a hairline and 48px of space between sections: (1) **Edited**: Grid or List; a grid card is a tonal panel with the picture to its edges, title, due, two lines of description, then a hairline and status (left) and editor (right), aligned across the grid. There is no `Upload` button: `New video` takes files (where a role may upload but not create, that primary reads `Upload`), and dropping on the section stays. (2) **Raw videos and assets**: Grid or List; in Grid, folders are large drawn folders (12.10) with the name, what it holds, the owner and `⋯` below, two to a line on a phone, then files; List is unchanged. (3) **Script**: the document itself, at reading width, without a frame. The client and project tree is a toggle in the top bar, a 240px drawer.
+- **`Normal`** is one scrolling page with a hairline and 48px of space between sections: (1) **Edited**: Grid or List; a grid card is a tonal panel with the picture to its edges, title, due, two lines of description, then a hairline and status (left) and editor (right), aligned across the grid. There is no `Upload` button: `New video` takes files (where a role may upload but not create, that primary reads `Upload`), and dropping on the section stays. (2) **Raw videos and assets**: Grid or List; in Grid, folders are large drawn folders (12.10), not panels, with the name, what it holds, the owner and `⋯` below, two to a line on a phone, then files; List keeps its rows. (3) **Script**: the document itself, at reading width, without a frame. The client and project tree is a toggle in the top bar, a 240px drawer.
 - **`Canvas`**: `CANVAS-MODE-PLAN.md`.
 - The board and list of tasks are the page `/tasks`, filtered by project. Lens: Board, List. Lanes are columns divided by hairlines, not boxes; the rules for the board below apply there.
 - **Board**: lanes Editing, In Review, Revisions, Approved; Delivered is a collapsed lane. Lane min width 256, horizontal scroll beyond the viewport. Items are flat rows with a hairline, default **compact** (about 64px: 64x36 thumbnail, title on one line, one state line, assignee, due, version chip). A "Large view" toggle shows 16:9 pictures, persisted per user.
@@ -345,7 +346,21 @@ The reference is the calm of a professional review tool: the work is the only th
 
 ### 12.3 Icons
 
-`lucide-react`, stroke **1.5**. 14px inside text, **16px** in rows and toolbars, 18px in the rail. `--fg-secondary`, `--fg-strong` when active. An icon alone has a name and a tooltip. If the word is short, use the word and no icon.
+Three tiers, by size. There is no third-party icon, illustration or animation package besides `lucide-react`.
+
+| Tier | Size | Source | What |
+|---|---|---|---|
+| 1. Object art | 48 to 160px | `components/icons/codec-art.tsx`, `components/ui/folder-art.tsx` | Folders, files and things without a picture, sign-in and access emblems, empty states |
+| 2. Two-tone icons | 18 to 24px | `components/icons/codec-icons.tsx` | Navigation, settings, top bar, page actions, views, statuses, visibility, compact twins of tier 1 |
+| 3. Micro controls | 16px and below | `lucide-react`, stroke **1.5** | `×`, chevrons, `…`, inline `+`, checks, the player's steps, drawing tools, undo and redo, zoom, carets |
+
+- **One grammar.** Tiers 1 and 2 grow from the three folders of 12.10: flat shapes, the `--folder-*` colours, crisp small radii, no gradient, shadow or blur, no hairline detail that is lost at 18px.
+- **At rest, one family.** A filled primary button keeps a one-colour lucide glyph: periwinkle would not read on the accent fill. A two-tone icon is periwinkle with its second part in `--icon-secondary`; no two touching parts share a fill. The second part takes its accent (green, amber or coral) while the icon is *lit*: pointed at, focused, open, pressed or current. Colour still says something: here, "this one". Two exceptions keep their colour always: status icons, which use the `--status-*` tokens and keep their word (2.3), and the compact twins of coloured objects (a full folder, a script, a picture, a storyboard, a PDF).
+- **No halos.** Parts are told apart by their fills or by a cut in the shape, never by an ink stroke around one: the ground under an icon is not always the ink.
+- **One gesture each**, on the `poke` variant, `motion-safe:` only (2.6): while pointed at or focused from the keyboard. Being current changes colour and moves nothing; an open folder of a tree stays open. The control holding the icon is marked `group/ic` (a tile `group/media`).
+- **Decoration only.** Every drawing is `aria-hidden`; the control or the words beside it carry the name. An icon alone has a name and a tooltip. If the word is short, use the word and no icon. 12.1.5 still holds: no icon in a circle, none decorating a title.
+- There is no bell: notifications are an inbox or an envelope (4.1).
+- Tier 3 keeps 14px inside text and 16px in rows and toolbars, `--fg-secondary`, `--fg-strong` when active.
 
 ### 12.4 Pictures
 
@@ -402,7 +417,7 @@ Fill `--bg-surface` on the page, or `--bg-object` for an item standing on a pane
 - Portal cards
 - Comment items
 - Canvas board objects (cards, notes), Storyboard frames and filmstrip thumbnails
-- Raw folder cards (the drawn folders of 12.10, in Grid) and Edited video cards on the Project Hub
+- Edited video cards on the Project Hub (the drawn folders of 12.10 are not panels)
 
 **One level deep.** A tonal panel never holds another. Inside one, things are rows with hairlines or plain text. A comment item is a panel only when it stands on a rail or the page.
 
@@ -418,5 +433,13 @@ A **floating dock**, bottom centre of the board: one row of 32px (44px touch) bu
 
 ### 12.10 The drawn folder
 
-Approved by user on 2026-12-30. A folder in a grid (`/projects` and the Raw folders of a project) is not a `lucide` icon (12.5's `MediaGlyph` keeps that for everything else) but a flat drawing of one, in the same 16:9 frame: two faces and, when the folder holds something, three cards peeking out of it, which rise on hover and focus (120ms ease-out, none under `prefers-reduced-motion`). The cards are decoration, not previews of the files. Its colours are the `--folder-*` tokens and are used by nothing else. No gradient and no shadow. In rows and menus a folder stays the 16px `lucide` icon.
+Approved by user on 2026-12-30. A folder in a grid (`/projects`, the Raw folders of a project, the portal and the folder pickers) is a flat drawing in a 16:9 frame, not a panel. There are three:
+
+| | Drawing | Where | Pointed at |
+|---|---|---|---|
+| **A** layered | indigo back with its tab, periwinkle front | an empty folder; with no accent it is also the `Projects` icon and the small folder of trees and rows | the front lip tips forward |
+| **B** peeking | A with three cards: green with a play mark, amber with lines, coral with a picture | a folder that holds something | the cards fan out, 25ms apart: green up and left, amber up, coral up and right |
+| **C** film | A with a strip of film in its pocket, a white play mark on it, the front left clean | video only: Raw footage where the folder's data says so, a video that is planned, Review | the film rises out of the folder and tilts |
+
+The cards are decoration, `aria-hidden`, and never stand for real frames: until the API gives thumbnails nothing here implies them. In rows, menus and trees at 20px or more a folder is the two-tone icon of 12.3; at 16px and below it is the `lucide` icon.
 

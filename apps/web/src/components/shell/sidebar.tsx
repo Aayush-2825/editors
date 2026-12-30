@@ -2,10 +2,9 @@
 
 import * as React from "react";
 import { usePathname } from "next/navigation";
-import { PanelLeftIcon } from "lucide-react";
+import { CodecIcon } from "@/components/icons/codec-icons";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
 import { IconButton } from "@/components/ui/icon-button";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { usePersistedFlag } from "./use-persisted-flag";
 
 export interface SidebarContent {
@@ -36,7 +35,7 @@ type SidebarState = ReturnType<typeof useSidebar>;
 
 /** The button in the top bar: it opens the drawer below 1024px, and hides or shows the sidebar above. */
 export function SidebarToggle({ name, state }: { name: string; state: SidebarState }) {
-  const icon = <PanelLeftIcon strokeWidth={ICON_STROKE} />;
+  const icon = <CodecIcon name="tree-drawer" />;
   return (
     <>
       <span className="lg:hidden">

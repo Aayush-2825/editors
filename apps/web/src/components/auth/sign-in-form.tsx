@@ -20,6 +20,7 @@ import { resolveHostContext } from "@/lib/tenant";
 import { googleBrand } from "@/lib/design-tokens";
 import { errorCopy } from "@/lib/reason-copy";
 import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
+import { CodecArt } from "@/components/icons/codec-art";
 
 type AuthMethodTab = "password" | "email-otp" | "magic-link";
 type SocialProvider = "google" | "github";
@@ -779,6 +780,7 @@ export function SignInForm({
         <TabsContent value="magic-link">
           {magicLinkSent ? (
             <div className={form}>
+              <CodecArt name="emblem-envelope" className="mx-auto" />
               <AuthNotice tone="success" title="Check your inbox">
                 If an account exists for {normalizedEmail}, a sign-in link has been sent.
               </AuthNotice>

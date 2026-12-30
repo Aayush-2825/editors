@@ -4,7 +4,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArchiveRestoreIcon, Share2Icon } from "lucide-react";
+import { ArchiveRestoreIcon } from "lucide-react";
 import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { RequestAccessState } from "@/components/projects/request-access-state";
 import { ShareDialog } from "@/components/share/share-dialog";
@@ -32,6 +32,7 @@ import { ReviewHeader } from "./review-header";
 import { ReviewSurface } from "./review-surface";
 import { SendToClient } from "./send-to-client";
 import { VersionsSection } from "./versions-section";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const URL_STATE = {
   f: parseAsInteger,
@@ -134,6 +135,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
               )
             }
           >
+            <CodecIcon name={isClientVisible ? "client-visible" : "team-only"} className="size-4.5" />
             {isClientVisible ? "Client can see" : "Internal only"}
           </ActionButton>
           {offers(asset._perm, "share_link_create") ? (
@@ -143,7 +145,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
               disabledReason={locked(asset._perm, "share_link_create") ? disabledCopy("share_link_create", "read_only") : undefined}
               onClick={() => setSharing(true)}
             >
-              <Share2Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5" />
+              <CodecIcon name="share" className="size-4.5" />
               Share
             </Button>
           ) : null}
@@ -167,7 +169,7 @@ export function VersionPage({ projectId, versionId }: { projectId: string; versi
               confirmLabel="Confirm archive"
               onPress={() => act(() => api.archiveVideoAsset(asset.id, asset._perm.rowVersion!), "Video archived.")}
             >
-              <ArchiveIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5" />
+              <CodecIcon name="archived" className="size-4.5" />
               Archive
             </ActionButton>
           )}

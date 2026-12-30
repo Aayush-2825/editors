@@ -3,7 +3,6 @@
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAsString, useQueryState } from "nuqs";
-import { FileTextIcon } from "lucide-react";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
 import { useWorkspaceSession } from "@/components/providers";
 import { LIVE_STATUS_LABEL, useAutoSnapshot } from "@/components/scripts/live-script";
@@ -22,11 +21,11 @@ import {
   type StatusName,
 } from "@/components/ui";
 import { api } from "@/lib/api-client";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { useNear } from "@/lib/use-near";
 import { SCRIPT_SECTION_ID, useScriptBridge } from "./script-bridge";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const APPROVAL: Record<"draft" | "in_review" | "approved", { label: string; status: StatusName }> = {
   draft: { label: "Draft", status: "neutral" },
@@ -77,7 +76,7 @@ export function ScriptSection({ projectId }: { projectId: string }) {
         ) : !script ? (
           <EmptyState
             flat
-            icon={<FileTextIcon strokeWidth={ICON_STROKE} />}
+            icon={<CodecArt name="empty-scripts" />}
             message="No script yet."
             action={
               canWrite ? (

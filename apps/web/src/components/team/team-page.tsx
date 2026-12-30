@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { UsersIcon } from "lucide-react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { NewClientDialog } from "@/components/hierarchy/new-client-dialog";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
@@ -17,7 +16,6 @@ import {
   type HeaderAction,
 } from "@/components/ui";
 import type { WorkspaceCurrentResponse } from "@/lib/api-client";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { readOnlyReason } from "@/lib/reason-copy";
 import { fetchAllClients } from "@/lib/use-cursor-list";
@@ -27,6 +25,7 @@ import { MembersTab } from "./members-tab";
 import { PersonPanel } from "./person-panel";
 import { useWorkloadUrl } from "./use-workload-url";
 import { WorkloadTab } from "./workload-tab";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const TAB = parseAsStringLiteral(["members", "workload"]).withDefault("members");
 
@@ -43,7 +42,7 @@ export function TeamPage() {
       ) : (
         <EmptyState
           flat
-          icon={<UsersIcon strokeWidth={ICON_STROKE} />}
+          icon={<CodecArt name="empty-team" />}
           message="Only the owner and project managers can see the team."
         />
       )}

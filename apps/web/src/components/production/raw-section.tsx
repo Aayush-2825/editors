@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FolderIcon, FolderOpenIcon } from "lucide-react";
 import { MAX_PAGE_SIZE } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
 import { useWorkspaceSession } from "@/components/providers";
@@ -33,7 +32,6 @@ import { api, ApiClientError, type Perm, type RawFileRow, type RawListResponse }
 import { fileSize } from "@/lib/file-size";
 import { folderMaker, planDrop, readPicked, type Dropped } from "@/lib/folder-drop";
 import { plural } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { isDismissed, pickDirectory } from "@/lib/pick-directory";
 import { pickFiles } from "@/lib/pick-files";
@@ -48,6 +46,8 @@ import { OwnersDialog, RawFileDialog, RawMoveDialog } from "./raw-dialogs";
 import { useScriptBridge } from "./script-bridge";
 import { isPreviewComing, kindOfFile, RawFileIcon, RawFilePicture, typeOf } from "./raw-file-look";
 import { ASSIGNS, assignEntries, entriesOf, moveEntries, nameOf, useRawChange, useRawPlace, type RawEntry } from "./use-raw";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 type Open =
   | { action: "new-folder" }
@@ -358,7 +358,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
       {isGone ? (
         <EmptyState
           flat
-          icon={<FolderIcon strokeWidth={ICON_STROKE} />}
+          icon={<CodecArt name="empty-folder" />}
           message="This folder is no longer available."
           action={
             <Button flat onClick={() => go(null)}>
@@ -373,7 +373,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
       ) : entries.length === 0 ? (
         <EmptyState
           flat
-          icon={<FolderOpenIcon strokeWidth={ICON_STROKE} />}
+          icon={<CodecArt name="folder-empty" />}
           message={
             isFiltered
               ? "Nothing here has that owner."
@@ -441,7 +441,7 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
                 key={entry.key}
                 title={entry.row.name}
                 onSelect={onOpen}
-                leading={entry.kind === "folder" ? <FolderIcon strokeWidth={ICON_STROKE} /> : <RawFileIcon name={entry.row.name} />}
+                leading={entry.kind === "folder" ? <CodecIcon name={entry.row.counts.files + entry.row.counts.folders > 0 ? "folder-full" : "folder"} /> : <RawFileIcon name={entry.row.name} />}
                 meta={inside}
                 trailing={
                   <span className="flex shrink-0 items-center gap-2">

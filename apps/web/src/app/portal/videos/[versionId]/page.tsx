@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useParams, useRouter } from "next/navigation";
-import { VideoOffIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { PlayerSkeleton } from "@/components/ui/skeleton";
@@ -22,8 +21,8 @@ import {
 } from "@/lib/api-client";
 import { useCopy } from "@/lib/use-copy";
 import { CLIENT_REVIEW_STATUS, WAITING_FOR_YOU } from "@/lib/review-status";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { fetchAllComments } from "@/lib/use-cursor-list";
+import { CodecArt } from "@/components/icons/codec-art";
 
 export default function PortalVideoReviewPage() {
   const params = useParams<{ versionId: string }>();
@@ -87,7 +86,7 @@ export default function PortalVideoReviewPage() {
       ) : error instanceof ApiClientError && (error.status === 403 || error.status === 404) ? (
         <EmptyState
           flat
-          icon={<VideoOffIcon strokeWidth={ICON_STROKE} />}
+          icon={<CodecArt name="empty-videos" />}
           message="This video is not available to you."
         />
       ) : error || !detail ? (

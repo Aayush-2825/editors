@@ -8,16 +8,17 @@ import { useWorkspaceSession } from "@/components/providers";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { offers } from "@/lib/perm";
+import { CodecIcon, type CodecIconName } from "@/components/icons/codec-icons";
 
 export type SettingsPane = "security" | "notifications" | "billing" | "audit" | "deleted";
 
 /** `needs`: the workspace action that shows the entry, also while a read-only lock holds it. Without one it is there for whoever `inStudio` says. */
-const PANES: readonly { id: SettingsPane; label: string; inStudio?: boolean; needs?: string }[] = [
-  { id: "security", label: "Security" },
-  { id: "notifications", label: "Notifications", inStudio: true },
-  { id: "billing", label: "Billing and storage", needs: "view_billing" },
-  { id: "audit", label: "Audit log", needs: "view_team" },
-  { id: "deleted", label: "Recently deleted", needs: "manage_projects" },
+const PANES: readonly { id: SettingsPane; label: string; icon: CodecIconName; inStudio?: boolean; needs?: string }[] = [
+  { id: "security", label: "Security", icon: "security" },
+  { id: "notifications", label: "Notifications", icon: "notifications", inStudio: true },
+  { id: "billing", label: "Billing and storage", icon: "storage", needs: "view_billing" },
+  { id: "audit", label: "Audit log", icon: "audit", needs: "view_team" },
+  { id: "deleted", label: "Recently deleted", icon: "deleted", needs: "manage_projects" },
 ];
 
 export function SettingsPanes({ current, children }: { current: SettingsPane | null; children?: React.ReactNode }) {
@@ -33,16 +34,17 @@ export function SettingsPanes({ current, children }: { current: SettingsPane | n
       )}
       <nav aria-label="Settings" className={cn("shrink-0 md:block md:w-48", current !== null && "hidden")}>
         <ul className="flex flex-col">
-          {shown.map(({ id, label }) => (
+          {shown.map(({ id, label, icon }) => (
             <li key={id}>
               <Link
                 href={`/settings/${id}`}
                 aria-current={id === current ? "page" : undefined}
                 className={cn(
-                  "flex min-h-control-flat items-center border-l-2 px-3 text-body-sm font-semibold pointer-coarse:min-h-11",
+                  "group/ic flex min-h-control-flat items-center gap-2 border-l-2 px-3 text-body-sm font-semibold pointer-coarse:min-h-11",
                   id === current ? "border-accent-text text-fg-strong" : "border-transparent text-fg-secondary hover:bg-raised",
                 )}
               >
+                <CodecIcon name={icon} className="shrink-0" />
                 {label}
               </Link>
             </li>

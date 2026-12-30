@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { VideoOffIcon } from "lucide-react";
 import { commentAccess, externalNotes } from "@/components/review/notes";
 import { RequestStrip } from "@/components/review/request-strip";
 import { ReviewBar } from "@/components/review/review-bar";
@@ -12,7 +11,6 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Select } from "@/components/ui/select";
 import { api, ApiClientError, getApiBaseUrl } from "@/lib/api-client";
 import { toPlayerVersion } from "@/lib/external-review";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { CLIENT_REVIEW_STATUS, WAITING_FOR_YOU } from "@/lib/review-status";
 import { useCopy } from "@/lib/use-copy";
 import { useGuestShare } from "@/lib/use-guest-share";
@@ -21,6 +19,7 @@ import { GuestCanvas } from "@/components/canvas-outside/guest-canvas";
 import { GuestDecide } from "./guest-decide";
 import { GuestScript } from "./guest-script";
 import { EntryDialog, PasscodeEntry } from "./guest-entry";
+import { CodecArt } from "@/components/icons/codec-art";
 
 /** The page of a share link: watched without an account, and a name only to write or decide. */
 export function GuestReview() {
@@ -41,7 +40,7 @@ export function GuestReview() {
     share.versions[0];
   const deliverable = share.deliverables.find(({ id }) => id === version?.deliverableId);
   if (!version || !deliverable) {
-    return <EmptyState flat icon={<VideoOffIcon strokeWidth={ICON_STROKE} />} message="There is nothing to watch here yet." />;
+    return <EmptyState flat icon={<CodecArt name="empty-videos" />} message="There is nothing to watch here yet." />;
   }
 
   const isReview = share.mode === "review";

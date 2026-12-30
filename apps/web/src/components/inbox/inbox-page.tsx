@@ -2,13 +2,11 @@
 
 import * as React from "react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
-import { CircleCheckIcon } from "lucide-react";
 import { INBOX_TABS, type InboxItem, type InboxTab } from "@repo/shared";
 import { INBOX_SHORTCUTS, INBOX_WHEN, ShortcutsButton } from "@/components/shell/shortcuts-button";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { EmptyState, ErrorState, FilterBar, LoadMore, PageHeader, RowList, Section, SegmentedControl, SkeletonRows } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
 import { unreadOf, useInboxChange, useInboxCounts, useInboxList } from "@/lib/use-inbox";
 import { useMinWidth } from "@/lib/use-min-width";
@@ -16,6 +14,7 @@ import { rowsIn, useRowKeys } from "@/lib/use-row-keys";
 import { useStudioOnly } from "@/lib/use-studio-only";
 import { InboxPreview } from "./inbox-preview";
 import { InboxRow, asksForAction } from "./inbox-row";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const TAB: Record<InboxTab, { label: string; empty: string }> = {
   needs_review: { label: "Needs my review", empty: "No review waits for you." },
@@ -138,7 +137,7 @@ function Inbox({ slug }: { slug: string | null }) {
             ) : rest.length > 0 ? (
               <RowList aria-label={label}>{rest.map((item) => row(item, item.kind === "review"))}</RowList>
             ) : list.hasMore ? null : (
-              <EmptyState flat icon={<CircleCheckIcon strokeWidth={ICON_STROKE} />} message={isCaughtUp ? "You're caught up." : empty} />
+              <EmptyState flat icon={<CodecArt name="empty-inbox" />} message={isCaughtUp ? "You're caught up." : empty} />
             )}
             {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
           </div>

@@ -8,7 +8,7 @@ import { Tooltip } from "./tooltip";
 
 export const buttonVariants = cva(
   [
-    "relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full",
+    "group/ic relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full",
     "text-body-sm font-semibold transition-colors duration-120 ease-out select-none",
     "pointer-coarse:min-h-11 pointer-coarse:min-w-11",
     "aria-disabled:cursor-not-allowed aria-disabled:opacity-60",
@@ -39,7 +39,7 @@ export const buttonVariants = cva(
  */
 export const flatButtonVariants = cva(
   [
-    "relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control",
+    "group/ic relative inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-control",
     "text-body-sm font-semibold transition-colors duration-120 ease-out select-none",
     "pointer-coarse:min-h-11 pointer-coarse:min-w-11",
     "aria-disabled:cursor-not-allowed aria-disabled:opacity-60",

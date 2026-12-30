@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CodecIcon } from "@/components/icons/codec-icons";
 import { Tree, type TreeNode } from "@/components/ui";
 
 afterEach(cleanup);
@@ -217,5 +218,23 @@ describe("Tree: pointer and lazy levels", () => {
     item("Cove").focus();
     rerender(<Host nodes={NODES.slice(0, 2)} />);
     expect(screen.getAllByRole("treeitem").filter((el) => el.tabIndex === 0)).toEqual([item("Acme")]);
+  });
+});
+
+describe("Tree: codec icons", () => {
+  const folder = <CodecIcon name="folder" />;
+  const nodes: TreeNode[] = [{ id: "a", label: "Acme", href: "/a", icon: folder, children: [{ id: "b", label: "Brand", href: "/b", icon: folder }] }];
+
+  it("makes each row the group its icon lights and moves with", () => {
+    render(<Host nodes={nodes} open={["a"]} />);
+    for (const row of screen.getAllByRole("treeitem")) expect(row.className.split(" ")).toContain("group/ic");
+  });
+
+  it("keeps the closed folder on an expanded current row, whose flap stays tipped to say it is open", () => {
+    render(<Host nodes={nodes} open={["a"]} selectedId="a" />);
+    const row = item("Acme");
+    expect([row.getAttribute("aria-expanded"), row.getAttribute("aria-current")]).toEqual(["true", "page"]);
+    expect(row.querySelector("[data-codec-icon]")!.getAttribute("data-codec-icon")).toBe("folder");
+    expect(row.querySelector("[data-codec-icon]")!.getAttribute("class")!.split(" ")).not.toContain("size-4");
   });
 });

@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { AudioLinesIcon, FolderIcon } from "lucide-react";
 import { RAW_FOLDER_LIMITS } from "@repo/shared";
 import { MoveTreeDialog } from "@/components/hierarchy/move-tree-dialog";
 import { CaptionTracks, type CaptionTrack } from "@/components/review/captions";
@@ -10,12 +9,12 @@ import { Button, Checkbox, Dialog, DialogContent, ErrorState, Field, FormDialog,
 import { api, ApiClientError, type RawFileRow, type RawFolderRow } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { fileSize } from "@/lib/file-size";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { offers } from "@/lib/perm";
 import { errorCopy } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
 import { isPicture, isSound, mayPlay, playerOf, RawFilePicture, typeOf } from "./raw-file-look";
 import { nameOf, type RawEntry } from "./use-raw";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const ROOT = "root";
 
@@ -53,7 +52,7 @@ export function RawMoveDialog({ projectId, entries, path, onMove, onClose }: Raw
         return {
           id: folder.id,
           label: folder.name,
-          icon: <FolderIcon strokeWidth={ICON_STROKE} />,
+          icon: <CodecIcon name="folder" className="size-4.5" />,
           hasChildren: deeper,
           children: deeper ? (open.has(folder.id) ? nodesOf(folder.id, depth + 1) : undefined) : [],
         };
@@ -240,12 +239,9 @@ export function RawFileDialog({ projectId, file, steps, onDownload, onClose, cap
 /** Sound has nothing to look at: one line with an icon and the player. */
 const AudioStrip = ({ children }: { children: React.ReactNode }) => (
   <div data-audio-strip="" className="flex min-h-15 items-center gap-3 border border-subtle bg-surface px-4 py-2">
-    <AudioLinesIcon
-      data-glyph="sound"
-      aria-hidden="true"
-      strokeWidth={ICON_STROKE}
-      className="size-6 shrink-0 text-fg-secondary"
-    />
+    <span data-glyph="sound" className="shrink-0">
+      <CodecIcon name="audio" className="size-6" />
+    </span>
     {children}
   </div>
 );

@@ -186,7 +186,7 @@ export const TreeRow = React.forwardRef<HTMLElement, TreeRowProps>(function Tree
     onKeyDown,
     style: { paddingInlineStart: `calc(var(--tree-indent) * ${level - 1})` },
     className: cn(
-      "relative flex min-h-tree-row cursor-pointer items-center pr-2 text-body-sm -outline-offset-2 select-none pointer-coarse:min-h-11",
+      "group/ic relative flex min-h-tree-row cursor-pointer items-center pr-2 text-body-sm -outline-offset-2 select-none pointer-coarse:min-h-11",
       "data-[drop=over]:bg-selected",
       selected
         ? "bg-selected text-fg-strong before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent-text"
@@ -220,7 +220,7 @@ export const TreeRow = React.forwardRef<HTMLElement, TreeRowProps>(function Tree
         </span>
       )}
       {node.icon ? (
-        <span aria-hidden="true" className="mr-2 shrink-0 text-fg-secondary [&>svg]:size-4">
+        <span aria-hidden="true" className="mr-2 shrink-0 text-fg-secondary [&>.lucide]:size-4">
           {node.icon}
         </span>
       ) : null}

@@ -19,6 +19,7 @@ import type { BoardVersionRow } from "@/lib/storyboard-wire";
 import { BoardNotes } from "./board-notes";
 import { PdfExport } from "./board-export";
 import type { Kept } from "@/lib/use-kept";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 export function BoardReview({ version, isArchived, refresh, kept }: { version: BoardVersionRow; isArchived: boolean; refresh: () => Promise<unknown>; kept?: Kept }) {
   const { push } = useToast();
@@ -64,6 +65,7 @@ export function BoardReview({ version, isArchived, refresh, kept }: { version: B
             )
           }
         >
+          <CodecIcon name={detail.isClientVisible ? "client-visible" : "team-only"} className="size-4.5" />
           {detail.isClientVisible ? "Client can see" : "Internal only"}
         </ActionButton>
         <ActionButton

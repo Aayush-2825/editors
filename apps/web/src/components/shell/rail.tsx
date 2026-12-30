@@ -2,11 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon } from "lucide-react";
+import { CodecIcon } from "@/components/icons/codec-icons";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import type { NewMenuEntry } from "@/lib/nav-registry";
 import { NavIcon, navLabel } from "./nav-icons";
 import type { ShellNavItem } from "./types";
@@ -22,7 +21,7 @@ export interface RailProps {
 /** A row from edge to edge, 44px high. Its focus ring is drawn inside: the screen's edge would cut it off. */
 const rowClass = (pinned: boolean, active = false) =>
   cn(
-    "relative flex min-h-11 w-full items-center justify-center gap-3 text-body-sm transition-colors duration-120 -outline-offset-2",
+    "group/ic relative flex min-h-11 w-full items-center justify-center gap-3 text-body-sm transition-colors duration-120 -outline-offset-2",
     "hover:bg-raised hover:text-fg-strong aria-expanded:bg-raised aria-expanded:text-fg-strong",
     active ? "bg-selected font-semibold text-fg-strong hover:bg-selected" : "text-fg-secondary",
     pinned && "xl:justify-start xl:gap-4 xl:px-4",
@@ -62,7 +61,6 @@ function RailLink({ item, pinned }: { item: ShellNavItem; pinned: boolean }) {
  * it has there: `primary` from the top, Home first; `utility`, with Team, at the foot.
  */
 export function Rail({ items, newEntries, pinned, onPinnedChange, brand }: RailProps) {
-  const PinIcon = pinned ? PanelLeftCloseIcon : PanelLeftOpenIcon;
   const group = (section: ShellNavItem["section"]) =>
     items
       .filter((item) => item.section === section)
@@ -100,7 +98,7 @@ export function Rail({ items, newEntries, pinned, onPinnedChange, brand }: RailP
             <Menu>
               <Tooltip content="New" side="right" contentClassName={tipClass(pinned)}>
                 <MenuTrigger aria-label="New" className={rowClass(pinned)}>
-                  <PlusIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4.5 shrink-0" />
+                  <CodecIcon name="create" className="shrink-0" />
                   <Label pinned={pinned}>New</Label>
                 </MenuTrigger>
               </Tooltip>
@@ -123,7 +121,7 @@ export function Rail({ items, newEntries, pinned, onPinnedChange, brand }: RailP
               onClick={() => onPinnedChange(!pinned)}
               className={rowClass(pinned)}
             >
-              <PinIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4.5 shrink-0" />
+              <CodecIcon name={pinned ? "rail-collapse" : "rail-expand"} className="shrink-0" />
               <Label pinned={pinned}>Collapse</Label>
             </button>
           </Tooltip>

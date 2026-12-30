@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { ClapperboardIcon, UserIcon } from "lucide-react";
+import { UserIcon } from "lucide-react";
 import { MAX_PAGE_SIZE, PURGE_AFTER_DAYS } from "@repo/shared";
 import { NameDialog } from "@/components/hierarchy/name-dialog";
 import { useWorkspaceSession } from "@/components/providers";
@@ -47,6 +47,8 @@ import { useScriptBridge } from "./script-bridge";
 import { useEditedUrl, useVideoChange, useVideoGroups, useVideoStatus, VIDEO_STATUS, VIDEO_STATUSES } from "./use-edited";
 import { useVideoUpload } from "./use-video-upload";
 import { VersionsDialog } from "./versions-dialog";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 type Video = EditedVideo & { id: string };
 type Open = { action: "rename" | "group" | "versions" | "archive" | "delete"; video: Video } | { action: "new-group" };
@@ -254,7 +256,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
       ) : list.items.length === 0 ? (
         <EmptyState
           flat
-          icon={<ClapperboardIcon strokeWidth={ICON_STROKE} />}
+          icon={<CodecArt name="empty-videos" />}
           message={isFiltered ? "No videos match." : "No videos yet."}
         />
       ) : lens === "grid" ? (
@@ -285,7 +287,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
                 dragProps={dragOf(video)}
                 title={video.name}
                 href={hrefOf(video)}
-                leading={<ClapperboardIcon strokeWidth={ICON_STROKE} />}
+                leading={<CodecIcon name="video" />}
                 meta={
                   <span className="flex items-center gap-4">
                     <span className="w-24 truncate max-xl:hidden">{dueOf(video)}</span>

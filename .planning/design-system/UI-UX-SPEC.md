@@ -62,7 +62,7 @@ At 390: row 1 is title, `New video`, `⋯` (Share, Members, Details inside); row
 
 `Storyboards` uses the existing `/projects/[id]/storyboards`. `Scripts` lists `GET /scripts?projectId=` (the filter exists); it needs a web route, no endpoint. `OV1` checks that the new-video dialog takes files and adds a file field if it does not.
 
-Raw folders in Grid: large drawn folders (`DESIGN_SYSTEM.md` §12.10), 240px minimum and two to a line on a phone; List is unchanged. `/projects` draws its folders the same way in Grid. Approved by user on 2026-12-30. Edited: Grid / List toggle.
+Raw folders in Grid: large drawn folders (`DESIGN_SYSTEM.md` §12.10: A empty, B holding something, C video only), in a plain frame and not a tonal card, 240px minimum and two to a line on a phone; List keeps its rows. `/projects` draws its folders the same way in Grid. Approved by user on 2026-12-30. Edited: Grid / List toggle.
 
 ## 2. `PageFrame`: four archetypes, two header rows
 

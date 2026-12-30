@@ -11,6 +11,7 @@ import { AvatarMenu } from "./top-bar";
 import type { ShellUser } from "./types";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { CodecIcon } from "@/components/icons/codec-icons";
 /**
  * Platform Admin sections. The console is a single page today, so only the
  * section that exists is listed; Users, Billing events and System join when
@@ -71,10 +72,11 @@ export function PlatformShell({
                   href={section.href}
                   aria-current="page"
                   className={cn(
-                    "flex min-h-11 items-center border-b-2 border-accent-text px-2 text-body-sm font-semibold text-fg-strong",
+                    "group/ic flex min-h-11 items-center gap-2 border-b-2 border-accent-text px-2 text-body-sm font-semibold text-fg-strong",
                     "md:border-b-0 md:border-l-2",
                   )}
                 >
+                  <CodecIcon name={section.id} />
                   {section.label}
                 </Link>
               </li>

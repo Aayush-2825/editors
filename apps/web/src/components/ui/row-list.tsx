@@ -45,7 +45,7 @@ export type RowProps = {
   details?: React.ReactNode;
   /** A control among the details, such as a status to choose. It stands after `meta` and outside the link. */
   control?: React.ReactNode;
-  /** A 16px icon or a small picture. */
+  /** A 16px icon, a `CodecIcon` or a small picture. */
   leading?: React.ReactNode;
   /** At most one control, always visible: usually a menu. */
   trailing?: React.ReactNode;
@@ -74,7 +74,7 @@ export function Row({ title, meta, details, control, leading, trailing, current 
   };
   const content = (
     <>
-      {leading ? <span className="shrink-0 text-fg-secondary [&>svg]:size-4">{leading}</span> : null}
+      {leading ? <span className="shrink-0 text-fg-secondary [&>.lucide]:size-4">{leading}</span> : null}
       <span className={cn("min-w-0 flex-1 truncate", current ? "text-fg-strong" : "text-fg-primary")}>{title}</span>
       {details ? <span className="min-w-0 text-fg-secondary max-lg:order-last max-lg:basis-full lg:shrink-0">{details}</span> : null}
       {meta ? <span className="shrink-0 text-fg-secondary">{meta}</span> : null}
@@ -84,7 +84,7 @@ export function Row({ title, meta, details, control, leading, trailing, current 
     <li
       {...dragProps}
       className={cn(
-        "relative flex items-center data-[drop=over]:bg-selected",
+        "group/ic relative flex items-center data-[drop=over]:bg-selected",
         current
           ? "bg-selected before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent-text"
           : "hover:bg-raised",

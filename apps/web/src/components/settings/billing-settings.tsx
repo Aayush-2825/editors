@@ -27,6 +27,8 @@ import { money, storageSize, storageUsed } from "@/lib/money";
 import { errorCopy } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useIntent } from "@/lib/use-intent";
+import { CodecArt } from "@/components/icons/codec-art";
+import { EmptyState } from "@/components/ui/empty-state";
 
 const invoicesOf = (page: { invoices: BillingInvoiceRow[] }) => page.invoices;
 
@@ -209,9 +211,11 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
           ) : invoices.loading ? (
             <SkeletonRows />
           ) : invoices.items.length === 0 ? (
-            <p className="text-body-sm text-fg-muted">
-              {data.nextInvoiceDate ? `No invoices yet. The first one is made on ${day(data.nextInvoiceDate)}.` : "No invoices yet."}
-            </p>
+            <EmptyState
+              flat
+              icon={<CodecArt name="empty-invoices" />}
+              message={data.nextInvoiceDate ? `No invoices yet. The first one is made on ${day(data.nextInvoiceDate)}.` : "No invoices yet."}
+            />
           ) : (
             <ul>
               {invoices.items.map((invoice) => (

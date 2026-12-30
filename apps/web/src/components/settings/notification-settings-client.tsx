@@ -1,13 +1,7 @@
 "use client";
 
 import * as React from "react";
-import {
-  BellIcon,
-  ClockIcon,
-  MailIcon,
-  MessageSquareIcon,
-  ThumbsUpIcon,
-} from "lucide-react";
+import { ClockIcon, MessageSquareIcon, ThumbsUpIcon } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -34,6 +28,7 @@ import { SettingsPanes } from "@/components/settings/settings-panes";
 import { PageFrame } from "@/components/ui/page-frame";
 import { api, type MeResponse, type NotificationPreferencesRow } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const HOURS = Array.from({ length: 24 }, (_, index) => ({
   value: String(index),
@@ -196,7 +191,7 @@ export function NotificationSettingsClient({
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm">
-              <BellIcon className="size-4" />
+              <CodecIcon name="notifications" />
               In-app notifications
             </CardTitle>
             <CardDescription>
@@ -215,7 +210,7 @@ export function NotificationSettingsClient({
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm">
-              <MailIcon className="size-4" />
+              <CodecIcon name="inbox" />
               Email delivery
             </CardTitle>
             <CardDescription>

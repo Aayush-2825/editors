@@ -132,3 +132,13 @@ describe("status colours (section 2.3)", () => {
     expect(contrast(parseHex("#ffffff"), hex("--status-urgent-solid"))).toBeLessThan(TEXT);
   });
 });
+
+describe("the second part of a two-tone icon (--icon-secondary, section 2.1)", () => {
+  it.each(["--surface-0", "--surface-1"])("reads at 3:1 or more on %s", (bg) => {
+    expect(contrast(hex("--icon-secondary"), hex(bg))).toBeGreaterThanOrEqual(UI);
+  });
+
+  it("stays a step below the face of a folder", () => {
+    expect(luminance(hex("--icon-secondary"))).toBeLessThan(luminance(hex("--folder-front")));
+  });
+});

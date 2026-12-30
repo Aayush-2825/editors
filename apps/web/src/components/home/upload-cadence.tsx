@@ -5,6 +5,7 @@ import { Section, Tooltip } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { plural } from "@/lib/hierarchy";
 import type { HomeData } from "@/lib/home-wire";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 type Day = HomeData["upload_cadence"]["days"][number];
 
@@ -76,7 +77,7 @@ export function UploadCadence({ data: { days } }: { data: HomeData["upload_caden
   };
 
   return (
-    <Section title={`Uploads in ${days.length} days`}>
+    <Section title={`Uploads in ${days.length} days`} icon={<CodecIcon name="uploads" className="size-4.5" />}>
       <p className="text-body-sm text-fg-secondary">{summaryOf(days, most)}</p>
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
         <table className="text-caption" onKeyDown={onKeyDown}>

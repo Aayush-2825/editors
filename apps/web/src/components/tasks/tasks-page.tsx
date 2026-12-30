@@ -3,7 +3,6 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
-import { DownloadIcon } from "lucide-react";
 import type { TaskPriority } from "@repo/shared";
 import { isHidden, LoadProblem } from "@/components/hierarchy/not-available";
 import { RequestAccessState } from "@/components/projects/request-access-state";
@@ -23,7 +22,6 @@ import {
 } from "@/components/ui";
 import { flatButtonVariants } from "@/components/ui/button";
 import { api, type WorkspaceMemberRow, type WorkspaceTaskRow } from "@/lib/api-client";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { readOnlyReason } from "@/lib/reason-copy";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
@@ -37,6 +35,7 @@ import { TaskBoard } from "./task-board";
 import { TaskInspector } from "./task-inspector";
 import { TaskList } from "./task-list";
 import { useTasks } from "./use-tasks";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const URL_STATE = {
   view: parseAsStringLiteral(["board", "list"]),
@@ -231,7 +230,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
               />
             ) : null}
             <a href={api.getTasksCsvUrl(project ?? undefined)} className={flatButtonVariants({ variant: "secondary" })}>
-              <DownloadIcon aria-hidden="true" className="size-4" strokeWidth={ICON_STROKE} />
+              <CodecIcon name="download" className="size-4.5" />
               Export CSV
             </a>
           </FilterBar>

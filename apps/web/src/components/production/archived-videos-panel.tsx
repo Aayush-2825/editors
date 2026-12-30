@@ -1,12 +1,12 @@
 "use client";
 
 import { ActionButton, EmptyState, ErrorState, LoadMore, Row, RowList, SkeletonRows } from "@/components/ui";
-import { ArchiveIcon, FilmIcon } from "lucide-react";
 import { api, type VideoAssetRow } from "@/lib/api-client";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useVideoChange } from "./use-edited";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const videosOf = (page: { assets: VideoAssetRow[] }) => page.assets;
 
@@ -24,7 +24,7 @@ export function ArchivedVideosPanel({ projectId }: { projectId: string }) {
   }
   if (list.loading) return <SkeletonRows />;
   if (list.items.length === 0) {
-    return <EmptyState flat icon={<ArchiveIcon strokeWidth={ICON_STROKE} />} message="No archived videos." />;
+    return <EmptyState flat icon={<CodecArt name="archived" />} message="No archived videos." />;
   }
   return (
     <>
@@ -34,7 +34,7 @@ export function ArchivedVideosPanel({ projectId }: { projectId: string }) {
             key={video.id}
             title={video.title}
             href={`/projects/${encodeURIComponent(projectId)}/videos/${encodeURIComponent(video.versions[0]?.id ?? "")}`}
-            leading={<FilmIcon strokeWidth={ICON_STROKE} />}
+            leading={<CodecIcon name="archived" />}
             trailing={
               <ActionButton
                 flat

@@ -74,7 +74,8 @@ describe.each(FLAT_FILES)("flat primitive %s", (name) => {
   });
 
   it("uses one icon weight", () => {
-    const icons = source(name).match(/<(?:[A-Z]\w*)?Icon\b[^>]*>/g) ?? [];
+    // A `CodecIcon` is filled shapes, with no stroke to set.
+    const icons = source(name).match(/<(?!Codec)(?:[A-Z]\w*)?Icon\b[^>]*>/g) ?? [];
     expect(icons.filter((icon) => !icon.includes("strokeWidth={ICON_STROKE}"))).toEqual([]);
   });
 });

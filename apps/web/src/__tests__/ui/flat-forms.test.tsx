@@ -101,16 +101,15 @@ describe("flat forms", () => {
     expect(screen.getByRole("link", { name: "All" }).className).not.toMatch(/rounded-full/);
   });
 
-  it.each(["client", "project", "video", "planned", "image", "sound", "text", "file"] as const)("a %s without a picture is a quiet frame with a thin icon and a word", (shape) => {
+  it.each(["client", "project", "video", "planned", "image", "sound", "text", "file"] as const)("a %s without a picture is a flat frame with its drawing and a word", (shape) => {
     const { container } = renderWithTooltips(<MediaGlyph shape={shape} label="HEIC" version={2} timecodeMs={5000} />);
     expect(screen.getByText("HEIC")).toBeTruthy();
     expect(screen.getByText("v2")).toBeTruthy();
     expect(screen.getByText("00:05")).toBeTruthy();
-    const icon = container.querySelector(`svg[data-glyph=${shape}]`)!;
-    expect(classesOf(icon)).toContain("lucide");
-    expect(icon.getAttribute("stroke-width")).toBe("1.5");
-    // 24px in a tile, 16px where the frame itself is as small as an icon.
-    expect(classesOf(icon)).toEqual(expect.arrayContaining(["size-4", "@3xs:size-6"]));
+    const drawing = container.querySelector(`svg[data-glyph=${shape}]`)!;
+    expect(drawing.getAttribute("aria-hidden")).toBe("true");
+    // Sized by the frame, so that it shrinks with a thumbnail.
+    expect(classesOf(drawing)).toContain("w-auto");
     expect(classesOf(container.firstElementChild!)).toEqual(expect.arrayContaining(["aspect-video", "bg-surface"]));
     const edge = classesOf(container.querySelector("[data-frame-edge]")!);
     expect(edge).toEqual(
@@ -128,8 +127,9 @@ describe("flat forms", () => {
     expect(art.querySelectorAll("rect").length).toBe(shape === "folder" ? 3 : 0);
     expect(art.querySelector(".fill-folder-front")).toBeTruthy();
     // With reduced motion nothing moves at all: every move is asked for only where motion is welcome.
-    const moves = art.innerHTML.match(/[^\s"]*translate-[xy]-\d/g) ?? [];
-    expect(moves.length).toBe(shape === "folder" ? 10 : 0);
+    const moves = art.innerHTML.match(/[^\s"]*(?:translate-[xy]|rotate|scale(?:-[xy])?|skew-[xy])-\d/g) ?? [];
+    // The front lip tips on both; the three cards also rise, turn and part.
+    expect(moves.length).toBe(shape === "folder" ? 9 : 2);
     expect(moves.filter((move) => !move.startsWith("motion-safe:"))).toEqual([]);
   });
 

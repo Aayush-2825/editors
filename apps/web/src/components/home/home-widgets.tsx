@@ -11,6 +11,7 @@ import type { HomeData, HomeTask } from "@/lib/home-wire";
 import { storageSize, storageUsed } from "@/lib/money";
 import { isPast, since } from "@/lib/since";
 import type { TeamPerson } from "@/lib/team-wire";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const ATTENTION_ROWS = 3;
 const WORKLOAD = "/team?tab=workload";
@@ -34,6 +35,7 @@ export function NeedsAttention({ data: { overdue, inactive } }: { data: HomeData
   return (
     <Section
       title="Needs attention"
+      icon={<CodecIcon name={people.length === 0 ? "status-done" : "status-overdue"} className="size-4.5" />}
       action={people.length > ATTENTION_ROWS ? { label: "View all", href: `${WORKLOAD}&alert=${alert}` } : undefined}
     >
       {people.length === 0 ? (
@@ -137,7 +139,7 @@ export const ClipsNeedingRevision = ({ data }: { data: HomeData["clips_needing_r
 );
 
 export const DueThisWeek = ({ data }: { data: HomeData["due_this_week"] }) => (
-  <Section title="Due this week">
+  <Section title="Due this week" icon={<CodecIcon name="due" className="size-4.5" />}>
     <TaskRows label="Due this week" tasks={data.tasks} empty="Nothing is due this week." />
   </Section>
 );
@@ -175,7 +177,7 @@ export function StorageMeter({ data: { usedBytes, quotaBytes } }: { data: HomeDa
   const percent = quotaBytes > 0 ? Math.round((usedBytes / quotaBytes) * 100) : 0;
   const width = Math.min(percent, 100);
   return (
-    <Section title="Storage" action={{ label: "Billing and storage", href: "/settings/billing" }}>
+    <Section title="Storage" icon={<CodecIcon name="meter" className="size-4.5" />} action={{ label: "Billing and storage", href: "/settings/billing" }}>
       <p className="text-body-sm text-fg-primary tabular-nums">{`${storageUsed(usedBytes, quotaBytes)} · ${percent}% used`}</p>
       <div
         role="meter"

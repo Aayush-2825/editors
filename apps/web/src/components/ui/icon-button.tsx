@@ -7,7 +7,7 @@ import { Tooltip } from "./tooltip";
 export interface IconButtonProps extends Omit<ButtonProps, "children" | "size" | "flat" | "aria-label"> {
   /** The name: read out, and shown in the tooltip. */
   label: string;
-  /** A lucide icon with `strokeWidth={ICON_STROKE}`. */
+  /** A lucide icon with `strokeWidth={ICON_STROKE}`, or a `CodecIcon`, which keeps its 20px. */
   icon: React.ReactNode;
 }
 
@@ -18,7 +18,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
 ) {
   const button = (
     <Button {...rest} ref={ref} flat size="icon" variant={variant} disabledReason={disabledReason} aria-label={label}>
-      <span aria-hidden="true" className="[&>svg]:size-4">
+      <span aria-hidden="true" className="[&>.lucide]:size-4">
         {icon}
       </span>
     </Button>

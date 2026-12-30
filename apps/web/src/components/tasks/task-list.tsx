@@ -1,12 +1,11 @@
 "use client";
 
-import { ListTodoIcon } from "lucide-react";
 import { EmptyState, InlineLabel, LoadMore, Row, RowList } from "@/components/ui";
 import type { WorkspaceTaskRow } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { dueText } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { PRIORITIES } from "./new-task-dialog";
+import { CodecArt } from "@/components/icons/codec-art";
 
 export interface TaskListProps {
   tasks: readonly WorkspaceTaskRow[];
@@ -54,7 +53,7 @@ const Columns = () => (
 export function TaskList({ tasks, selectedTaskId, isFiltered, showProjectName, onSelectTask, loadingMore, onLoadMore }: TaskListProps) {
   if (tasks.length === 0) {
     return (
-      <EmptyState flat icon={<ListTodoIcon strokeWidth={ICON_STROKE} />} message={isFiltered ? "No tasks match." : "No tasks yet."} />
+      <EmptyState flat icon={<CodecArt name={isFiltered ? "empty-search" : "empty-tasks"} />} message={isFiltered ? "No tasks match." : "No tasks yet."} />
     );
   }
   return (

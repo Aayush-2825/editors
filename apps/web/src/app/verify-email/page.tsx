@@ -17,6 +17,7 @@ import { formatAuthLinkError, authErrorMessage } from "@/lib/auth-errors";
 import { resolveHostContext } from "@/lib/tenant";
 import { errorCopy } from "@/lib/reason-copy";
 import { emailProblem, useFieldErrors } from "@/lib/use-field-errors";
+import { CodecArt } from "@/components/icons/codec-art";
 
 type VerifyStatus =
   | "checking"
@@ -249,6 +250,7 @@ function VerifyEmailContent() {
 
     return (
       <div className="flex flex-col gap-4">
+        <CodecArt name="emblem-envelope" className="mx-auto" />
         <AuthNotice tone={justSent ? "success" : "attention"} title={justSent ? "Check your inbox" : "Verification pending"}>
           {activeEmail ? (
             <>

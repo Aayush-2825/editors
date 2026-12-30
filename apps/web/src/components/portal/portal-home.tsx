@@ -18,6 +18,7 @@ import { PortalBoards } from "./portal-boards";
 import { PortalScripts } from "./portal-scripts";
 import { ProjectsView } from "./projects-view";
 import { WaitingForYou } from "./waiting-for-you";
+import { CodecArt } from "@/components/icons/codec-art";
 
 /**
  * Every page of the portal: what is waiting and the progress of a project are worked
@@ -54,6 +55,7 @@ export function PortalHome() {
   if (data === null) {
     return (
       <div className="flex flex-col items-start gap-4 py-6">
+        <CodecArt name="emblem-welcome" />
         <h1 className="text-h2 text-fg-strong">Sign in to see your videos</h1>
         <p className="text-fg-secondary">Use the address the studio invited you with.</p>
         <Link href="/sign-in?redirect=/portal" className={flatButtonVariants({ variant: "primary" })}>
