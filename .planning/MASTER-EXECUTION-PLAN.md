@@ -189,7 +189,7 @@ B6a ──────────────────────┴→ P2-
 
 **This is the one full line.** It replaces ARCHITECTURE §6.6 (applied by the first commit of P1-A), the line in STORYBOARDS-PLAN §4 and its PR LO0, which is no longer needed.
 
-> `workspaces → clients → workspace_members → invitations → client_project_access → project_containers → projects → project_access_requests → project_member_assignments → raw_folders → project_files → raw_assignments → share_links → guest_identities → guest_sessions → scripts → storyboards → canvases → deliverables → upload_sessions → review_requests → script_versions → storyboard_versions → versions → storyboard_frames → canvas_items → canvas_edges → tasks → workflow_statuses → comments`
+> `workspaces → clients → workspace_members → invitations → client_project_access → project_containers → projects → project_access_requests → project_member_assignments → raw_folders → project_files → raw_assignments → share_links → guest_identities → guest_sessions → scripts → storyboards → canvases → deliverables → upload_sessions → review_requests → script_versions → storyboard_versions → versions → storyboard_frames → canvas_items → canvas_edges → canvas_shapes → tasks → workflow_statuses → comments`
 
 **Rules**
 
