@@ -121,6 +121,9 @@ export type MediaItemProps = {
 const AREA = "col-span-2 col-start-1 row-span-3 row-start-1 grid grid-cols-subgrid grid-rows-subgrid";
 
 /** One picture with its text under it. The whole of it opens it; the ring goes around the whole. */
+/** A tonal card's ring is the card's own: inside the link it would lie under the picture. */
+const CARD_RING = "has-[[data-media-target]:focus-visible]:outline-2 has-[[data-media-target]:focus-visible]:outline-offset-2 has-[[data-media-target]:focus-visible]:outline-(--focus-ring)";
+
 export function MediaItem({
   picture,
   title,
@@ -141,7 +144,7 @@ export function MediaItem({
   const target = {
     "data-media-target": "",
     // The ring stands 4px off, and the padding keeps it as far from the last line.
-    className: cn(AREA, "text-left", tonal ? "-outline-offset-2" : "pb-1 outline-offset-4"),
+    className: cn(AREA, "text-left", tonal ? "focus-visible:outline-none" : "pb-1 outline-offset-4"),
     onKeyDown: (event: React.KeyboardEvent) => {
       if (event.key !== " " || !canSelect) return;
       event.preventDefault();
@@ -178,7 +181,7 @@ export function MediaItem({
       className={cn(
         "group/media grid min-w-0 grid-cols-media-item data-[drop=over]:bg-selected",
         // Cards of one line are as tall as each other, with their last row at the foot.
-        tonal ? "grid-rows-media-card" : "content-start",
+        tonal ? cn("grid-rows-media-card", CARD_RING) : "content-start",
       )}
     >
       <div role={cell} className={AREA}>
@@ -264,11 +267,10 @@ export function FolderItem({ title, detail, onOpen, menu, owners, dragProps, sel
   return (
     <TonalPanel
       {...dragProps}
-      tone="object"
       selected={canSelect && selected}
       role={selectable ? "row" : "listitem"}
       aria-selected={canSelect ? selected : undefined}
-      className="group/media flex min-w-0 items-center gap-1 pr-1 data-[drop=over]:bg-selected"
+      className={cn("group/media flex min-w-0 items-center gap-1 pr-1 data-[drop=over]:bg-selected", CARD_RING)}
     >
       {canSelect ? (
         <div
@@ -293,7 +295,7 @@ export function FolderItem({ title, detail, onOpen, menu, owners, dragProps, sel
             event.preventDefault();
             onSelectedChange(!selected);
           }}
-          className={cn("flex min-h-12 w-full min-w-0 items-center gap-2 text-left -outline-offset-2", canSelect ? "pl-1" : "pl-3")}
+          className={cn("flex min-h-12 w-full min-w-0 items-center gap-2 text-left focus-visible:outline-none", canSelect ? "pl-1" : "pl-3")}
         >
           <FolderIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4 shrink-0 text-fg-secondary" />
           <span className="flex min-w-0 flex-col">
