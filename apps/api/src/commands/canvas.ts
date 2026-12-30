@@ -6,7 +6,7 @@
  *
  * Lock order (MASTER §5): projects → project_files → scripts → storyboards → canvases →
  * deliverables → script_versions → storyboard_versions → versions → storyboard_frames →
- * canvas_items → canvas_edges → tasks → comments.
+ * canvas_items → canvas_edges → canvas_shapes → tasks → comments.
  */
 import { authorize, loadPolicyContext, type Actor, type PolicyContext, type ResourceAction, type ResourceRef } from "@repo/authz";
 import {
@@ -18,6 +18,8 @@ import {
   canvasPublicationEdges,
   canvasPublicationItems,
   canvasPublications,
+  canvasPublicationShapes,
+  canvasShapes,
   comments,
   count,
   deliverables,
@@ -44,6 +46,7 @@ import {
 import {
   CANVAS_EDGE_LIMIT,
   CANVAS_ITEM_LIMIT,
+  CANVAS_SIZE_MAX,
   CANVAS_PUBLICATION_LIMIT,
   type AddCanvasEdgeInput,
   type NewCanvasItem,
@@ -52,6 +55,7 @@ import {
 } from "@repo/shared";
 import { appendEvent, eventActorOf } from "@repo/commands";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
+import { annotationsOf } from "../lib/canvas-annotations.js";
 import { shownOutside, type Shown } from "../lib/canvas-external.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { assertAllowed } from "../middleware/authz.js";
@@ -74,7 +78,7 @@ export const cardChanged = () => new ApiHttpError(409, "CANVAS_CARD_CHANGED", "T
 const arrowGone = () => new ApiHttpError(404, "CANVAS_EDGE_NOT_FOUND", "Arrow not found.");
 /** One answer whatever is wrong with a target, so that naming one tells nothing about it. */
 const targetGone = () => new ApiHttpError(404, "CANVAS_TARGET_NOT_FOUND", "Something you are adding is not available.");
-const canvasFull = () => new ApiHttpError(409, "CANVAS_LIMIT", "This canvas is full. Remove something first.");
+export const canvasFull = () => new ApiHttpError(409, "CANVAS_LIMIT", "This canvas is full. Remove something first.");
 const publicationsFull = () => new ApiHttpError(409, "CANVAS_PUBLICATION_LIMIT", `A canvas is published at most ${CANVAS_PUBLICATION_LIMIT} times.`);
 const nothingVisible = () =>
   new ApiHttpError(422, "CANVAS_NOTHING_VISIBLE", "Nothing here can be shown to the client yet. Share a video, script or storyboard first.");
@@ -89,12 +93,12 @@ export function assertCanvasAllowed(policy: PolicyContext, projectId: string, ac
 
 const canvasOfProject = (projectId: string) => eq(canvases.projectId, projectId);
 
-async function judge(tx: ScopedRepository, { actor }: CanvasCaller, projectId: string, action: ResourceAction<"canvas">) {
+export async function judge(tx: ScopedRepository, { actor }: CanvasCaller, projectId: string, action: ResourceAction<"canvas">) {
   assertCanvasAllowed(await loadPolicyContext(tx, actor, { canvasIds: [projectId] }), projectId, action);
 }
 
 /** The project, then its canvas, judged as they are under the lock. */
-async function lockCanvas(tx: ScopedRepository, caller: CanvasCaller, projectId: string, action: ResourceAction<"canvas">, mode: "share" | "no key update"): Promise<CanvasRow> {
+export async function lockCanvas(tx: ScopedRepository, caller: CanvasCaller, projectId: string, action: ResourceAction<"canvas">, mode: "share" | "no key update"): Promise<CanvasRow> {
   if ((await lockProjectsOf(tx, { projectId })).length === 0) throw canvasGone();
   const [row] = await tx.select().from(canvases).where(canvasOfProject(projectId)).for(mode);
   await judge(tx, caller, projectId, action);
@@ -102,7 +106,18 @@ async function lockCanvas(tx: ScopedRepository, caller: CanvasCaller, projectId:
   return row;
 }
 
-const changed = (tx: ScopedRepository, { audit }: CanvasCaller, canvas: Pick<CanvasRow, "id" | "projectId">) =>
+/** The project's canvas held for a count, made by whoever first puts something on it. The project is held already. */
+export async function holdOrMakeCanvas(tx: ScopedRepository, caller: CanvasCaller, projectId: string): Promise<CanvasRow> {
+  const held = () => tx.select().from(canvases).where(canvasOfProject(projectId)).for("no key update");
+  const [found] = await held();
+  if (found) return found;
+  await judge(tx, caller, projectId, "update");
+  await tx.insert(canvases).values({ id: generateId(), workspaceId: tx.workspaceId, projectId, createdById: caller.audit.actorUserId }).onConflictDoNothing();
+  const [made] = await held();
+  return made!;
+}
+
+export const changed = (tx: ScopedRepository, { audit }: CanvasCaller, canvas: Pick<CanvasRow, "id" | "projectId">) =>
   appendEvent(tx, { type: "canvas.changed", aggregate: { id: canvas.projectId, seq: 0 }, actor: eventActorOf(audit), payload: { projectId: canvas.projectId, canvasId: canvas.id } });
 
 const unique = (ids: ReadonlyArray<string | null | undefined>) => [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
@@ -197,6 +212,7 @@ async function lockTargets(tx: ScopedRepository, { actor }: CanvasCaller, projec
     const ref = item.ref;
     switch (item.kind) {
       case "note":
+      case "section":
         return none;
       case "deliverable": {
         const version = ref!.versionId === undefined || cuts.some((cut) => cut.id === ref!.versionId && cut.deliverableId === ref!.id);
@@ -237,15 +253,7 @@ export const canvasCommands = {
   addItems: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, items: readonly NewCanvasItem[], complete: (tx: ScopedRepository, rows: CanvasItemRow[]) => Promise<void>): Promise<CanvasItemRow[]> =>
     repo.transaction(async (tx) => {
       if ((await lockProjectsOf(tx, { projectId })).length === 0) throw canvasGone();
-      const { canvas, columns } = await lockTargets(tx, caller, projectId, items, async () => {
-        const held = () => tx.select().from(canvases).where(canvasOfProject(projectId)).for("no key update");
-        const [found] = await held();
-        if (found) return found;
-        await judge(tx, caller, projectId, "update");
-        await tx.insert(canvases).values({ id: generateId(), workspaceId: tx.workspaceId, projectId, createdById: caller.audit.actorUserId }).onConflictDoNothing();
-        const [made] = await held();
-        return made!;
-      });
+      const { canvas, columns } = await lockTargets(tx, caller, projectId, items, () => holdOrMakeCanvas(tx, caller, projectId));
       const [held] = await tx.select({ total: count() }).from(canvasItems).where(eq(canvasItems.canvasId, canvas.id));
       if (held!.total + items.length > CANVAS_ITEM_LIMIT) throw canvasFull();
       const [top] = await tx.select({ stackKey: canvasItems.stackKey }).from(canvasItems).where(eq(canvasItems.canvasId, canvas.id)).orderBy(desc(canvasItems.stackKey)).limit(1);
@@ -253,7 +261,7 @@ export const canvasCommands = {
       const rows = await tx
         .insert(canvasItems)
         .values(
-          items.map(({ kind, x, y, width, height, noteText, tone }, at) => ({
+          items.map(({ kind, x, y, width, height, noteText, title, tone }, at) => ({
             ...columns[at]!,
             id: generateId(),
             workspaceId: tx.workspaceId,
@@ -266,6 +274,7 @@ export const canvasCommands = {
             height,
             stackKey: keys[at]!,
             noteText: noteText ?? null,
+            title: title ?? null,
             tone: tone ?? ("neutral" as const),
             createdById: caller.audit.actorUserId,
           })),
@@ -291,6 +300,11 @@ export const canvasCommands = {
       if (moving.some((item) => item.noteText !== undefined && byId.get(item.id)!.kind !== "note")) {
         throw new ApiHttpError(422, "NOT_A_NOTE", "Only a note has text.");
       }
+      for (const item of moving) {
+        const section = byId.get(item.id)!.kind === "section";
+        if (item.title !== undefined && !section) throw new ApiHttpError(422, "NOT_A_SECTION", "Only a section has a title.");
+        if (!section && Math.max(item.width ?? 0, item.height ?? 0) > CANVAS_SIZE_MAX) throw new ApiHttpError(422, "CARD_TOO_LARGE", `A card is at most ${CANVAS_SIZE_MAX} across.`);
+      }
 
       const stackKeys = new Map<string, string>();
       if (moving.some((item) => item.before !== undefined)) {
@@ -310,7 +324,7 @@ export const canvasCommands = {
       const updated = new Map<string, CanvasItemRow>();
       if (moving.length > 0) {
         const set: Record<string, unknown> = { rowVersion: oneMore(canvasItems.rowVersion), updatedAt: new Date() };
-        for (const field of ["x", "y", "width", "height", "noteText", "tone"] as const) {
+        for (const field of ["x", "y", "width", "height", "noteText", "title", "tone"] as const) {
           const values = moving.filter((item) => item[field] !== undefined).map((item) => [item.id, item[field]!] as const);
           if (values.length > 0) set[field] = valuePerRow(canvasItems.id, canvasItems[field], values);
         }
@@ -338,7 +352,7 @@ export const canvasCommands = {
       return { canvasId: canvas.id, removed: gone };
     }),
 
-  addEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, { fromItemId, toItemId, label, style }: AddCanvasEdgeInput): Promise<CanvasEdgeRow> =>
+  addEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, { fromItemId, toItemId, label, style, tone }: AddCanvasEdgeInput): Promise<CanvasEdgeRow> =>
     repo.transaction(async (tx) => {
       const canvas = await lockCanvas(tx, caller, projectId, "update", "no key update");
       const [held] = await tx.select({ total: count() }).from(canvasEdges).where(eq(canvasEdges.canvasId, canvas.id));
@@ -352,20 +366,20 @@ export const canvasCommands = {
       if (ends.length !== 2) throw cardGone();
       const [edge] = await tx
         .insert(canvasEdges)
-        .values({ id: generateId(), workspaceId: tx.workspaceId, canvasId: canvas.id, fromItemId, toItemId, label: label || null, ...(style ? { style } : {}) })
+        .values({ id: generateId(), workspaceId: tx.workspaceId, canvasId: canvas.id, fromItemId, toItemId, label: label || null, ...(style ? { style } : {}), ...(tone ? { tone } : {}) })
         .returning();
       await changed(tx, caller, canvas);
       return edge!;
     }),
 
-  updateEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, edgeId: string, { expectedRowVersion, label, style }: UpdateCanvasEdgeInput): Promise<CanvasEdgeRow> =>
+  updateEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, edgeId: string, { expectedRowVersion, label, style, tone }: UpdateCanvasEdgeInput): Promise<CanvasEdgeRow> =>
     repo.transaction(async (tx) => {
       const canvas = await lockCanvas(tx, caller, projectId, "update", "share");
       const edge = await edgeOf(tx, canvas.id, edgeId);
       assertFresh("canvas_edge", edge, expectedRowVersion, (current) => current);
       const [updated] = await tx
         .update(canvasEdges)
-        .set({ ...(label === undefined ? {} : { label: label || null }), ...(style ? { style } : {}), rowVersion: oneMore(canvasEdges.rowVersion) })
+        .set({ ...(label === undefined ? {} : { label: label || null }), ...(style ? { style } : {}), ...(tone ? { tone } : {}), rowVersion: oneMore(canvasEdges.rowVersion) })
         .where(eq(canvasEdges.id, edgeId))
         .returning();
       await changed(tx, caller, canvas);
@@ -384,7 +398,7 @@ export const canvasCommands = {
     }),
 
   /** Keeps only what a client can see now, with the arrows that still have both ends. */
-  publish: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, tellClient: boolean, complete: (tx: ScopedRepository, row: PublicationRow) => Promise<void>): Promise<PublicationRow> =>
+  publish: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, { tellClient, includeAnnotations }: { tellClient: boolean; includeAnnotations: boolean }, complete: (tx: ScopedRepository, row: PublicationRow) => Promise<void>): Promise<PublicationRow> =>
     repo.transaction(async (tx) => {
       if ((await lockProjectsOf(tx, { projectId })).length === 0) throw canvasGone();
       const [found] = await tx.select({ id: canvases.id }).from(canvases).where(canvasOfProject(projectId));
@@ -404,7 +418,7 @@ export const canvasCommands = {
       const cards = await boardCards(tx, canvas.id);
       // What the cards might show, held in the lock order; then asked again as it is now.
       await lockShown(tx, (await shownOutside(tx, projectId, cards)).filter((shown) => shown !== null));
-      const { items, edges } = await publishable(tx, projectId, canvas.id, cards);
+      const { items, edges, annotations } = await publishable(tx, projectId, canvas.id, cards);
       if (items.length === 0) throw nothingVisible();
 
       const id = generateId();
@@ -413,7 +427,12 @@ export const canvasCommands = {
         .values({ id, workspaceId: tx.workspaceId, projectId, canvasId: canvas.id, number: (last?.number ?? 0) + 1, publishedById: caller.audit.actorUserId })
         .returning();
       await tx.insert(canvasPublicationItems).values(items.map(({ shown, ...place }) => ({ ...shown.refs, ...place, kind: shown.kind, workspaceId: tx.workspaceId, publicationId: id })));
-      if (edges.length > 0) await tx.insert(canvasPublicationEdges).values(edges.map((edge) => ({ ...edge, workspaceId: tx.workspaceId, publicationId: id })));
+      if (edges.length > 0) await tx.insert(canvasPublicationEdges).values(edges.map(({ fromOrdinal, toOrdinal, style }) => ({ fromOrdinal, toOrdinal, style, workspaceId: tx.workspaceId, publicationId: id })));
+      // In parts, so that a full board stays within what one statement may bind.
+      const layer = includeAnnotations ? annotations.rows : [];
+      for (let from = 0; from < layer.length; from += 1000) {
+        await tx.insert(canvasPublicationShapes).values(layer.slice(from, from + 1000).map((row) => ({ ...row, workspaceId: tx.workspaceId, publicationId: id })));
+      }
       await tx.update(canvases).set({ currentPublicationId: id, rowVersion: oneMore(canvases.rowVersion), updatedAt: new Date() }).where(eq(canvases.id, canvas.id));
       await writeAuditLog(tx, { ...caller.audit, workspaceId: tx.workspaceId, action: "canvas.published", targetType: "project", targetId: projectId, metadata: { publicationId: id, number: publication!.number, items: items.length } });
       await appendEvent(tx, { type: "canvas.published", aggregate: { id: projectId, seq: publication!.number }, actor: eventActorOf(caller.audit), payload: { projectId, canvasId: canvas.id, publicationId: id, number: publication!.number, ...(tellClient ? { tellClient } : {}) } });
@@ -477,19 +496,39 @@ async function lockShown(tx: ScopedRepository, shown: readonly Shown[]): Promise
 }
 
 /** What would be published now: the cards a client can see, moved so that the first is at the origin. */
-export async function publishable(repo: ScopedRepository, projectId: string, canvasId: string, cards: readonly CanvasItemRow[]) {
+export async function publishable(repo: ScopedRepository, projectId: string, canvasId: string, board: readonly CanvasItemRow[]) {
+  // A section is part of the annotation layer, not a card: it is neither shown here nor counted as hidden.
+  const sections = board.filter((item) => item.kind === "section");
+  const cards = board.filter((item) => item.kind !== "section");
   const shown = await shownOutside(repo, projectId, cards);
   const kept = cards.flatMap((card, at) => (shown[at] ? [{ card, shown: shown[at] }] : []));
   const left = Math.min(...kept.map(({ card }) => card.x));
   const top = Math.min(...kept.map(({ card }) => card.y));
   const items = kept.map(({ card, shown }, ordinal) => ({ ordinal, x: card.x - left, y: card.y - top, width: card.width, height: card.height, shown }));
   const ordinalOf = new Map(kept.map(({ card }, ordinal) => [card.id, ordinal]));
-  const drawn = kept.length === 0 ? [] : await repo.select().from(canvasEdges).where(eq(canvasEdges.canvasId, canvasId)).orderBy(asc(textId(canvasEdges.id)));
-  const edges = new Map(
-    drawn.flatMap((edge) => {
-      const [fromOrdinal, toOrdinal] = [ordinalOf.get(edge.fromItemId), ordinalOf.get(edge.toItemId)];
-      return fromOrdinal === undefined || toOrdinal === undefined ? [] : [[`${fromOrdinal}:${toOrdinal}`, { fromOrdinal, toOrdinal, style: edge.style }] as const];
-    }),
-  );
-  return { items, edges: [...edges.values()], hidden: cards.length - kept.length };
+  // Oldest first, as the board draws them, so that of two arrows one way the one on top is kept.
+  const drawn = kept.length === 0 ? [] : await repo.select().from(canvasEdges).where(eq(canvasEdges.canvasId, canvasId)).orderBy(asc(canvasEdges.createdAt), asc(textId(canvasEdges.id)));
+  const edges = new Map<string, { fromOrdinal: number; toOrdinal: number; style: CanvasEdgeRow["style"]; label: string | null; tone: CanvasEdgeRow["tone"] }>();
+  /** Words or a colour of an arrow that a newer one covers. */
+  let covered = 0;
+  for (const { fromItemId, toItemId, style, label, tone } of drawn) {
+    const [fromOrdinal, toOrdinal] = [ordinalOf.get(fromItemId), ordinalOf.get(toItemId)];
+    if (fromOrdinal === undefined || toOrdinal === undefined) continue;
+    const under = edges.get(`${fromOrdinal}:${toOrdinal}`);
+    if (under && (under.label !== null || under.tone !== "neutral")) covered += 1;
+    edges.set(`${fromOrdinal}:${toOrdinal}`, { fromOrdinal, toOrdinal, style, label, tone });
+  }
+  const shapes =
+    kept.length === 0
+      ? []
+      : await repo
+          .select()
+          .from(canvasShapes)
+          .where(and(eq(canvasShapes.canvasId, canvasId), isNull(canvasShapes.deletedAt)))
+          .orderBy(asc(canvasShapes.z), asc(textId(canvasShapes.id)));
+  const annotations =
+    kept.length === 0
+      ? { rows: [], leftOut: 0 }
+      : annotationsOf({ kept: kept.map(({ card }) => card), dropped: cards.filter((card) => !ordinalOf.has(card.id)), origin: { left, top }, sections, edges: [...edges.values()], shapes });
+  return { items, edges: [...edges.values()], hidden: cards.length - kept.length, annotations: { rows: annotations.rows, leftOut: annotations.leftOut + covered } };
 }

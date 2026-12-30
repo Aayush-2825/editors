@@ -574,7 +574,7 @@ describe("apps/api Phase 3 integration tests (Upload Quota, HLS Rewriter, Visibi
       timestampMs: 500,
       frameNumber: 12,
       aspectRatio: "16:9",
-      elements: [{ id: "el-int", type: "rectangle", x: 0.1, y: 0.1 }],
+      elements: [{ kind: "rect", color: "ink", width: "thin", x: 0.1, y: 0.1, w: 0.2, h: 0.2 }],
     });
 
     // 1. client_reviewer cannot create or list share links

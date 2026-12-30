@@ -16,7 +16,7 @@ function randomFrom(seed: number) {
 }
 
 const PICTURED = ["deliverable", "project_file", "storyboard_frame"] as const;
-const PLAIN = ["script_block", "note", "task", "deliverable", "script", "comment"] as const;
+const PLAIN = ["script_block", "note", "task", "deliverable", "script", "comment", "section"] as const;
 const CELL = { width: 320, height: 280 };
 
 const VIEWS: Record<CanvasKind, (n: number) => Omit<CanvasItemView, "posterUrl">> = {
@@ -29,6 +29,7 @@ const VIEWS: Record<CanvasKind, (n: number) => Omit<CanvasItemView, "posterUrl">
   }),
   project_file: (n) => ({ title: `A${String(n).padStart(4, "0")}_interview.mov`, state: { status: "neutral", label: "Ready" }, durationMs: 90_000 + n * 1_300, playable: true }),
   script: (n) => ({ title: `Launch script, draft ${n}`, state: null, playable: false }),
+  section: (n) => ({ title: `Act ${n}`, state: null, playable: false }),
   comment: (n) => ({ title: `Reviewer ${n}`, state: null, text: "Hold the last shot a beat longer.", playable: false }),
   storyboard_frame: (n) => ({ title: `Frame ${n}: wide, the door opens`, state: null, playable: false }),
   script_block: (n) => ({

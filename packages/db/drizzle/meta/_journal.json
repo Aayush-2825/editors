@@ -239,6 +239,13 @@
       "when": 1798551422378,
       "tag": "0033_billing_automation",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798638825118,
+      "tag": "0034_ov_api_canvas_creative",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,7 @@ export * from "./canvas-limits.js";
 export * from "./storyboard-limits.js";
 export * from "./storyboards.js";
 export * from "./canvas.js";
+export * from "./drawing.js";
 export * from "./roles.js";
 export * from "./statuses.js";
 export * from "./tenants.js";

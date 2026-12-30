@@ -45,6 +45,11 @@ import {
   videoListQuerySchema,
   commentPageQuerySchema,
   type FolderCounts,
+  FRAME_DRAWING_BYTES,
+  frameDrawingSchema,
+  jsonbTextBytes,
+  timestampMsForFrame,
+  type DrawingShape,
 } from "@repo/shared";
 import {
   getQuantizedPresignTtl,
@@ -116,6 +121,26 @@ const permOf = <K extends ResourceKind>(
   ref: ResourceRef & { readonly kind: K },
   rowVersion?: number,
 ) => toPerm(authz.allowedActions(policy, ref), rowVersion);
+
+/** The drawing a team member's comment carries: judged here, as the body schema leaves it unread. */
+function drawnOn({ annotation, frame, parentId }: { annotation?: unknown; frame?: number | null; parentId?: string | null }): DrawingShape[] | null {
+  if (annotation === undefined) return null;
+  const parsed = frameDrawingSchema.safeParse(annotation);
+  if (!parsed.success) throw new ApiHttpError(400, "VALIDATION_ERROR", "Request validation failed.");
+  if (typeof frame !== "number" || parentId) throw new ApiHttpError(422, "ANNOTATION_NEEDS_FRAME", "A drawing is made on a frame, by the first comment of a thread.");
+  if (jsonbTextBytes(parsed.data) > FRAME_DRAWING_BYTES) throw new ApiHttpError(422, "ANNOTATION_TOO_LARGE", "That drawing is too large.");
+  return parsed.data;
+}
+
+/** The shape of the picture drawn on, 16:9 until the file is probed, and the frame's time in it. */
+function pictureOf({ width, height, fpsNum, fpsDen }: { width: number | null; height: number | null; fpsNum: number | null; fpsDen: number | null }, frame: number) {
+  const common = (a: number, b: number): number => (b === 0 ? a : common(b, a % b));
+  const unit = width && height ? common(width, height) : 0;
+  return {
+    aspectRatio: width && height ? `${width / unit}:${height / unit}` : "16:9",
+    timestampMs: fpsNum && fpsDen ? timestampMsForFrame(frame, { num: fpsNum, den: fpsDen }) : 0,
+  };
+}
 
 export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod {
   /** A live version and its deliverable; call only after `authorize` allowed it. */
@@ -497,11 +522,15 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           uploadedBy: uploaders.get(v.id) ?? null,
         });
 
-        const annotations = await repo
-          .select()
-          .from(videoAnnotations)
-          .where(eq(videoAnnotations.versionId, row.version.id))
-          .orderBy(asc(videoAnnotations.timestampMs));
+        // A drawing goes with its comment: deleted with it, though the row stays. Without a comment there is nobody to say who may read it.
+        const annotations = (
+          await repo
+            .select({ annotation: videoAnnotations })
+            .from(videoAnnotations)
+            .innerJoin(comments, eq(comments.id, videoAnnotations.commentId))
+            .where(and(eq(videoAnnotations.versionId, row.version.id), isNull(comments.deletedAt)))
+            .orderBy(asc(videoAnnotations.timestampMs))
+        ).map((drawn) => drawn.annotation);
 
         const posterUrl =
           derivedKeyOrNull(row.version.posterKey, authz.repo.workspaceId) && deps.storage
@@ -757,10 +786,11 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         const { repo, actor } = authz;
         const ref = { kind: "version", id: request.params.versionId } as const;
         const policy = await authz.authorize(ref, "comment");
-        refuseAnnotation(request.body);
+        if (actor.kind !== "member") refuseAnnotation(request.body);
+        const elements = drawnOn(request.body);
         const row = await versionRow(repo, ref.id);
         const userId = actorUserId(actor)!;
-        const { comment, mentions } = await createComment(repo, {
+        const { comment, mentions, annotation } = await createComment(repo, {
           subject: { kind: "version", id: ref.id, durationFrames: row.version.durationFrames },
           author:
             actor.kind === "client"
@@ -775,6 +805,7 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
           parentId: request.body.parentId,
           requestedAudience: request.body.visibility,
           mentions: mentionsBy(authz, request.body.mentions),
+          ...(elements ? { drawing: { elements, ...pictureOf(row.version, request.body.frame!) } } : {}),
         });
         const commentId = comment.id;
         if (actor.kind === "client") {
@@ -790,7 +821,10 @@ export function createVideoRoutes(deps: VideoRoutesDeps): FastifyPluginAsyncZod 
         }
         return reply
           .status(201)
-          .send({ comment: withMentions(toCommentWire(comment, row.version), mentions), annotation: null });
+          .send({
+            comment: withMentions(toCommentWire(comment, row.version), mentions),
+            annotation: annotation && { id: annotation.id, frame: annotation.frameNumber, aspectRatio: annotation.aspectRatio, elements: annotation.elements },
+          });
       },
     );
 

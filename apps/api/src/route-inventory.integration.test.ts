@@ -22,7 +22,7 @@ import {
   workspaces,
 } from "@repo/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { ACCESS_A, asOwnerA, BOARD_A, BOARD_VERSION_A, CARD_A, EDGE_A, EXPORT_A, PUBLICATION_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
+import { ACCESS_A, asOwnerA, BOARD_A, BOARD_VERSION_A, CARD_A, EDGE_A, EXPORT_A, PUBLICATION_A, SHAPE_A, CONTAINER_A, FILE_A, FRAME_A, IMAGE_A, RAW_FOLDER_A, handle, routes, ownerPool, seedFrameImages, snapshot, startHarnessWith, stopHarness, UPLOAD_A } from "../test/fixtures.js";
 import type { DomainConfig } from "./lib/domain.js";
 import { requireRequestAuthz } from "./middleware/authz.js";
 
@@ -530,6 +530,11 @@ const TENANT: Record<string, { url: string; payload?: object }> = {
   [`POST ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { items: [{ kind: "note", noteText: "New", x: 0, y: 0, width: 100, height: 100 }] } },
   [`PATCH ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { items: [{ id: CARD_A, expectedRowVersion: 0, x: 9 }] } },
   [`DELETE ${WORKSPACE}/projects/:projectId/canvas/items`]: { url: `/projects/project-a/canvas/items`, payload: { ids: [CARD_A] } },
+  [`GET ${WORKSPACE}/projects/:projectId/canvas/shapes`]: { url: `/projects/project-a/canvas/shapes` },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/shapes`]: { url: `/projects/project-a/canvas/shapes`, payload: { shapes: [{ kind: "line", color: "ink", width: "thin", from: [0, 0], to: [1, 1] }] } },
+  [`PATCH ${WORKSPACE}/projects/:projectId/canvas/shapes`]: { url: `/projects/project-a/canvas/shapes`, payload: { shapes: [{ id: SHAPE_A, expectedRowVersion: 0, z: 1 }] } },
+  [`DELETE ${WORKSPACE}/projects/:projectId/canvas/shapes`]: { url: `/projects/project-a/canvas/shapes`, payload: { shapes: [{ id: SHAPE_A, expectedRowVersion: 0 }] } },
+  [`POST ${WORKSPACE}/projects/:projectId/canvas/shapes/restore`]: { url: `/projects/project-a/canvas/shapes/restore`, payload: { shapes: [{ id: SHAPE_A, expectedRowVersion: 0 }] } },
   [`POST ${WORKSPACE}/projects/:projectId/canvas/edges`]: { url: `/projects/project-a/canvas/edges`, payload: { fromItemId: CARD_A, toItemId: "00000000-0000-4000-8000-0000000000c9" } },
   [`PATCH ${WORKSPACE}/projects/:projectId/canvas/edges/:edgeId`]: { url: `/projects/project-a/canvas/edges/${EDGE_A}`, payload: { expectedRowVersion: 0, label: "x" } },
   [`DELETE ${WORKSPACE}/projects/:projectId/canvas/edges/:edgeId`]: { url: `/projects/project-a/canvas/edges/${EDGE_A}?expectedRowVersion=0` },

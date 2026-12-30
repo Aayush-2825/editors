@@ -798,3 +798,55 @@ describe("publishing", () => {
     expect(await tabs("pm")).toContain("canvas");
   });
 });
+
+describe("sections and arrow tones", () => {
+  const section = (over: object = {}) => ({ kind: "section", title: "Act one", x: 0, y: 0, width: 8000, height: 5000, ...over });
+  const post = (item: object) => as("pm", "POST", `${at}/canvas/items`, { items: [item] });
+  const change = (id: string, over: object, expectedRowVersion = 0) => as("editor", "PATCH", `${at}/canvas/items`, { items: [{ id, expectedRowVersion, ...over }] });
+
+  it("adds a section with its title, larger than a card may be", async () => {
+    await clear();
+    const [made] = ok(await post(section({ tone: "two" })), 201).items;
+    expect(made).toMatchObject({ kind: "section", title: "Act one", tone: "two", ref: null, width: 8000 });
+    expect(made).not.toHaveProperty("noteText");
+    expect((await read()).items[0]).not.toHaveProperty("noteText");
+    for (const bad of [section({ title: undefined }), section({ title: "  " }), section({ title: "x".repeat(121) }), section({ noteText: "no" }), section({ ref: { id: randomUUID() } }), section({ width: 20_001 }), { ...note(), ...box, title: "no" }, { ...note(), ...box, width: 4001 }]) {
+      expect((await post(bad)).statusCode, JSON.stringify(bad).slice(0, 90)).toBe(400);
+    }
+  });
+
+  it("changes a section's title and size, and refuses either on the wrong kind", async () => {
+    await clear();
+    const [s] = ok(await post(section()), 201).items;
+    const [card] = await added([note()]);
+    expect(ok(await change(s.id, { title: "Act two", width: 20_000 })).items[0].item).toMatchObject({ title: "Act two", width: 20_000 });
+    expect(outcome(await change(card!.id, { title: "no" }))).toEqual([422, "NOT_A_SECTION"]);
+    expect(outcome(await change(card!.id, { width: 4001 }))).toEqual([422, "CARD_TOO_LARGE"]);
+    expect(outcome(await change(s.id, { noteText: "no" }, 1))).toEqual([422, "NOT_A_NOTE"]);
+  });
+
+  it("gives an arrow a tone, and says nothing of a neutral one", async () => {
+    await clear();
+    const [a, b] = await added([note("a"), note("b")]);
+    const made = await arrow(a!.id, b!.id);
+    expect(made).not.toHaveProperty("tone");
+    const toned = ok(await as("pm", "PATCH", `${at}/canvas/edges/${made.id}`, { expectedRowVersion: 0, tone: "three" })).edge;
+    expect(toned).toMatchObject({ tone: "three", label: "because" });
+    expect((await read()).edges[0]).toMatchObject({ tone: "three" });
+    const back = ok(await as("pm", "PATCH", `${at}/canvas/edges/${made.id}`, { expectedRowVersion: 1, tone: "neutral" })).edge;
+    expect(back).not.toHaveProperty("tone");
+    expect(ok(await as("pm", "POST", `${at}/canvas/edges`, { fromItemId: b!.id, toItemId: a!.id, tone: "one" }), 201).edge).toMatchObject({ tone: "one" });
+  });
+
+  it("leaves sections and their arrows out of a publication, and counts none of them as hidden", async () => {
+    await clear();
+    const { shown } = await videos();
+    const [s] = ok(await post(section({ x: -500, y: -500, title: "MARKER section" })), 201).items;
+    const [card] = await added([videoCard(shown)]);
+    await arrow(s.id, card!.id, "MARKER arrow");
+    const preview = ok(await as("pm", "GET", `${at}/canvas/publications/preview`));
+    expect(preview).toMatchObject({ items: [{ x: 0, y: 0 }], edges: [], hidden: 0 });
+    await published();
+    expect((await portal()).body).not.toContain("MARKER");
+  });
+});

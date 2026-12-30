@@ -50,6 +50,22 @@ const notes = (...texts: string[]) => ({ items: texts.map((noteText) => ({ kind:
 /** What was said since this was last asked. */
 const said = () => sent.splice(0);
 
+describe("a change to the drawings", () => {
+  it("is said by id, the removed apart, and not at all when nothing changed", async () => {
+    const answer = await call("POST", "/shapes", { shapes: [{ kind: "line", color: "ink", width: "thin", from: [0, 0], to: [1, 1] }] });
+    const [{ id }] = (answer.json() as { shapes: [{ id: string }] }).shapes;
+    const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, "project-a"));
+    const about = { workspaceId: "a", projectId: "project-a", canvasId: canvas!.id, itemIds: [], removedIds: [] };
+    expect(said()).toEqual([{ ...about, shapeIds: [id], removedShapeIds: [] }]);
+    await call("PATCH", "/shapes", { shapes: [{ id, expectedRowVersion: 9, z: 1 }] });
+    expect(said()).toEqual([]);
+    await call("DELETE", "/shapes", { shapes: [{ id, expectedRowVersion: 0 }] });
+    expect(said()).toEqual([{ ...about, shapeIds: [], removedShapeIds: [id] }]);
+    await call("POST", "/shapes/restore", { shapes: [{ id, expectedRowVersion: 1 }] });
+    expect(said()).toEqual([{ ...about, shapeIds: [id], removedShapeIds: [] }]);
+  });
+});
+
 describe("a change to a board", () => {
   it("is said once it is done, by id and with nothing a card holds", async () => {
     const key = randomUUID();
@@ -59,7 +75,7 @@ describe("a change to a board", () => {
     const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, "project-a"));
     const about = { workspaceId: "a", projectId: "project-a", canvasId: canvas!.id };
     const added = said();
-    expect(added).toEqual([{ ...about, itemIds: [a, b], removedIds: [] }]);
+    expect(added).toEqual([{ ...about, itemIds: [a, b], removedIds: [], shapeIds: [], removedShapeIds: [] }]);
     expect(canvasChangeMessageSchema.parse(added[0])).toEqual(added[0]);
     // The same request again changes nothing.
     expect((await call("POST", "/items", notes("secret one", "secret two"), key)).statusCode).toBe(201);
@@ -67,12 +83,12 @@ describe("a change to a board", () => {
 
     // A card that was stale or gone did not change.
     await call("PATCH", "/items", { items: [{ id: a, expectedRowVersion: 0, x: 5 }, { id: b, expectedRowVersion: 9, x: 5 }, { id: randomUUID(), expectedRowVersion: 0, x: 5 }] });
-    expect(said()).toEqual([{ ...about, itemIds: [a], removedIds: [] }]);
+    expect(said()).toEqual([{ ...about, itemIds: [a], removedIds: [], shapeIds: [], removedShapeIds: [] }]);
     await call("PATCH", "/items", { items: [{ id: b, expectedRowVersion: 9, x: 5 }] });
     expect(said()).toEqual([]);
 
     // Arrows are read with the board, so a change to one names no card.
-    const arrows = { ...about, itemIds: [], removedIds: [] };
+    const arrows = { ...about, itemIds: [], removedIds: [], shapeIds: [], removedShapeIds: [] };
     const drawn = (await call("POST", "/edges", { fromItemId: a, toItemId: b })).json() as { edge: { id: string } };
     expect(said()).toEqual([arrows]);
     await call("PATCH", `/edges/${drawn.edge.id}`, { expectedRowVersion: 0, label: "secret label" });
@@ -84,7 +100,7 @@ describe("a change to a board", () => {
     expect(said()).toEqual([arrows]);
 
     await call("DELETE", "/items", { ids: [a, randomUUID()] });
-    expect(said()).toEqual([{ ...about, itemIds: [], removedIds: [a] }]);
+    expect(said()).toEqual([{ ...about, itemIds: [], removedIds: [a], shapeIds: [], removedShapeIds: [] }]);
     await call("DELETE", "/items", { ids: [a] });
     expect(said()).toEqual([]);
   });

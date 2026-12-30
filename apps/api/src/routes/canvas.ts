@@ -11,6 +11,7 @@ import {
   canvasEdges,
   canvases,
   canvasPublications,
+  canvasShapes,
   comments,
   eq,
   isNull,
@@ -23,6 +24,10 @@ import {
 import {
   addCanvasEdgeSchema,
   addCanvasItemsSchema,
+  addCanvasShapesSchema,
+  listCanvasShapesQuerySchema,
+  pickCanvasShapesSchema,
+  updateCanvasShapesSchema,
   canvasRowVersionQuerySchema,
   createCanvasCommentSchema,
   createCanvasPublicationCommentSchema,
@@ -41,6 +46,8 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { assertCanvasAllowed, boardCards, canvasCommands, canvasGone, cardChanged, publicationGone, publishable, type CanvasCaller, type CanvasEdgeRow, type CanvasItemRow } from "../commands/canvas.js";
+import { annotationWire } from "../lib/canvas-annotations.js";
+import { canvasShapeCommands, toShapeWire, type ShapeResult } from "../commands/canvas-shapes.js";
 import { createComment } from "../commands/comments.js";
 import { countedAmong, currentPublication, readPublication, shownOfPublication } from "../lib/canvas-external.js";
 import type { DomainConfig } from "../lib/domain.js";
@@ -63,12 +70,12 @@ const publicationParams = z.object({ publicationId: z.string().min(1) });
 const withdrawParams = projectParams.extend({ publicationId: z.string().min(1) });
 
 export function toItemWire(row: CanvasItemRow): CanvasItemWire {
-  const { id, kind, x, y, width, height, stackKey, tone, rowVersion, noteText } = row;
+  const { id, kind, x, y, width, height, stackKey, tone, rowVersion, noteText, title } = row;
   const target = row.deliverableId ?? row.projectFileId ?? row.storyboardFrameId ?? row.scriptId ?? row.taskId ?? row.commentId;
   const ref = target === null ? null : { id: target, ...(row.versionId ? { versionId: row.versionId } : {}), ...(row.scriptBlockId ? { blockId: row.scriptBlockId } : {}) };
-  return { id, kind, x, y, width, height, stackKey, ref, ...(noteText === null ? {} : { noteText }), tone, rowVersion };
+  return { id, kind, x, y, width, height, stackKey, ref, ...(noteText === null ? {} : { noteText }), ...(title === null ? {} : { title }), tone, rowVersion };
 }
-const toEdgeWire = ({ id, fromItemId, toItemId, label, style, rowVersion }: CanvasEdgeRow): CanvasEdgeWire => ({ id, from: fromItemId, to: toItemId, label, style, rowVersion });
+const toEdgeWire = ({ id, fromItemId, toItemId, label, style, tone, rowVersion }: CanvasEdgeRow): CanvasEdgeWire => ({ id, from: fromItemId, to: toItemId, label, style, ...(tone === "neutral" ? {} : { tone }), rowVersion });
 
 const pathOf = (url: string | null) => url && new URL(url).pathname;
 
@@ -148,9 +155,18 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
     });
 
     /** The change is made whatever comes of this; a watcher who misses it reads the board again. */
-    const announce = (request: FastifyRequest, repo: ScopedRepository, projectId: string, canvasId: string, itemIds: string[] = [], removedIds: string[] = []) => {
+    const announce = (
+      request: FastifyRequest,
+      repo: ScopedRepository,
+      projectId: string,
+      canvasId: string,
+      itemIds: string[] = [],
+      removedIds: string[] = [],
+      shapeIds: string[] = [],
+      removedShapeIds: string[] = [],
+    ) => {
       void Promise.resolve()
-        .then(() => deps.publishChange?.({ workspaceId: repo.workspaceId, projectId, canvasId, itemIds, removedIds }))
+        .then(() => deps.publishChange?.({ workspaceId: repo.workspaceId, projectId, canvasId, itemIds, removedIds, shapeIds, removedShapeIds }))
         .catch((err: unknown) => request.log.warn({ err }, "Could not tell a board's watchers of a change"));
     };
 
@@ -211,6 +227,59 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       return { removed };
     });
 
+    const written = (results: readonly ShapeResult[]) => results.flatMap((result) => (result.status === "ok" ? [result.shape.id] : []));
+    const resultWire = (results: readonly ShapeResult[]) => ({ shapes: results.map((result) => (result.status === "gone" ? result : { ...result, shape: toShapeWire(result.shape) })) });
+
+    // Drawings are apart from the board's answer, which does not change for them.
+    app.get("/api/v1/workspace/projects/:projectId/canvas/shapes", { schema: { params: projectParams, querystring: listCanvasShapesQuerySchema } }, async (request) => {
+      const { projectId } = request.params;
+      const { repo } = await forCanvas(request, projectId, "view");
+      const canvas = await canvasRow(repo, projectId);
+      if (!canvas) return { shapes: [], nextCursor: null };
+      const { cursor, limit } = request.query;
+      const keys = keyset({ list: "canvas-shapes", filters: { canvasId: canvas.id }, sortBy: canvasShapes.createdAt, id: canvasShapes.id, direction: "asc", cursor, limit });
+      const rows = await repo
+        .select({ shape: canvasShapes, cursorKey: keys.key })
+        .from(canvasShapes)
+        .where(and(eq(canvasShapes.canvasId, canvas.id), isNull(canvasShapes.deletedAt), keys.after))
+        .orderBy(...keys.orderBy)
+        .limit(keys.fetch);
+      const { items, nextCursor } = keys.page(rows, (row) => row.shape.id);
+      return { shapes: items.map((row) => toShapeWire(row.shape)), nextCursor };
+    });
+
+    app.post("/api/v1/workspace/projects/:projectId/canvas/shapes", { schema: { params: projectParams, body: addCanvasShapesSchema } }, async (request, reply) => {
+      const { projectId } = request.params;
+      const { repo, caller } = await forCanvas(request, projectId, "update");
+      const { canvasId, shapes, added } = await canvasShapeCommands.add(repo, caller, projectId, request.body.shapes);
+      if (added.length > 0) announce(request, repo, projectId, canvasId, [], [], added);
+      return reply.status(201).send({ shapes: shapes.map(toShapeWire) });
+    });
+
+    app.patch("/api/v1/workspace/projects/:projectId/canvas/shapes", { schema: { params: projectParams, body: updateCanvasShapesSchema } }, async (request) => {
+      const { projectId } = request.params;
+      const { repo, caller } = await forCanvas(request, projectId, "update");
+      const { canvasId, results } = await canvasShapeCommands.update(repo, caller, projectId, request.body);
+      if (written(results).length > 0) announce(request, repo, projectId, canvasId, [], [], written(results));
+      return resultWire(results);
+    });
+
+    app.delete("/api/v1/workspace/projects/:projectId/canvas/shapes", { schema: { params: projectParams, body: pickCanvasShapesSchema } }, async (request) => {
+      const { projectId } = request.params;
+      const { repo, caller } = await forCanvas(request, projectId, "update");
+      const { canvasId, results } = await canvasShapeCommands.remove(repo, caller, projectId, request.body);
+      if (written(results).length > 0) announce(request, repo, projectId, canvasId, [], [], [], written(results));
+      return resultWire(results);
+    });
+
+    app.post("/api/v1/workspace/projects/:projectId/canvas/shapes/restore", { schema: { params: projectParams, body: pickCanvasShapesSchema } }, async (request) => {
+      const { projectId } = request.params;
+      const { repo, caller } = await forCanvas(request, projectId, "update");
+      const { canvasId, results } = await canvasShapeCommands.restore(repo, caller, projectId, request.body);
+      if (written(results).length > 0) announce(request, repo, projectId, canvasId, [], [], written(results));
+      return resultWire(results);
+    });
+
     app.post("/api/v1/workspace/projects/:projectId/canvas/edges", { schema: { params: projectParams, body: addCanvasEdgeSchema } }, async (request, reply) => {
       const { projectId } = request.params;
       const { repo, caller } = await forCanvas(request, projectId, "update");
@@ -238,12 +307,15 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const { projectId } = request.params;
       const { repo } = await forCanvas(request, projectId, "publish_version");
       const canvas = await canvasRow(repo, projectId);
-      if (!canvas) return { items: [], edges: [], hidden: 0 };
-      const { items, edges, hidden } = await publishable(repo, projectId, canvas.id, await boardCards(repo, canvas.id));
+      if (!canvas) return { items: [], edges: [], hidden: 0, annotations: [], annotationsLeftOut: 0 };
+      const { items, edges, hidden, annotations } = await publishable(repo, projectId, canvas.id, await boardCards(repo, canvas.id));
       return {
         items: await Promise.all(items.map(async ({ shown, ...place }) => ({ ...place, kind: shown.kind, view: await shown.view(deps.storage) }))),
         edges: edges.map(({ fromOrdinal, toOrdinal, style }) => ({ from: fromOrdinal, to: toOrdinal, style })),
         hidden,
+        // Every word that would go out with the layer, as the client would read it.
+        annotations: annotationWire(annotations.rows, new Map(items.map(({ ordinal }) => [ordinal, ordinal]))),
+        annotationsLeftOut: annotations.leftOut,
       };
     });
 
@@ -252,7 +324,7 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const { repo, caller } = await forCanvas(request, projectId, "publish_version");
       const wire = ({ id, number, createdAt }: typeof canvasPublications.$inferSelect) => ({ publication: { id, number, publishedAt: createdAt } });
       return idempotently(repo, request, reply, caller.audit.actorUserId, (complete) =>
-        canvasCommands.publish(repo, caller, projectId, request.body.tellClient === true, (tx, row) => complete(tx, wire(row))).then(wire),
+        canvasCommands.publish(repo, caller, projectId, { tellClient: request.body.tellClient === true, includeAnnotations: request.body.includeAnnotations }, (tx, row) => complete(tx, wire(row))).then(wire),
       );
     });
 

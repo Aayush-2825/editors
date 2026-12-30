@@ -13,6 +13,7 @@ export async function inOrder<A, B>(
       | "canvases"
       | "canvas_edges"
       | "canvas_items"
+      | "canvas_shapes"
       | "comments"
       | "deliverables"
       | "guest_identities"
