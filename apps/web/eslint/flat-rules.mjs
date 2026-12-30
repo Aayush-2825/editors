@@ -26,6 +26,22 @@ const SHADOW = new RegExp(`${START}(?:drop-|inset-)?shadow-[\\w([]`, "g");
 const BARE_SHADOW = /(?:^|[\s:])shadow(?=$|[\s!])/g;
 const CLASS_HELPERS = new Set(["cn", "cva", "clsx"]);
 
+/** Where the places of DESIGN_SYSTEM 12.8 live; `ui` holds the panel and the cards made of it. */
+const PANEL_FOLDERS = [
+  "home",
+  "tasks",
+  "settings",
+  "portal",
+  "review",
+  "canvas",
+  "project-canvas",
+  "storyboards",
+  "production",
+  "ui",
+].map((folder) => `src/components/${folder}/`);
+const PANEL_CLASS = new RegExp(`${START}(?:bg-object|rounded(?:-[trbl]{1,2})?-panel)(?![\\w-])`);
+const BLUR = new RegExp(`${START}backdrop-blur(?![\\w])`);
+
 /** Whether a string is a class list for sure, so that the bare word `shadow` is a class. */
 function inClassList(node) {
   for (let at = node.parent; at; at = at.parent) {
@@ -50,6 +66,9 @@ export const noBoxedLayout = {
       radius: "Large radius. Layout has none; controls and floating layers use rounded-control.",
       shadow: "Shadow. What floats uses layer-floating, a drawer layer-drawer, with a border-control edge or the scrim.",
       stale: "This file has {{found}} boxes and flat-baseline.json allows {{allowed}}. Lower the number, or remove the line at 0.",
+      place: "Tonal panels stand only where DESIGN_SYSTEM 12.8 names them.",
+      nested: "A panel inside a panel: containers are one level deep (DESIGN_SYSTEM 12.8).",
+      blur: "Backdrop blur. A panel is a flat tone and a hairline (DESIGN_SYSTEM 12.8).",
     },
   },
   create(context) {
@@ -57,11 +76,18 @@ export const noBoxedLayout = {
     const baseline = context.options[0]?.baseline ?? {};
     const allowed = Object.hasOwn(baseline, file) ? baseline[file] : 0;
     const found = [];
+    const mayPanel = PANEL_FOLDERS.some((folder) => file.startsWith(folder));
+    // These have no baseline: no file had them.
+    const panelRules = (node, value) => {
+      if (BLUR.test(value)) context.report({ node, messageId: "blur" });
+      if (!mayPanel && PANEL_CLASS.test(value)) context.report({ node, messageId: "place" });
+    };
 
     const component = (node, name) => {
       if (BOXES.has(name)) found.push({ node, messageId: "component", data: { name } });
     };
     const text = (node, value) => {
+      panelRules(node, value);
       const add = (pattern, messageId) => value.match(pattern)?.forEach(() => found.push({ node, messageId }));
       add(RADIUS, "radius");
       add(SHADOW, "shadow");
@@ -69,7 +95,20 @@ export const noBoxedLayout = {
     };
 
     return {
-      ImportSpecifier: (node) => component(node, node.imported.name ?? node.imported.value),
+      ImportSpecifier(node) {
+        const name = node.imported.name ?? node.imported.value;
+        if (name === "TonalPanel" && !mayPanel) context.report({ node, messageId: "place" });
+        component(node, name);
+      },
+      JSXOpeningElement(node) {
+        if (node.name.name !== "TonalPanel") return;
+        for (let at = node.parent.parent; at; at = at.parent) {
+          if (at.type === "JSXElement" && at.openingElement.name.name === "TonalPanel") {
+            context.report({ node, messageId: "nested" });
+            return;
+          }
+        }
+      },
       ImportDefaultSpecifier: (node) => component(node, node.local.name),
       ExportSpecifier(node) {
         if (node.parent.source) component(node, node.local.name ?? node.local.value);

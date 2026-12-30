@@ -37,6 +37,7 @@ describe("something arriving", () => {
     const client = new QueryClient();
     client.setQueryData(["edited", "p1"], 1);
     client.setQueryData(["tasks", "of-project", "p1"], 1);
+    client.setQueryData(["tasks", "count", "p1"], 1);
     client.setQueryData(["tasks", "statuses"], 1);
     render(
       <QueryClientProvider client={client}>
@@ -47,6 +48,7 @@ describe("something arriving", () => {
     const stale = (...key: string[]) => client.getQueryState(key)?.isInvalidated;
     expect(stale("edited", "p1")).toBe(true);
     expect(stale("tasks", "of-project", "p1")).toBe(true);
+    expect(stale("tasks", "count", "p1")).toBe(true);
     expect(stale("tasks", "statuses")).toBe(false);
   });
 

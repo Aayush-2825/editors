@@ -24,8 +24,10 @@ const sources = [
 describe("focus", () => {
   it("is taken from nothing but a group that shows it itself, and a list that no key reaches", () => {
     const without = sources.flatMap(({ file, text }) => (/outline-(none|hidden|0)\b/.test(text) ? [file.replaceAll("\\", "/")] : []));
-    expect(without.sort()).toEqual(["@repo/ui/input-group.tsx", "components/inbox/inbox-page.tsx"]);
+    expect(without.sort()).toEqual(["@repo/ui/input-group.tsx", "components/inbox/inbox-page.tsx", "components/ui/media-grid.tsx"]);
     expect(read(ui, "input-group.tsx")).toContain("has-[[data-slot=input-group-control]:focus-visible]:outline-2");
+    // A tonal card draws its link's ring round itself, where the picture cannot cover it.
+    expect(read(web, "components/ui/media-grid.tsx")).toContain("has-[[data-media-target]:focus-visible]:outline-2");
   });
 
   it("has a ring of 3:1 on every surface", () => {
@@ -54,7 +56,7 @@ describe("red words", () => {
   it.each(["destructive", "studio-red"])("text-%s is 4.5:1, also on its own tint and under the pointer", (name) => {
     const colour = hex(tokens.raw.has(`--text-color-${name}`) ? `--text-color-${name}` : `--${name}`);
     for (const surface of ["--surface-1", "--surface-2", "--surface-3"]) {
-      for (const tint of [0, 0.1, 0.12, 0.2]) {
+      for (const tint of [0, 0.1, 0.12, 0.15]) {
         const under = composite(hex("--status-urgent-solid"), tint, hex(surface));
         expect(contrast(colour, under), `${surface} at ${tint}`).toBeGreaterThanOrEqual(4.5);
       }

@@ -26,12 +26,12 @@ describe("contrast helper", () => {
   });
 });
 
-/** The four steps of Studio Graphite, from the shell to what floats (section 2.1). */
+/** The four steps of Studio Graphite, from the page to what floats (section 2.1). */
 const LADDER = [
   ["--surface-0", "#0b0b0e"],
-  ["--surface-1", "#111115"],
-  ["--surface-2", "#18181f"],
-  ["--surface-3", "#21212a"],
+  ["--surface-1", "#15151b"],
+  ["--surface-2", "#1f1f27"],
+  ["--surface-3", "#2a2a34"],
 ] as const;
 const SURFACES = LADDER.map(([name]) => name);
 const on = (names: readonly string[]) => names.flatMap((name) => SURFACES.map((bg) => [name, bg] as const));
@@ -48,11 +48,12 @@ describe("the surface ladder (section 2.1)", () => {
   });
 
   it.each([
-    ["--bg-chrome", "--surface-0"],
-    ["--bg-canvas", "--surface-1"],
+    ["--bg-canvas", "--surface-0"],
+    ["--bg-chrome", "--surface-1"],
+    ["--bg-surface", "--surface-1"],
     ["--bg-inset", "--surface-2"],
-    ["--bg-surface", "--surface-2"],
-    ["--bg-raised", "--surface-2"],
+    ["--bg-object", "--surface-2"],
+    ["--bg-raised", "--surface-3"],
     ["--bg-selected", "--surface-3"],
     ["--bg-floating", "--surface-3"],
   ])("%s stands on %s, so that the ratios below hold for it", (role, step) => {
@@ -84,6 +85,24 @@ describe("boundaries and focus on all four surfaces (3:1)", () => {
 
   it("--border-subtle stays decorative (below 3:1 is allowed, never used for controls)", () => {
     expect(contrast(hex("--border-subtle"), hex("--surface-1"))).toBeLessThan(UI);
+  });
+
+  it.each([
+    ["--border-subtle", "#34343f"],
+    ["--border-frame", "#44444f"],
+    ["--border-control", "#767686"],
+    ["--fg-muted", "#9494a3"],
+    ["--status-progress-fg", "#cd9bfd"],
+    ["--status-info-fg", "#7ab2fb"],
+    ["--status-neutral-fg", "#b0b0b9"],
+  ])("%s is the approved %s", (name, value) => {
+    expect(t.raw.get(name)?.toLowerCase()).toBe(value);
+  });
+
+  // A panel that meets the page carries its hairline, because the tone alone hardly shows (1.08).
+  it("never relies on tone alone between the page and a panel", () => {
+    expect(contrast(hex("--surface-1"), hex("--surface-0"))).toBeLessThan(1.1);
+    expect(contrast(hex("--border-subtle"), hex("--surface-1"))).toBeGreaterThan(1.4);
   });
 });
 

@@ -31,6 +31,7 @@ import {
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { SettingsPanes } from "@/components/settings/settings-panes";
+import { PageFrame } from "@/components/ui/page-frame";
 import { api, type MeResponse, type NotificationPreferencesRow } from "@/lib/api-client";
 import { hasActiveSession } from "@/lib/auth-client";
 
@@ -168,13 +169,19 @@ export function NotificationSettingsClient({
           ? {
               name: me.user.name,
               email: me.user.email,
-              role: me.user.isPlatformAdmin ? ("platform_admin" as const) : undefined,
+              // The rail is the member's: inside a workspace a platform admin is only that (D17).
+              role:
+                hostMode === "tenant"
+                  ? activeMembership?.role
+                  : me.user.isPlatformAdmin
+                    ? ("platform_admin" as const)
+                    : undefined,
             }
           : null
       }
     >
       <SettingsPanes current="notifications">
-      <div className="mx-auto w-full max-w-3xl space-y-6">
+      <PageFrame variant="reading" className="gap-6">
         <header>
           <h1 className="text-lg font-semibold text-foreground">
             Notification Settings
@@ -323,7 +330,7 @@ export function NotificationSettingsClient({
             )}
           </CardContent>
         </Card>
-      </div>
+      </PageFrame>
       </SettingsPanes>
     </AppStudioFrame>
   );

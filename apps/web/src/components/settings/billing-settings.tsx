@@ -171,7 +171,7 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
     ) : null;
 
   return (
-    <PageFrame variant="dashboard">
+    <PageFrame variant="dashboard" split>
       {banner}
       <div className="flex min-w-0 flex-col xl:col-span-3">
         <Section title={due ? "Amount due" : "Next invoice"} divided>

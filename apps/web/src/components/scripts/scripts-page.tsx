@@ -3,7 +3,6 @@
 /** Every script the person may open: as a list, and as the board of ideas (§12.2 N5). */
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAsBoolean, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { FileTextIcon } from "lucide-react";
@@ -13,7 +12,6 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
-import { Field, FormDialog } from "@/components/ui/form-dialog";
 import { InlineSelect } from "@/components/ui/inline-select";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
@@ -25,16 +23,14 @@ import { api } from "@/lib/api-client";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
-import { SCRIPT_TEMPLATES } from "@/lib/script-templates";
 import type { ScriptRow } from "@/lib/script-wire";
-import { fetchAll, fetchAllProjects, PROJECTS_CUT, useCursorList } from "@/lib/use-cursor-list";
-import { SCRIPT_STATUS_LABEL } from "./script-dialogs";
+import { fetchAll, useCursorList } from "@/lib/use-cursor-list";
+import { NewScriptDialog, SCRIPT_STATUS_LABEL } from "./script-dialogs";
 
 const VIEWS = [
   { value: "list", label: "List" },
   { value: "ideas", label: "Ideas" },
 ] as const;
-const SELECT = "min-h-control-flat w-full rounded-control border border-control bg-inset px-2 text-base sm:text-body-sm pointer-coarse:min-h-11";
 const DRAGGED = "application/x-codec-script-card";
 
 const hrefOf = (script: ScriptRow) => `/scripts/${encodeURIComponent(script.id)}`;
@@ -236,54 +232,5 @@ function Board() {
         })}
       </div>
     </>
-  );
-}
-
-function NewScriptDialog({ onClose }: { onClose: () => void }) {
-  const router = useRouter();
-  const [title, setTitle] = React.useState("");
-  const [projectId, setProjectId] = React.useState("");
-  const [template, setTemplate] = React.useState("");
-  const projects = useQuery({ queryKey: ["projects", "all"], queryFn: () => fetchAllProjects() });
-
-  return (
-    <FormDialog
-      title="New script"
-      submitLabel="Create script"
-      ready={title.trim().length > 0}
-      failure="The script could not be created."
-      onClose={onClose}
-      onSubmit={async () => {
-        const { script } = await api.createScript({ title: title.trim(), ...(projectId ? { projectId, visibility: "project" } : {}) });
-        router.push(`/scripts/${encodeURIComponent(script.id)}${template ? `?template=${template}` : ""}`);
-      }}
-    >
-      <Field label="Title">{(id) => <Input flat id={id} maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} />}</Field>
-      <Field label="Start from">
-        {(id) => (
-          <select id={id} className={SELECT} value={template} onChange={(event) => setTemplate(event.target.value)}>
-            <option value="">A blank page</option>
-            {SCRIPT_TEMPLATES.map((row) => (
-              <option key={row.id} value={row.id}>
-                {row.label}
-              </option>
-            ))}
-          </select>
-        )}
-      </Field>
-      <Field label="Project (optional)">
-        {(id) => (
-          <select id={id} className={SELECT} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-            <option value="">No project</option>
-            {projects.data?.items.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.name}
-              </option>
-            ))}
-          </select>
-        )}
-      </Field>
-      {projects.data?.truncated ? <p className="text-caption text-fg-muted">{PROJECTS_CUT}</p> : null}
-    </FormDialog>
   );
 }

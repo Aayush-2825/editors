@@ -292,9 +292,9 @@ describe("the flat staff shell", () => {
       expect(wrong).toEqual([]);
     });
 
-    it("draws a line on four sides only around a control or a floating layer, at 3:1", async () => {
+    it("draws a line on four sides only around a control or a floating layer, in the frame colour", async () => {
       const boxed = (await draw()).filter((element) => classesOf(element).includes("border"));
-      expect(boxed.filter((element) => !classesOf(element).includes("border-control"))).toEqual([]);
+      expect(boxed.filter((element) => !classesOf(element).includes("border-frame"))).toEqual([]);
       expect(boxed.filter((element) => !element.matches("button, [role=menu]"))).toEqual([]);
     });
 
@@ -402,7 +402,7 @@ describe("the flat staff shell", () => {
 
   it("draws no edge around the search icon when it stands alone on a phone", () => {
     shell();
-    expect(classesOf(screen.getByRole("button", { name: /Search/ }))).toEqual(expect.arrayContaining(["border-control", "max-md:border-transparent"]));
+    expect(classesOf(screen.getByRole("button", { name: /Search/ }))).toEqual(expect.arrayContaining(["border-frame", "max-md:border-transparent"]));
   });
 
   it("holds the same for the files as they are written, states that no test draws included", () => {

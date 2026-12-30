@@ -110,3 +110,31 @@ describe("the app's own ESLint config", () => {
     expect(await rulesHit(code, "src/components/marketing/x.tsx")).toBe(0);
   }, 60_000);
 });
+
+describe("tonal panels (DESIGN_SYSTEM 12.8)", () => {
+  const panel = 'import { TonalPanel } from "@/components/ui/tonal-panel";';
+
+  it.each(["src/components/production/a.jsx", "src/components/tasks/a.jsx", "src/components/ui/a.jsx"])(
+    "are allowed in %s",
+    (file) => {
+      expect(ids(`${panel} const c = "bg-object rounded-panel"; const a = <TonalPanel />;`, file)).toEqual([]);
+    },
+  );
+
+  it.each([panel, 'const c = "p-2 bg-object";', 'const c = "rounded-panel";', 'const c = "md:rounded-t-panel";'])(
+    "are refused elsewhere: %s",
+    (code) => {
+      expect(ids(code, "src/components/scripts/a.jsx")).toEqual(["place"]);
+    },
+  );
+
+  it("never hold another, also through other elements", () => {
+    const code = "const a = <TonalPanel><div><TonalPanel /></div></TonalPanel>;";
+    expect(ids(code, "src/components/home/a.jsx")).toEqual(["nested"]);
+    expect(ids("const a = <><TonalPanel /><TonalPanel /></>;", "src/components/home/a.jsx")).toEqual([]);
+  });
+
+  it.each(['const c = "backdrop-blur";', 'const c = "sm:backdrop-blur-md";'])("have no blur anywhere: %s", (code) => {
+    expect(ids(code, "src/components/home/a.jsx")).toEqual(["blur"]);
+  });
+});

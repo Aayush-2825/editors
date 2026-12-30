@@ -37,7 +37,7 @@ describe("flat forms", () => {
     const dialog = screen.getByRole("dialog", { name: "New folder" });
     expect(dialog.outerHTML).not.toMatch(BOX);
     expect(dialog.className).toContain("rounded-control");
-    expect(dialog.className).toContain("border-control");
+    expect(dialog.className).toContain("border-frame");
   });
 
   it("a dialog starts at its first field, or at itself, and never at Close", () => {

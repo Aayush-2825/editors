@@ -2,10 +2,13 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { FolderIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 import type { DragProps } from "@/lib/use-drag-move";
 import { ActionMenu } from "./action-menu";
 import { Checkbox } from "./checkbox";
+import { TonalPanel } from "./tonal-panel";
 
 const TARGET = "[data-media-target]";
 const Selectable = React.createContext({ selectable: false, selecting: false });
@@ -16,6 +19,8 @@ export interface MediaGridProps {
   selectable?: boolean;
   /** Something is selected, so every checkbox shows; before, only that of the item one points at. */
   selecting?: boolean;
+  /** For `FolderItem`s: narrower columns, closer together. */
+  compact?: boolean;
   children: React.ReactNode;
 }
 
@@ -52,10 +57,10 @@ function destination(key: string, from: number, targets: readonly HTMLElement[])
 
 /**
  * Pictures with 16px between them and 24px under them, in as many columns of at least 280px
- * as fit, four at most.
+ * as fit, four at most, five from 1920px.
  * Every item stays in the tab order; the arrows, Home and End also move between them.
  */
-export function MediaGrid({ selectable = false, selecting = false, children, ...rest }: MediaGridProps) {
+export function MediaGrid({ selectable = false, selecting = false, compact = false, children, ...rest }: MediaGridProps) {
   const mode = React.useMemo(() => ({ selectable, selecting }), [selectable, selecting]);
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -75,7 +80,7 @@ export function MediaGrid({ selectable = false, selecting = false, children, ...
         aria-label={rest["aria-label"]}
         aria-multiselectable={selectable || undefined}
         onKeyDown={onKeyDown}
-        className="grid grid-cols-media gap-x-4 gap-y-6"
+        className={cn("grid", compact ? "grid-cols-folders gap-3" : "grid-cols-media gap-x-4 gap-y-6")}
       >
         {children}
       </div>
@@ -99,6 +104,13 @@ export type MediaItemProps = {
   meta?: readonly React.ReactNode[];
   /** From `useDragMove`. */
   dragProps?: DragProps;
+  /**
+   * A card of its own tone, for the finished work of a project: the picture, the text and,
+   * under a hairline, the pieces of `meta` side by side.
+   */
+  tonal?: boolean;
+  /** A tonal card's description, two lines of it at most. */
+  note?: string | null;
 } & ({ href: string; onOpen?: never } | { onOpen: () => void; href?: never }) &
   (
     | { selected: boolean; onSelectedChange: (selected: boolean) => void }
@@ -109,6 +121,9 @@ export type MediaItemProps = {
 const AREA = "col-span-2 col-start-1 row-span-3 row-start-1 grid grid-cols-subgrid grid-rows-subgrid";
 
 /** One picture with its text under it. The whole of it opens it; the ring goes around the whole. */
+/** A tonal card's ring is the card's own: inside the link it would lie under the picture. */
+const CARD_RING = "has-[[data-media-target]:focus-visible]:outline-2 has-[[data-media-target]:focus-visible]:outline-offset-2 has-[[data-media-target]:focus-visible]:outline-(--focus-ring)";
+
 export function MediaItem({
   picture,
   title,
@@ -120,6 +135,8 @@ export function MediaItem({
   onOpen,
   selected,
   onSelectedChange,
+  tonal = false,
+  note,
 }: MediaItemProps) {
   const { selectable, selecting } = React.useContext(Selectable);
   const canSelect = selectable && onSelectedChange !== undefined;
@@ -127,7 +144,7 @@ export function MediaItem({
   const target = {
     "data-media-target": "",
     // The ring stands 4px off, and the padding keeps it as far from the last line.
-    className: cn(AREA, "pb-1 text-left outline-offset-4"),
+    className: cn(AREA, "text-left", tonal ? "focus-visible:outline-none" : "pb-1 outline-offset-4"),
     onKeyDown: (event: React.KeyboardEvent) => {
       if (event.key !== " " || !canSelect) return;
       event.preventDefault();
@@ -136,10 +153,11 @@ export function MediaItem({
   };
   const content = (
     <>
-      <span aria-hidden="true" className="col-span-2 block min-w-0">
+      {/* A tonal card's edge is the card's, so the picture brings none of its own. */}
+      <span aria-hidden="true" className={cn("col-span-2 block min-w-0", tonal && "overflow-hidden rounded-t-panel [&>*]:border-0")}>
         {picture}
       </span>
-      <span className="flex min-w-0 flex-col pt-2">
+      <span className={cn("flex min-w-0 flex-col pt-2", tonal && "pb-2 pl-3")}>
         {/* The whole name under the pointer, as a tile is narrow. */}
         <span title={title} className="truncate text-body-sm font-semibold text-fg-primary">
           {title}
@@ -149,15 +167,22 @@ export function MediaItem({
             {line}
           </span>
         ))}
+        {note ? <span className="line-clamp-2 pt-1 text-body-sm text-fg-secondary">{note}</span> : null}
       </span>
     </>
   );
+  const Root = tonal ? TonalPanel : "div";
   return (
-    <div
+    <Root
       {...dragProps}
+      {...(tonal ? { selected: canSelect && selected } : {})}
       role={selectable ? "row" : "listitem"}
       aria-selected={canSelect ? selected : undefined}
-      className="group/media grid min-w-0 grid-cols-media-item content-start data-[drop=over]:bg-selected"
+      className={cn(
+        "group/media grid min-w-0 grid-cols-media-item data-[drop=over]:bg-selected",
+        // Cards of one line are as tall as each other, with their last row at the foot.
+        tonal ? cn("grid-rows-media-card", CARD_RING) : "content-start",
+      )}
     >
       <div role={cell} className={AREA}>
         {href === undefined ? (
@@ -191,7 +216,7 @@ export function MediaItem({
         </div>
       ) : null}
       {menu ? (
-        <div role={cell} className="col-start-2 row-start-2 self-start pt-1 pl-2">
+        <div role={cell} className={cn("col-start-2 row-start-2 self-start pt-1 pl-2", tonal && "pr-1")}>
           <ActionMenu title={title}>{menu}</ActionMenu>
         </div>
       ) : null}
@@ -201,7 +226,8 @@ export function MediaItem({
           role={cell}
           data-media-meta=""
           className={cn(
-            "pointer-events-none col-span-2 col-start-1 row-start-3 flex min-w-0 flex-col items-start pt-1",
+            "pointer-events-none col-span-2 col-start-1 row-start-3 flex min-w-0",
+            tonal ? "items-center justify-between gap-2 border-t border-subtle px-3 py-1" : "flex-col items-start pt-1",
             "[&_button]:pointer-events-auto [&_select]:pointer-events-auto [&_[tabindex]]:pointer-events-auto",
           )}
         >
@@ -216,6 +242,76 @@ export function MediaItem({
           ))}
         </div>
       ) : null}
-    </div>
+    </Root>
+  );
+}
+
+export interface FolderItemProps {
+  title: string;
+  /** What is in it. */
+  detail: string;
+  onOpen: () => void;
+  menu?: React.ReactNode;
+  /** Who it belongs to: a control or a label of its own, beside the name. */
+  owners?: React.ReactNode;
+  dragProps?: DragProps;
+  selected?: boolean;
+  onSelectedChange?: (selected: boolean) => void;
+}
+
+/** A folder, in one low card: what it is called and what is in it. It takes a drop as a whole. */
+export function FolderItem({ title, detail, onOpen, menu, owners, dragProps, selected, onSelectedChange }: FolderItemProps) {
+  const { selectable, selecting } = React.useContext(Selectable);
+  const canSelect = selectable && onSelectedChange !== undefined;
+  const cell = selectable ? "gridcell" : undefined;
+  return (
+    <TonalPanel
+      {...dragProps}
+      selected={canSelect && selected}
+      role={selectable ? "row" : "listitem"}
+      aria-selected={canSelect ? selected : undefined}
+      className={cn("group/media flex min-w-0 items-center gap-1 pr-1 data-[drop=over]:bg-selected", CARD_RING)}
+    >
+      {canSelect ? (
+        <div
+          role={cell}
+          className={cn(
+            "relative z-10",
+            !selecting && "pointer-fine:opacity-0 pointer-fine:group-focus-within/media:opacity-100 pointer-fine:group-hover/media:opacity-100",
+          )}
+        >
+          <label className="flex min-h-control-flat min-w-control-flat items-center justify-center pointer-coarse:min-h-11 pointer-coarse:min-w-11">
+            <Checkbox aria-label={`Select ${title}`} checked={selected} onCheckedChange={(checked) => onSelectedChange(checked === true)} />
+          </label>
+        </div>
+      ) : null}
+      <div role={cell} className="min-w-0 flex-1">
+        <button
+          type="button"
+          data-media-target=""
+          onClick={onOpen}
+          onKeyDown={(event) => {
+            if (event.key !== " " || !canSelect) return;
+            event.preventDefault();
+            onSelectedChange(!selected);
+          }}
+          className={cn("flex min-h-12 w-full min-w-0 items-center gap-2 text-left focus-visible:outline-none", canSelect ? "pl-1" : "pl-3")}
+        >
+          <FolderIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4 shrink-0 text-fg-secondary" />
+          <span className="flex min-w-0 flex-col">
+            <span title={title} className="truncate text-body-sm font-semibold text-fg-primary">
+              {title}
+            </span>
+            <span className="truncate text-caption text-fg-muted">{detail}</span>
+          </span>
+        </button>
+      </div>
+      {owners ? <div role={cell}>{owners}</div> : null}
+      {menu ? (
+        <div role={cell}>
+          <ActionMenu title={title}>{menu}</ActionMenu>
+        </div>
+      ) : null}
+    </TonalPanel>
   );
 }
