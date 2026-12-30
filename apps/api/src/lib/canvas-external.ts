@@ -9,6 +9,7 @@ import {
   canvases,
   canvasPublicationEdges,
   canvasPublicationItems,
+  canvasPublicationShapes,
   canvasPublications,
   deliverables,
   desc,
@@ -29,6 +30,7 @@ import {
 } from "@repo/db";
 import { eachScriptBlock, outsideScriptBlocks, scriptBlockText, type CanvasExternalItem, type CanvasPublishedKind, type ScriptBlock } from "@repo/shared";
 import { getQuantizedPresignTtl, type StorageClient } from "@repo/storage";
+import { annotationWire } from "./canvas-annotations.js";
 import { derivedKeyOrNull, ownObjectKeyOrNull } from "./derived-keys.js";
 
 /** A card of the board or of a publication: the ids it holds, and nothing else. */
@@ -236,6 +238,9 @@ export async function readPublication(repo: ScopedRepository, projectId: string,
     const [a, b] = [places.get(from), places.get(to)];
     return a === undefined || b === undefined ? [] : [{ from: a, to: b, style }];
   });
+  const layer = await repo.select().from(canvasPublicationShapes).where(eq(canvasPublicationShapes.publicationId, publication.id)).orderBy(asc(canvasPublicationShapes.ordinal));
+  const annotations = annotationWire(layer, places);
   const { number, publishedAt } = publication;
-  return { wire: { number, publishedAt, items, edges }, counted: countedAmong(kept) };
+  // Left out when there is none: a publication without the layer reads as it always did.
+  return { wire: { number, publishedAt, items, edges, ...(annotations.length > 0 ? { annotations } : {}) }, counted: countedAmong(kept) };
 }

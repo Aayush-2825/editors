@@ -145,16 +145,16 @@ export function useCanvas(projectId: string) {
       const arrows = now().edges.filter((edge) => edge.from === item.id || edge.to === item.id);
       await removeNow(new Set([item.id]));
       remember(async () => {
-        const { kind, ref, noteText, x, y, width, height, tone } = item;
+        const { kind, ref, noteText, title, x, y, width, height, tone } = item;
         const { items: made } = await canvasApi.addItems(
           projectId,
-          [{ kind, ...(ref ? { ref } : {}), ...(noteText === undefined ? {} : { noteText }), x, y, width, height, tone }],
+          [{ kind, ...(ref ? { ref } : {}), ...(noteText === undefined ? {} : { noteText }), ...(title === undefined ? {} : { title }), x, y, width, height, tone }],
           crypto.randomUUID(),
         );
         put(made);
         renamed.current.set(item.id, made[0]!.id);
-        for (const { from, to, style, label } of arrows) {
-          const { edge } = await canvasApi.addEdge(projectId, { fromItemId: current(from), toItemId: current(to), style, label });
+        for (const { from, to, style, label, tone: colour } of arrows) {
+          const { edge } = await canvasApi.addEdge(projectId, { fromItemId: current(from), toItemId: current(to), style, label, ...(colour ? { tone: colour } : {}) });
           patch((data) => ({ edges: [...data.edges, edge] }));
         }
       });

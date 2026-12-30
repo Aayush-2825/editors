@@ -8,7 +8,16 @@ export const PURGE_AFTER_DAYS = 30;
 /** The lists a person can save their view of (MASTER §6, P3-A2). */
 export const VIEW_PREFERENCE_SCOPES = ["clients", "containers", "edited", "raw", "tasks", "shares", "tree"] as const;
 export type ViewPreferenceScope = (typeof VIEW_PREFERENCE_SCOPES)[number];
+/**
+ * Every scope the server keeps. `scripts` is apart until a web page saves it, so that the
+ * web's own list of preferences need not name it yet.
+ */
+export const STORED_VIEW_PREFERENCE_SCOPES = [...VIEW_PREFERENCE_SCOPES, "scripts"] as const;
+export type StoredViewPreferenceScope = (typeof STORED_VIEW_PREFERENCE_SCOPES)[number];
 export const VIEW_PREFERENCE_BYTES = 4096;
+/** How wide a script is read. */
+export const SCRIPT_WIDTHS = ["standard", "wide", "two_column"] as const;
+export type ScriptWidth = (typeof SCRIPT_WIDTHS)[number];
 
 const sort = z.enum(["created_desc", "created_asc", "updated_desc", "name_asc", "name_desc"]);
 /** A list shown as cards or rows. */
@@ -20,7 +29,7 @@ const cards = z
  * What can be saved of each list: choices only, never the id or the name of a
  * project or a folder, so that a saved view tells nothing to whoever lost access.
  */
-export const viewPreferenceSchemas: Record<ViewPreferenceScope, z.ZodType<Record<string, unknown>>> = {
+export const viewPreferenceSchemas: Record<StoredViewPreferenceScope, z.ZodType<Record<string, unknown>>> = {
   clients: cards,
   containers: cards,
   edited: cards,
@@ -28,6 +37,7 @@ export const viewPreferenceSchemas: Record<ViewPreferenceScope, z.ZodType<Record
   shares: cards,
   tasks: z.strictObject({ lens: z.enum(["board", "list"]), sort, showDetails: z.boolean() }).partial(),
   tree: z.strictObject({ collapsed: z.boolean() }).partial(),
+  scripts: z.strictObject({ width: z.enum(SCRIPT_WIDTHS) }).partial(),
 };
 
 /** An IANA zone name is far shorter. */

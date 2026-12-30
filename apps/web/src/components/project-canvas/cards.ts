@@ -8,7 +8,7 @@ import { api } from "@/lib/api-client";
 import { REVIEW_STATUS } from "@/lib/review-status";
 
 export function toReference({ kind, ref }: Pick<CanvasItemWire, "kind" | "ref">): Reference | null {
-  if (!ref || kind === "note") return null;
+  if (!ref || kind === "note" || kind === "section") return null;
   return { kind: kind === "script_block" ? "script" : kind, id: ref.id, ...(ref.versionId ? { versionId: ref.versionId } : {}), ...(ref.blockId ? { blockId: ref.blockId } : {}) };
 }
 
@@ -61,7 +61,7 @@ export function toCanvasItem(item: CanvasItemWire, found: ReadonlyMap<string, Re
   const { id, kind, x, y, width, height } = item;
   const ref = toReference(item);
   const resolved = ref && found?.get(refKey(ref));
-  const view = kind === "note" ? plain(item.noteText ?? "") : resolved ? toView(kind, resolved) : plain("Loading");
+  const view = kind === "note" || kind === "section" ? plain(item.noteText ?? item.title ?? "") : resolved ? toView(kind, resolved) : plain("Loading");
   return { id, kind, x, y, width, height, view };
 }
 
@@ -70,6 +70,7 @@ export interface CardSpec {
   kind: CanvasItemKind;
   ref?: { id: string; versionId?: string; blockId?: string };
   noteText?: string;
+  title?: string;
 }
 
 const PICTURED = new Set<CanvasItemKind>(["deliverable", "project_file", "storyboard_frame"]);

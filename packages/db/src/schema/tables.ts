@@ -5,7 +5,23 @@ import {
   CANVAS_EDGE_STYLES,
   CANVAS_NOTE_LENGTH,
   CANVAS_PIN_SPACES,
+  CANVAS_PUBLICATION_SHAPE_KINDS,
+  CANVAS_SECTION_SIZE_MAX,
+  CANVAS_SECTION_TITLE_LENGTH,
+  CANVAS_SHAPE_GEOMETRY_BYTES,
   CANVAS_SIZE_MAX,
+  DRAWING_COLORS,
+  DRAWING_KINDS,
+  DRAWING_POINTS_MAX,
+  DRAWING_TEXT_MAX,
+  DRAWING_WIDTHS,
+  FRAME_DRAWING_BYTES,
+  FRAME_DRAWING_ELEMENTS_MAX,
+  type CanvasPublicationShapeKind,
+  type DrawingColor,
+  type DrawingGeometry,
+  type DrawingKind,
+  type DrawingWidth,
   CANVAS_SIZE_MIN,
   CANVAS_TONES,
   CHANNEL_KINDS,
@@ -94,8 +110,8 @@ import {
   type StoryboardImageStatus,
   TIME_ZONE_LENGTH,
   VIEW_PREFERENCE_BYTES,
-  VIEW_PREFERENCE_SCOPES,
-  type ViewPreferenceScope,
+  STORED_VIEW_PREFERENCE_SCOPES,
+  type StoredViewPreferenceScope,
   type ApprovalRuleValue,
   type DecidedByKind,
   type EmailDeliveryStatus,
@@ -222,14 +238,14 @@ const orderKey = customType<{ data: string }>({
 /** A Yjs document as it is, not as text. */
 const bytes = customType<{ data: Buffer }>({ dataType: () => "bytea" });
 
-const sizeCheck = (width: AnyPgColumn, height: AnyPgColumn) => {
-  const range = sql.raw(`BETWEEN ${CANVAS_SIZE_MIN} AND ${CANVAS_SIZE_MAX}`);
+const sizeCheck = (width: AnyPgColumn, height: AnyPgColumn, max: number = CANVAS_SIZE_MAX) => {
+  const range = sql.raw(`BETWEEN ${CANVAS_SIZE_MIN} AND ${max}`);
   return sql`${width} ${range} AND ${height} ${range}`;
 };
 
 /** Exactly the columns of the card's kind are set; `version_id` alone may be left out. */
-function canvasItemShape(table: Record<"kind" | "deliverableId" | "versionId" | "projectFileId" | "taskId" | "scriptId" | "scriptBlockId" | "storyboardId" | "storyboardFrameId" | "commentId" | "noteText", AnyPgColumn>) {
-  const all = [table.deliverableId, table.versionId, table.projectFileId, table.taskId, table.scriptId, table.scriptBlockId, table.storyboardId, table.storyboardFrameId, table.commentId, table.noteText];
+function canvasItemShape(table: Record<"kind" | "deliverableId" | "versionId" | "projectFileId" | "taskId" | "scriptId" | "scriptBlockId" | "storyboardId" | "storyboardFrameId" | "commentId" | "noteText" | "title", AnyPgColumn>) {
+  const all = [table.deliverableId, table.versionId, table.projectFileId, table.taskId, table.scriptId, table.scriptBlockId, table.storyboardId, table.storyboardFrameId, table.commentId, table.noteText, table.title];
   const only = (needed: AnyPgColumn[], optional: AnyPgColumn[] = []) => {
     const rest = all.filter((column) => !needed.includes(column) && !optional.includes(column));
     return sql`num_nonnulls(${sql.join(needed, sql`, `)}) = ${sql.raw(String(needed.length))} AND num_nonnulls(${sql.join(rest, sql`, `)}) = 0`;
@@ -243,6 +259,7 @@ function canvasItemShape(table: Record<"kind" | "deliverableId" | "versionId" | 
     WHEN 'task' THEN ${only([table.taskId])}
     WHEN 'comment' THEN ${only([table.commentId])}
     WHEN 'note' THEN ${only([table.noteText])}
+    WHEN 'section' THEN ${only([table.title])}
     ELSE false END`;
 }
 
@@ -1446,6 +1463,8 @@ export const canvasItems = pgTable(
     storyboardFrameId: text("storyboard_frame_id"),
     commentId: text("comment_id"),
     noteText: text("note_text"),
+    /** A section's name; no other card has one. */
+    title: text("title"),
     tone: text("tone").$type<CanvasTone>().notNull().default("neutral"),
     createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
     ...versionColumns(),
@@ -1503,7 +1522,11 @@ export const canvasItems = pgTable(
     }).onDelete("cascade"),
     check("canvas_items_kind_check", canvasItemShape(table)),
     check("canvas_items_place_check", sql`abs(${table.x}) <= ${sql.raw(String(CANVAS_COORDINATE_MAX))} AND abs(${table.y}) <= ${sql.raw(String(CANVAS_COORDINATE_MAX))}`),
-    check("canvas_items_size_check", sizeCheck(table.width, table.height)),
+    check(
+      "canvas_items_size_check",
+      sql`CASE ${table.kind} WHEN 'section' THEN ${sizeCheck(table.width, table.height, CANVAS_SECTION_SIZE_MAX)} ELSE ${sizeCheck(table.width, table.height)} END`,
+    ),
+    check("canvas_items_title_check", sql`char_length(${table.title}) BETWEEN 1 AND ${sql.raw(String(CANVAS_SECTION_TITLE_LENGTH))}`),
     check("canvas_items_note_check", upTo(table.noteText, CANVAS_NOTE_LENGTH)),
     check("canvas_items_block_check", sql`char_length(${table.scriptBlockId}) BETWEEN 1 AND ${sql.raw(String(SCRIPT_BLOCK_ID_LENGTH))}`),
     check("canvas_items_tone_check", sql`${table.tone} IN (${oneOf(CANVAS_TONES)})`),
@@ -1523,6 +1546,7 @@ export const canvasEdges = pgTable(
     toItemId: text("to_item_id").notNull(),
     label: text("label"),
     style: text("style").$type<CanvasEdgeStyle>().notNull().default("arrow"),
+    tone: text("tone").$type<CanvasTone>().notNull().default("neutral"),
     ...versionColumns(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1546,6 +1570,7 @@ export const canvasEdges = pgTable(
     check("canvas_edges_ends_check", sql`${table.fromItemId} <> ${table.toItemId}`),
     check("canvas_edges_label_check", upTo(table.label, CANVAS_EDGE_LABEL_LENGTH)),
     check("canvas_edges_style_check", sql`${table.style} IN (${oneOf(CANVAS_EDGE_STYLES)})`),
+    check("canvas_edges_tone_check", sql`${table.tone} IN (${oneOf(CANVAS_TONES)})`),
     index("canvas_edges_ws_canvas_idx").on(table.workspaceId, table.canvasId),
   ],
 );
@@ -1670,6 +1695,97 @@ export const canvasPublicationEdges = pgTable(
       foreignColumns: [canvasPublicationItems.publicationId, canvasPublicationItems.ordinal],
     }).onDelete("cascade"),
     check("canvas_publication_edges_style_check", sql`${table.style} IN (${oneOf(CANVAS_EDGE_STYLES)})`),
+  ],
+);
+
+/** Drawings on the live board: the team's own. `geometry` holds the fields of its kind. */
+export const canvasShapes = pgTable(
+  "canvas_shapes",
+  {
+    id: text("id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    canvasId: text("canvas_id").notNull(),
+    kind: text("kind").$type<DrawingKind>().notNull(),
+    color: text("color").$type<DrawingColor>().notNull(),
+    strokeWidth: text("stroke_width").$type<DrawingWidth>().notNull(),
+    geometry: jsonb("geometry").$type<DrawingGeometry>().notNull(),
+    z: integer("z").notNull(),
+    createdById: text("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    ...versionColumns(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Kept for undo; the purge removes it for good. */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deletedById: text("deleted_by_id").references(() => users.id, { onDelete: "set null" }),
+  },
+  (table) => [
+    primaryKey({ name: "canvas_shapes_pkey", columns: [table.workspaceId, table.canvasId, table.id] }),
+    uuidCheck("canvas_shapes_id_uuid_check", table.id),
+    foreignKey({
+      name: "canvas_shapes_ws_canvas_fk",
+      columns: [table.workspaceId, table.canvasId],
+      foreignColumns: [canvases.workspaceId, canvases.id],
+    }).onDelete("cascade"),
+    check("canvas_shapes_kind_check", sql`${table.kind} IN (${oneOf(DRAWING_KINDS)})`),
+    check("canvas_shapes_color_check", sql`${table.color} IN (${oneOf(DRAWING_COLORS)})`),
+    check("canvas_shapes_width_check", sql`${table.strokeWidth} IN (${oneOf(DRAWING_WIDTHS)})`),
+    check("canvas_shapes_geometry_check", sql`jsonb_typeof(${table.geometry}) = 'object' AND octet_length(${table.geometry}::text) <= ${sql.raw(String(CANVAS_SHAPE_GEOMETRY_BYTES))}`),
+    check(
+      "canvas_shapes_points_check",
+      sql`CASE WHEN ${table.kind} <> 'stroke' THEN true WHEN jsonb_typeof(${table.geometry} -> 'points') = 'array' THEN jsonb_array_length(${table.geometry} -> 'points') BETWEEN 2 AND ${sql.raw(String(DRAWING_POINTS_MAX))} ELSE false END`,
+    ),
+    check("canvas_shapes_text_check", sql`${table.kind} <> 'text' OR coalesce(char_length(${table.geometry} ->> 'text') BETWEEN 1 AND ${sql.raw(String(DRAWING_TEXT_MAX))}, false)`),
+    index("canvas_shapes_ws_canvas_idx").on(table.workspaceId, table.canvasId, table.createdAt, table.id),
+    index("canvas_shapes_ws_deleted_idx").on(table.workspaceId, table.deletedAt).where(sql`${table.deletedAt} IS NOT NULL`),
+  ],
+);
+
+/** The annotation layer as it was published. Append-only, like the cards beside it. */
+export const canvasPublicationShapes = pgTable(
+  "canvas_publication_shapes",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    publicationId: text("publication_id").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    kind: text("kind").$type<CanvasPublicationShapeKind>().notNull(),
+    /** A drawing's colour, or the tone of a section or an arrow. */
+    color: text("color").$type<DrawingColor | CanvasTone>().notNull(),
+    strokeWidth: text("stroke_width").$type<DrawingWidth>(),
+    geometry: jsonb("geometry").$type<Record<string, unknown>>().notNull(),
+    text: text("text"),
+    /**
+     * The ordinals of the cards it lies over. It is shown only while every one of them is:
+     * also when a card's own row has gone with what it showed.
+     */
+    touches: integer("touches").array().notNull(),
+  },
+  (table) => [
+    primaryKey({ name: "canvas_publication_shapes_pkey", columns: [table.publicationId, table.ordinal] }),
+    foreignKey({
+      name: "canvas_publication_shapes_ws_publication_fk",
+      columns: [table.workspaceId, table.publicationId],
+      foreignColumns: [canvasPublications.workspaceId, canvasPublications.id],
+    }).onDelete("cascade"),
+    check("canvas_publication_shapes_kind_check", sql`${table.kind} IN (${oneOf(CANVAS_PUBLICATION_SHAPE_KINDS)})`),
+    check(
+      "canvas_publication_shapes_style_check",
+      sql`CASE WHEN ${table.kind} IN (${oneOf(DRAWING_KINDS)})
+        THEN ${table.color} IN (${oneOf(DRAWING_COLORS)}) AND coalesce(${table.strokeWidth} IN (${oneOf(DRAWING_WIDTHS)}), false)
+        ELSE ${table.color} IN (${oneOf(CANVAS_TONES)}) AND ${table.strokeWidth} IS NULL END`,
+    ),
+    check(
+      "canvas_publication_shapes_text_check",
+      sql`CASE ${table.kind}
+        WHEN 'text' THEN coalesce(char_length(${table.text}) BETWEEN 1 AND ${sql.raw(String(DRAWING_TEXT_MAX))}, false)
+        WHEN 'section' THEN coalesce(char_length(${table.text}) BETWEEN 1 AND ${sql.raw(String(CANVAS_SECTION_TITLE_LENGTH))}, false)
+        WHEN 'edge_label' THEN ${table.text} IS NULL OR char_length(${table.text}) BETWEEN 1 AND ${sql.raw(String(CANVAS_EDGE_LABEL_LENGTH))}
+        ELSE ${table.text} IS NULL END`,
+    ),
+    check("canvas_publication_shapes_geometry_check", sql`octet_length(${table.geometry}::text) <= ${sql.raw(String(CANVAS_SHAPE_GEOMETRY_BYTES))}`),
   ],
 );
 
@@ -1928,6 +2044,10 @@ export const videoAnnotations = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
+    check(
+      "video_annotations_elements_check",
+      sql`CASE WHEN jsonb_typeof(${table.elements}) = 'array' THEN jsonb_array_length(${table.elements}) <= ${sql.raw(String(FRAME_DRAWING_ELEMENTS_MAX))} AND octet_length(${table.elements}::text) <= ${sql.raw(String(FRAME_DRAWING_BYTES))} ELSE false END`,
+    ),
     foreignKey({
       name: "video_annotations_ws_version_fk",
       columns: [table.workspaceId, table.versionId],
@@ -3777,13 +3897,13 @@ export const userViewPreferences = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    scope: text("scope").$type<ViewPreferenceScope>().notNull(),
+    scope: text("scope").$type<StoredViewPreferenceScope>().notNull(),
     prefs: jsonb("prefs").$type<Record<string, unknown>>().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.userId, table.scope] }),
-    check("user_view_preferences_scope_check", sql`${table.scope} IN (${oneOf(VIEW_PREFERENCE_SCOPES)})`),
+    check("user_view_preferences_scope_check", sql`${table.scope} IN (${oneOf(STORED_VIEW_PREFERENCE_SCOPES)})`),
     check(
       "user_view_preferences_prefs_check",
       sql`jsonb_typeof(${table.prefs}) = 'object' AND pg_column_size(${table.prefs}) <= ${sql.raw(String(VIEW_PREFERENCE_BYTES))}`,

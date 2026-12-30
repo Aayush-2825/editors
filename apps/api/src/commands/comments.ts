@@ -38,12 +38,13 @@ import {
   commentAuthorLeftOutside,
   versionOpeningDue,
   versions,
+  videoAnnotations,
   workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
 import { companyReads, type MentionAuthor, type MentionSubject } from "@repo/authz";
 import { appendEvent } from "@repo/commands";
-import type { CommentAudience } from "@repo/shared";
+import type { CommentAudience, DrawingShape } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
 import { canvasGone, cardGone, publicationGone } from "./canvas.js";
 import type { CanvasPinInput } from "@repo/shared";
@@ -82,6 +83,8 @@ export interface VersionComment extends CommentText {
   readonly requestedAudience?: CommentAudience;
   /** Seeded history tells nobody. */
   readonly silent?: boolean;
+  /** What a team member drew on the frame. It is read by whoever reads the comment. */
+  readonly drawing?: { readonly elements: DrawingShape[]; readonly aspectRatio: string; readonly timestampMs: number };
 }
 
 export interface TaskComment extends CommentText {
@@ -274,7 +277,7 @@ async function assertStillShown(tx: ScopedRepository, versionId: string): Promis
   if (!shown) throw videoGone();
 }
 
-/** Gate 1 creates no drawings (§6.4); a request carrying one is refused whole. */
+/** Nobody outside the team draws (OV-API-SPEC §5); a request of theirs carrying a drawing is refused whole. */
 export function refuseAnnotation(body: { annotation?: unknown }): void {
   if (body.annotation !== undefined) {
     throw new ApiHttpError(422, "ANNOTATION_NOT_ACCEPTED", "Drawings cannot be added to comments.");
@@ -323,6 +326,9 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
     if (subject.kind === "script_version") await holdScriptVersion(tx, input as ScriptVersionComment);
     if (subject.kind === "storyboard" || subject.kind === "storyboard_version") await holdStoryboard(tx, input as StoryboardComment | StoryboardVersionComment);
     if (subject.kind === "canvas" || subject.kind === "canvas_publication") await holdCanvas(tx, input as CanvasComment | CanvasPublicationComment);
+    const drawing = subject.kind === "version" ? (input as VersionComment).drawing : undefined;
+    // The drawing names the version too: held here, in the order of the other locks.
+    if (drawing && !named) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
     // As an audience change locks them: the version, then the note.
     const note = about === undefined ? undefined : await holdClientNote(tx, subject, about);
     if (input.parentId) {
@@ -394,6 +400,12 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       .returning();
 
     if (people.length > 0) await tx.insert(commentMentions).values(people.map(({ userId }) => ({ workspaceId: tx.workspaceId, commentId: comment!.id, userId })));
+    const [annotation] = drawing
+      ? await tx
+          .insert(videoAnnotations)
+          .values({ id: generateId(), workspaceId: tx.workspaceId, versionId: subject.id, commentId: comment!.id, authorUserId, frameNumber: comment!.frame!, ...drawing })
+          .returning()
+      : [];
     const mentionedUserIds = people.map(({ userId }) => userId);
     if (subject.kind === "version" && !(input as VersionComment).silent) await announce(tx, comment!, author, mentionedUserIds);
     if (mentionedUserIds.length > 0 && author.kind !== "guest") {
@@ -404,7 +416,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         payload: { commentId: comment!.id, mentionedUserIds },
       });
     }
-    return { comment: comment!, mentions: people };
+    return { comment: comment!, mentions: people, annotation: annotation ?? null };
   });
 }
 

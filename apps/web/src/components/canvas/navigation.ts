@@ -9,6 +9,7 @@ export const KIND_LABEL: Record<CanvasKind, string> = {
   deliverable: "Cut",
   note: "Note",
   task: "Task",
+  section: "Section",
 };
 
 export const NOT_AVAILABLE = "Not available";

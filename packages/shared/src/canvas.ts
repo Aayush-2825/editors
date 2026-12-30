@@ -7,6 +7,9 @@ import {
   CANVAS_ITEM_KINDS,
   CANVAS_NOTE_LENGTH,
   CANVAS_PIN_SPACES,
+  CANVAS_SECTION_SIZE_MAX,
+  CANVAS_SECTION_TITLE_LENGTH,
+  CANVAS_SHAPE_Z_MAX,
   CANVAS_SIZE_MAX,
   CANVAS_SIZE_MIN,
   CANVAS_TONES,
@@ -14,14 +17,17 @@ import {
   type CanvasItemKind,
   type CanvasTone,
 } from "./canvas-limits.js";
+import { DRAWING_COLORS, DRAWING_KINDS, DRAWING_WIDTHS, newBoardShapeSchema, type DrawingColor, type DrawingGeometry, type DrawingKind, type DrawingWidth } from "./drawing.js";
 import { id, text } from "./input.js";
 import { commentVisibilitySchema, createVideoCommentSchema } from "./videos.js";
 import { SCRIPT_BLOCK_ID_LENGTH } from "./script-limits.js";
 
 const coordinate = z.number().finite().min(-CANVAS_COORDINATE_MAX).max(CANVAS_COORDINATE_MAX);
-const size = z.number().finite().min(CANVAS_SIZE_MIN).max(CANVAS_SIZE_MAX);
 const rowVersion = z.number().int().min(0);
 const noteText = text(CANVAS_NOTE_LENGTH);
+/** A section is drawn around cards, so it may be far larger than one. */
+const boardSize = z.number().finite().min(CANVAS_SIZE_MIN).max(CANVAS_SECTION_SIZE_MAX);
+const title = z.string().trim().min(1).max(CANVAS_SECTION_TITLE_LENGTH).refine((value) => !value.includes("\0"));
 
 /** Which of `ref`'s fields each kind takes; `versionId` is a video's alone, `blockId` a script block's. */
 const newItemSchema = z
@@ -30,15 +36,22 @@ const newItemSchema = z
     ref: z.strictObject({ id, versionId: id.optional(), blockId: id.max(SCRIPT_BLOCK_ID_LENGTH).optional() }).optional(),
     x: coordinate,
     y: coordinate,
-    width: size,
-    height: size,
+    width: boardSize,
+    height: boardSize,
     noteText: noteText.optional(),
+    title: title.optional(),
     tone: z.enum(CANVAS_TONES).optional(),
   })
-  .refine((item) => (item.kind === "note") === (item.ref === undefined), { path: ["ref"], message: "Every card but a note points at something." })
+  .refine((item) => (item.kind === "note" || item.kind === "section") === (item.ref === undefined), { path: ["ref"], message: "Every card but a note and a section points at something." })
+  .refine((item) => (item.kind === "section") === (item.title !== undefined), { path: ["title"], message: "A section has a title, and nothing else does." })
+  .refine((item) => item.kind === "section" || (item.width <= CANVAS_SIZE_MAX && item.height <= CANVAS_SIZE_MAX), { path: ["width"], message: `A card is at most ${CANVAS_SIZE_MAX} across.` })
   .refine((item) => (item.kind === "note") === (item.noteText !== undefined), { path: ["noteText"], message: "Only a note has text." })
   .refine((item) => item.ref?.versionId === undefined || item.kind === "deliverable", { path: ["ref", "versionId"], message: "Only a video's card names a version." })
   .refine((item) => (item.kind === "script_block") === (item.ref?.blockId !== undefined), { path: ["ref", "blockId"], message: "A block card names one block." });
+
+/** What a publication holds of the annotation layer (OV-API-SPEC §3): drawings, sections and arrows' words. */
+export const CANVAS_PUBLICATION_SHAPE_KINDS = [...DRAWING_KINDS, "section", "edge_label"] as const;
+export type CanvasPublicationShapeKind = (typeof CANVAS_PUBLICATION_SHAPE_KINDS)[number];
 
 export const CANVAS_ADD_LIMIT = 100;
 export const CANVAS_BATCH_LIMIT = 200;
@@ -55,11 +68,12 @@ export const updateCanvasItemsSchema = z.strictObject({
         expectedRowVersion: rowVersion,
         x: coordinate.optional(),
         y: coordinate.optional(),
-        width: size.optional(),
-        height: size.optional(),
+        width: boardSize.optional(),
+        height: boardSize.optional(),
         /** Stack it just under this card; `null` puts it on top. */
         before: id.nullable().optional(),
         noteText: noteText.optional(),
+        title: title.optional(),
         tone: z.enum(CANVAS_TONES).optional(),
       }),
     )
@@ -71,10 +85,49 @@ export const removeCanvasItemsSchema = z.strictObject({ ids: z.array(id).min(1).
 
 const label = z.string().trim().max(CANVAS_EDGE_LABEL_LENGTH).refine((value) => !value.includes("\0")).nullable();
 export const addCanvasEdgeSchema = z
-  .strictObject({ fromItemId: id, toItemId: id, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional() })
+  .strictObject({ fromItemId: id, toItemId: id, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional(), tone: z.enum(CANVAS_TONES).optional() })
   .refine((edge) => edge.fromItemId !== edge.toItemId, { path: ["toItemId"], message: "An arrow joins two cards." });
-export const updateCanvasEdgeSchema = z.strictObject({ expectedRowVersion: rowVersion, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional() });
+export const updateCanvasEdgeSchema = z.strictObject({ expectedRowVersion: rowVersion, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional(), tone: z.enum(CANVAS_TONES).optional() });
 export const canvasRowVersionQuerySchema = z.strictObject({ expectedRowVersion: z.coerce.number().int().min(0) });
+
+export const CANVAS_SHAPE_PAGE_SIZE = 1000;
+export const listCanvasShapesQuerySchema = z.strictObject({
+  cursor: z.string().max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(CANVAS_SHAPE_PAGE_SIZE).default(CANVAS_SHAPE_PAGE_SIZE),
+});
+export const addCanvasShapesSchema = z.strictObject({
+  shapes: z
+    .array(newBoardShapeSchema)
+    .min(1)
+    .max(CANVAS_ADD_LIMIT)
+    .refine((shapes) => unique(shapes.flatMap((shape) => (shape.id === undefined ? [] : [shape.id]))), "Each drawing once."),
+});
+/** `id` as the database holds it, so that one written in capitals is the same drawing. */
+const shapeRef = { id: z.uuid().toLowerCase(), expectedRowVersion: rowVersion };
+export const updateCanvasShapesSchema = z.strictObject({
+  shapes: z
+    .array(
+      z.strictObject({
+        ...shapeRef,
+        /** The fields of the drawing's kind, judged against that kind once it is read. */
+        geometry: z.record(z.string(), z.unknown()).optional(),
+        color: z.enum(DRAWING_COLORS).optional(),
+        width: z.enum(DRAWING_WIDTHS).optional(),
+        z: z.number().int().min(-CANVAS_SHAPE_Z_MAX).max(CANVAS_SHAPE_Z_MAX).optional(),
+      }),
+    )
+    .min(1)
+    .max(CANVAS_BATCH_LIMIT)
+    .refine((shapes) => unique(shapes.map((shape) => shape.id)), "Each drawing once."),
+});
+/** Which drawings to remove, or to bring back. */
+export const pickCanvasShapesSchema = z.strictObject({
+  shapes: z
+    .array(z.strictObject(shapeRef))
+    .min(1)
+    .max(CANVAS_BATCH_LIMIT)
+    .refine((shapes) => unique(shapes.map((shape) => shape.id)), "Each drawing once."),
+});
 
 const onItsCard = (at: number) => at >= 0 && at <= 1;
 /** A pin on a card is a fraction of the card; one on the board is a place on it. */
@@ -82,6 +135,8 @@ const pin = z
   .strictObject({ x: coordinate, y: coordinate, space: z.enum(CANVAS_PIN_SPACES) })
   .refine(({ x, y, space }) => space !== "item" || (onItsCard(x) && onItsCard(y)), "A pin on a card lies within it.");
 export const publishCanvasSchema = z.strictObject({
+  /** Drawings, sections and arrows' words go out only when this is asked for. */
+  includeAnnotations: z.boolean().default(false),
   /** "Tell the client": their contacts hear of it in the Inbox and by mail. */
   tellClient: z.boolean().optional(),
 });
@@ -109,6 +164,20 @@ export type UpdateCanvasItemsInput = z.infer<typeof updateCanvasItemsSchema>;
 export type AddCanvasEdgeInput = z.infer<typeof addCanvasEdgeSchema>;
 export type UpdateCanvasEdgeInput = z.infer<typeof updateCanvasEdgeSchema>;
 export type CanvasPinInput = z.infer<typeof pin>;
+export type NewCanvasShape = z.output<typeof newBoardShapeSchema>;
+export type UpdateCanvasShapesInput = z.output<typeof updateCanvasShapesSchema>;
+export type PickCanvasShapesInput = z.output<typeof pickCanvasShapesSchema>;
+
+/** A drawing on the live board, as the team reads it. `z` is its place among the drawings. */
+export interface CanvasShapeWire {
+  readonly id: string;
+  readonly kind: DrawingKind;
+  readonly color: DrawingColor;
+  readonly width: DrawingWidth;
+  readonly geometry: DrawingGeometry;
+  readonly z: number;
+  readonly rowVersion: number;
+}
 
 export interface CanvasItemWire {
   readonly id: string;
@@ -120,6 +189,8 @@ export interface CanvasItemWire {
   readonly stackKey: string;
   readonly ref: { readonly id: string; readonly versionId?: string; readonly blockId?: string } | null;
   readonly noteText?: string;
+  /** A section's name; no other card has one. */
+  readonly title?: string;
   readonly tone: CanvasTone;
   readonly rowVersion: number;
 }
@@ -129,6 +200,8 @@ export interface CanvasEdgeWire {
   readonly to: string;
   readonly label: string | null;
   readonly style: CanvasEdgeStyle;
+  /** Left out when neutral. */
+  readonly tone?: CanvasTone;
   readonly rowVersion: number;
 }
 
@@ -150,6 +223,18 @@ export interface CanvasExternalItem {
 export interface CanvasPortalItem extends CanvasExternalItem {
   readonly cardToken: string;
 }
+/**
+ * One piece of a publication's annotation layer. Cards are named by their place among those the
+ * reader is shown; there are no ids, authors or row versions.
+ */
+export type CanvasExternalAnnotation = { readonly ordinal: number; readonly color: string } & (
+  | { readonly kind: "stroke"; readonly width: DrawingWidth; readonly geometry: { readonly points: readonly (readonly [number, number])[] } }
+  | { readonly kind: "line" | "arrow"; readonly width: DrawingWidth; readonly geometry: { readonly from: readonly [number, number]; readonly to: readonly [number, number] } }
+  | { readonly kind: "rect" | "ellipse"; readonly width: DrawingWidth; readonly geometry: { readonly x: number; readonly y: number; readonly w: number; readonly h: number } }
+  | { readonly kind: "text"; readonly width: DrawingWidth; readonly geometry: { readonly x: number; readonly y: number }; readonly text: string }
+  | { readonly kind: "section"; readonly geometry: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly text: string }
+  | { readonly kind: "edge_label"; readonly geometry: { readonly from: number; readonly to: number }; readonly text: string | null }
+);
 export interface CanvasExternalEdge {
   readonly from: number;
   readonly to: number;
@@ -168,6 +253,8 @@ export const canvasChangeSchema = z.object({
   canvasId: id,
   itemIds: z.array(id).max(CANVAS_BATCH_LIMIT),
   removedIds: z.array(id).max(CANVAS_BATCH_LIMIT),
+  shapeIds: z.array(id).max(CANVAS_BATCH_LIMIT).default([]),
+  removedShapeIds: z.array(id).max(CANVAS_BATCH_LIMIT).default([]),
 });
 export const canvasChangeMessageSchema = canvasChangeSchema.extend({ workspaceId: id });
 export type CanvasChange = z.infer<typeof canvasChangeSchema>;

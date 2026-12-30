@@ -53,6 +53,15 @@ describe("view preferences", () => {
     expect((await read("pm", "tasks")).prefs).toEqual({});
   });
 
+  it("keeps how wide a script is read, and no other width", async () => {
+    expect(await read("editor", "scripts")).toEqual({ scope: "scripts", prefs: {} });
+    expect((await save("editor", "scripts", { width: "two_column" })).statusCode).toBe(200);
+    expect(await read("editor", "scripts")).toEqual({ scope: "scripts", prefs: { width: "two_column" } });
+    for (const prefs of [{ width: "two-column" }, { width: "narrow" }, { width: "wide", lens: "grid" }]) {
+      expect((await save("editor", "scripts", prefs)).statusCode, JSON.stringify(prefs)).toBe(422);
+    }
+  });
+
   it("can still be saved while the workspace is read-only", async () => {
     await handle.db.update(workspaces).set({ status: "read_only" }).where(eq(workspaces.id, "a"));
     try {

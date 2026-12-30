@@ -24,6 +24,7 @@ export const APPEND_ONLY_TABLES = [
   "editor_ledger_entries",
   "canvas_publication_items",
   "canvas_publication_edges",
+  "canvas_publication_shapes",
 ] as const;
 
 /** Tables `app_runtime` may add to and remove from, and never rewrite. A new one needs a REVOKE in its migration. */
