@@ -1,6 +1,6 @@
 /**
- * B2a: comments are stored by the frame the client sends (§9.2), drawing
- * creation is refused (Q4) and replies are one level deep (Q5).
+ * B2a: comments are stored by the frame the client sends (§9.2), a drawing from
+ * outside the team is refused (Q4) and replies are one level deep (Q5).
  */
 import { comments, eq, versions, videoAnnotations } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -63,9 +63,9 @@ describe("comment create carries the frame", () => {
     expect(await stored(w.versionId)).toHaveLength(0);
   });
 
-  it("refuses a drawing and writes nothing", async () => {
+  it("refuses a client's drawing and writes nothing", async () => {
     const w = await probed();
-    const response = await as("pm", "POST", url(w.versionId), {
+    const response = await as("client", "POST", url(w.versionId), {
       body: "Circle this",
       frame: 10,
       annotation: { aspectRatio: "16:9", elements: [{ id: "e1", type: "freedraw", x: 0.1, y: 0.1 }] },
