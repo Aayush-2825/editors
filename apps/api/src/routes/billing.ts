@@ -57,6 +57,7 @@ import { applyProviderMessage } from "../commands/provider-messages.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
+import { rateLimited } from "../plugins/auth-rate-limit.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 
 export interface BillingRoutesDeps {
@@ -359,6 +360,9 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
     // parsed only once the signature over those bytes has passed.
     await app.register(async (plain) => {
       const webhooks = plain.withTypeProvider<ZodTypeProvider>();
+      // A provider sends bursts from a few addresses and counts a 429 as a failure, so a signed
+      // delivery is never limited. Refused ones are, with the server's own limit per address.
+      const countRefused = plain.createRateLimit({ keyGenerator: (request) => `webhook-refused:${request.ip}` });
       webhooks.removeContentTypeParser("application/json");
       webhooks.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, body, done) => {
         rawBodies.set(request, body as Buffer);
@@ -372,6 +376,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               provider: z.enum(BILLING_PROVIDERS),
             }),
           },
+          config: { rateLimit: false },
           // Before parsing and validation: an unsigned delivery learns nothing,
           // not even whether its body is JSON. No secret configured refuses all.
           preValidation: async (request) => {
@@ -381,10 +386,14 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             };
             const { provider } = request.params as { provider: BillingProviderName };
             const raw = rawBodies.get(request) ?? Buffer.alloc(0);
-            const refused = new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+            const refuse = async (): Promise<never> => {
+              const count = await countRefused(request);
+              if (!count.isAllowed && count.isExceeded) throw rateLimited(count.ttl / 1000);
+              throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+            };
             // A provider's own message is told by its signature header.
             if (provider !== "manual" && (header("stripe-signature") ?? header("x-razorpay-signature")) !== undefined) {
-              if (!deps.providers[provider]?.verify(raw, request.headers)) throw refused;
+              if (!deps.providers[provider]?.verify(raw, request.headers)) await refuse();
               return;
             }
             const valid =
@@ -395,7 +404,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
                 signature: header("x-billing-signature"),
                 timestamp: header("x-billing-timestamp"),
               });
-            if (!valid) throw refused;
+            if (!valid) await refuse();
             let body: unknown;
             try {
               body = JSON.parse(raw.toString("utf8"));
