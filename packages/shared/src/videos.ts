@@ -1,6 +1,7 @@
 import { mentionsSchema } from "./input.js";
 export { COMMENT_MENTIONS_LIMIT, MENTION_CANDIDATES_LIMIT } from "./input.js";
 import { z } from "zod";
+import type { DrawingShape } from "./drawing.js";
 import { pageQuerySchema } from "./pagination.js";
 import { SHARE_LINK_LABEL_LENGTH } from "./review.js";
 import { SCRIPT_BLOCK_ID_LENGTH } from "./script-limits.js";
@@ -51,90 +52,8 @@ export const REVIEW_DECISIONS = ["approved", "changes_requested"] as const;
 export type ReviewDecision = (typeof REVIEW_DECISIONS)[number];
 export const reviewDecisionSchema = z.enum(REVIEW_DECISIONS);
 
-/**
- * Normalized Excalidraw element coordinate subset stored in `0..1` relative
- * to the video frame width & height so annotations scale cleanly across
- * 16:9, 9:16, 1:1, and 4:5 aspect ratios.
- */
-export const normalizedAnnotationElementSchema = z
-  .object({
-    id: z.string().min(1),
-    type: z.string().min(1),
-    x: z.number().finite(),
-    y: z.number().finite(),
-    width: z.number().finite().optional(),
-    height: z.number().finite().optional(),
-    strokeColor: z.string().optional(),
-    backgroundColor: z.string().optional(),
-    strokeWidth: z.number().finite().optional(),
-    points: z.array(z.tuple([z.number().finite(), z.number().finite()])).optional(),
-    text: z.string().optional(),
-  })
-  .passthrough();
-
-export type NormalizedAnnotationElement = z.infer<
-  typeof normalizedAnnotationElementSchema
->;
-
-export function normalizeExcalidrawElements(
-  elements: readonly Record<string, unknown>[],
-  canvasWidth: number,
-  canvasHeight: number,
-): NormalizedAnnotationElement[] {
-  const safeW = canvasWidth > 0 ? canvasWidth : 1;
-  const safeH = canvasHeight > 0 ? canvasHeight : 1;
-
-  return elements.map((el) => {
-    const x = typeof el.x === "number" ? el.x / safeW : 0;
-    const y = typeof el.y === "number" ? el.y / safeH : 0;
-    const width = typeof el.width === "number" ? el.width / safeW : undefined;
-    const height = typeof el.height === "number" ? el.height / safeH : undefined;
-    const points = Array.isArray(el.points)
-      ? el.points.map((pt) => {
-          if (Array.isArray(pt) && pt.length >= 2) {
-            return [Number(pt[0]) / safeW, Number(pt[1]) / safeH] as [
-              number,
-              number,
-            ];
-          }
-          return [0, 0] as [number, number];
-        })
-      : undefined;
-
-    return {
-      ...el,
-      id: typeof el.id === "string" ? el.id : "el",
-      type: typeof el.type === "string" ? el.type : "freedraw",
-      x,
-      y,
-      ...(width !== undefined ? { width } : {}),
-      ...(height !== undefined ? { height } : {}),
-      ...(points !== undefined ? { points } : {}),
-    };
-  });
-}
-
-export function denormalizeExcalidrawElements(
-  elements: readonly NormalizedAnnotationElement[],
-  canvasWidth: number,
-  canvasHeight: number,
-): Record<string, unknown>[] {
-  const safeW = canvasWidth > 0 ? canvasWidth : 1;
-  const safeH = canvasHeight > 0 ? canvasHeight : 1;
-
-  return elements.map((el) => ({
-    ...el,
-    x: el.x * safeW,
-    y: el.y * safeH,
-    ...(el.width !== undefined ? { width: el.width * safeW } : {}),
-    ...(el.height !== undefined ? { height: el.height * safeH } : {}),
-    ...(el.points !== undefined
-      ? {
-          points: el.points.map(([px, py]) => [px * safeW, py * safeH]),
-        }
-      : {}),
-  }));
-}
+/** @deprecated The old name of a drawing; the web app still imports it. */
+export type NormalizedAnnotationElement = DrawingShape;
 
 /** To the client, a first note takes the replies named with it; the others stay with the team. */
 export const changeCommentAudienceSchema = z

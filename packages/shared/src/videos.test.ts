@@ -1,40 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  denormalizeExcalidrawElements,
-  formatTimecodeMs,
-  normalizeExcalidrawElements,
-} from "./videos.js";
+import { formatTimecodeMs } from "./videos.js";
 
-describe("Phase 3 video contracts & Excalidraw coordinate normalization", () => {
-  it("normalizes and denormalizes Excalidraw elements across 16:9 and 9:16 aspect ratios", () => {
-    const raw = [
-      {
-        id: "rect-1",
-        type: "rectangle",
-        x: 960,
-        y: 540,
-        width: 480,
-        height: 270,
-        points: [
-          [0, 0],
-          [480, 270],
-        ],
-      },
-    ];
-
-    const normalized = normalizeExcalidrawElements(raw, 1920, 1080);
-    expect(normalized[0]?.x).toBeCloseTo(0.5);
-    expect(normalized[0]?.y).toBeCloseTo(0.5);
-    expect(normalized[0]?.width).toBeCloseTo(0.25);
-    expect(normalized[0]?.height).toBeCloseTo(0.25);
-
-    const vertical = denormalizeExcalidrawElements(normalized, 1080, 1920);
-    expect(vertical[0]?.x).toBe(540);
-    expect(vertical[0]?.y).toBe(960);
-    expect(vertical[0]?.width).toBe(270);
-    expect(vertical[0]?.height).toBe(480);
-  });
-
+describe("Phase 3 video contracts", () => {
   it("formats timecodes", () => {
     expect(formatTimecodeMs(65_500, 24)).toBe("01:05:12");
   });
