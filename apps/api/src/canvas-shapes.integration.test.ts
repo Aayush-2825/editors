@@ -69,6 +69,15 @@ describe("drawings on a board", () => {
     expect({ ...after, canvas: null }).toEqual({ ...JSON.parse(before), canvas: null });
   });
 
+  it("are listed in as many queries for fifty as for one", async () => {
+    await clear();
+    await added();
+    const one = await queriesOf(() => list());
+    await added(Array.from({ length: 49 }, () => line()));
+    expect(one).toBeGreaterThan(0);
+    expect(await queriesOf(() => list())).toBe(one);
+  });
+
   it("answer the same for the same id and body, and refuse the id for anything else", async () => {
     await clear();
     const id = randomUUID();
