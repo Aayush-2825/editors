@@ -130,6 +130,7 @@ describe("transition tables", () => {
         "read_only -> suspended : suspend [platform_admin]",
         "suspended -> active : unsuspend [platform_admin]",
         "active -> read_only : admin_lock [platform_admin]",
+        "read_only -> read_only : admin_lock [platform_admin]",
       ]),
     );
   });
