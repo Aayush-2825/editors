@@ -11,29 +11,33 @@
 
   /* 2.1 Studio Graphite: four steps, from the shell to what floats */
   --surface-0: #0b0b0e;
-  --surface-1: #111115;
-  --surface-2: #18181f;
-  --surface-3: #21212a;
+  --surface-1: #15151b;
+  --surface-2: #1f1f27;
+  --surface-3: #2a2a34;
   /* What each step is for. Components read these names, not the steps. */
-  --bg-chrome: var(--surface-0);
-  --bg-canvas: var(--surface-1);
+  --bg-canvas: var(--surface-0);
+  --bg-chrome: var(--surface-1);
+  --bg-surface: var(--surface-1);
   --bg-inset: var(--surface-2);
-  --bg-surface: var(--surface-2);
-  --bg-raised: var(--surface-2);
+  /* An item standing on a panel region, a rail or a board (12.8). */
+  --bg-object: var(--surface-2);
+  --bg-raised: var(--surface-3);
   --bg-selected: var(--surface-3);
   --bg-floating: var(--surface-3);
   /* Not a step: the player stays near black, so that nothing around it skews a grade. */
   --media-stage: #050505;
-  --border-subtle: #262630;
-  --border-frame: #383844;
-  --border-control: #6f6f7e;
+  --border-subtle: #34343f;
+  /* Pictures, secondary buttons, segmented controls and floating layers. */
+  --border-frame: #44444f;
+  /* Fields, selects, checkboxes and toggles: 3:1 on every step. */
+  --border-control: #767686;
   --overlay-scrim: rgb(0 0 0 / 0.6);
 
   /* 2.2 Text and accent */
   --fg-strong: #ffffff;
   --fg-primary: #f0f0f5;
   --fg-secondary: #a1a1b0;
-  --fg-muted: #8a8a99;
+  --fg-muted: #9494a3;
   --fg-disabled: #5a5a66;
   /* The one primary action. Its lighter form is for words and for the bar of what is active. */
   --accent-bg: #5e6ad2;
@@ -59,17 +63,17 @@
   --status-success-on: #050505;
 
   --status-progress-solid: #c084fc;
-  --status-progress-fg: #c084fc;
+  --status-progress-fg: #cd9bfd;
   --status-progress-tint: color-mix(in srgb, var(--status-progress-solid) 14%, transparent);
   --status-progress-on: #050505;
 
   --status-info-solid: #60a5fa;
-  --status-info-fg: #60a5fa;
+  --status-info-fg: #7ab2fb;
   --status-info-tint: color-mix(in srgb, var(--status-info-solid) 14%, transparent);
   --status-info-on: #050505;
 
   --status-neutral-solid: #a1a1aa;
-  --status-neutral-fg: #a1a1aa;
+  --status-neutral-fg: #b0b0b9;
   --status-neutral-tint: color-mix(in srgb, var(--status-neutral-solid) 14%, transparent);
   --status-neutral-on: #050505;
 
@@ -96,6 +100,8 @@
   --panel-w: 380px;
   --panel-w-min: 340px;
   --panel-w-max: 420px;
+  /* The docked rail of a studio page (4.4). */
+  --studio-rail-w: 340px;
 
   /* 6.4 What shares the screen with the player, so the stage can leave room */
   /* Title and secondary controls, above the player. */
@@ -117,6 +123,8 @@
   --row-h: 44px;
   --card-pad: 12px;
   --control-h: 32px;
+  /* The one primary action, on a fine pointer. */
+  --control-h-cta: 32px;
 
   /*
    * Flat sizes (12.5). They stand beside --row-h and --control-h, which the
@@ -138,12 +146,20 @@
   }
 }
 
+@media (min-width: 1900px) {
+  :root,
+  .dark {
+    --studio-rail-w: 380px;
+  }
+}
+
 [data-density="comfortable"] {
   --row-h: 56px;
   --card-pad: 20px;
   --control-h: 40px;
   --row-h-flat: 44px;
   --control-h-flat: 36px;
+  --control-h-cta: 36px;
 }
 
 /*
@@ -156,6 +172,7 @@
   --control-h: 44px;
   --row-h-flat: 44px;
   --control-h-flat: 44px;
+  --control-h-cta: 44px;
   --toolbar-h: 44px;
 }
 
@@ -169,6 +186,7 @@ body:has([data-density="console"]) [role="menuitem"] {
   --control-h: 44px;
   --row-h-flat: 44px;
   --control-h-flat: 44px;
+  --control-h-cta: 44px;
 }
 
 /* A toast's 20px close button, hit over 24px, and over 44 on touch and in the console, without
@@ -197,6 +215,7 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   --control-h: 32px;
   --row-h-flat: 36px;
   --control-h-flat: 28px;
+  --control-h-cta: 32px;
 }
 
 /*
@@ -255,6 +274,7 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   --color-media-stage: var(--media-stage);
   --color-inset: var(--bg-inset);
   --color-surface: var(--bg-surface);
+  --color-object: var(--bg-object);
   --color-raised: var(--bg-raised);
   --color-selected: var(--bg-selected);
   --color-floating: var(--bg-floating);
@@ -312,6 +332,8 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   /* Radii (2.5) */
   /* The 2px of flat controls and floating layers. Layout has no radius at all. */
   --radius-control: 2px;
+  /* A tonal panel on the page (12.8), and nothing else. */
+  --radius-panel: 4px;
   /* Legacy, as are the three below: becomes 2px when its last user has moved. */
   --radius-sm: 4px;
   --radius-tile: 8px;
@@ -330,9 +352,15 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   --spacing-control: var(--control-h);
   --spacing-row-flat: var(--row-h-flat);
   --spacing-control-flat: var(--control-h-flat);
+  --spacing-control-cta: var(--control-h-cta);
+  --spacing-studio-rail: var(--studio-rail-w);
   --spacing-tree-row: var(--tree-row-h);
 
   --container-portal: 1120px;
+  --container-reading: 760px;
+  --container-dashboard: 1440px;
+  /* The third column of a dashboard. */
+  --breakpoint-wide: 1440px;
 
   /* Typography (2.4) */
   --font-sans: var(--font-jakarta), "Plus Jakarta Sans", system-ui, sans-serif;
@@ -650,13 +678,13 @@ pre {
  */
 @utility layer-floating {
   background-color: var(--bg-floating);
-  --bg-selected: var(--surface-1);
+  --bg-raised: var(--surface-2);
+  --bg-selected: var(--surface-2);
 }
 
-/* A drawer or a side panel stands on the step of controls, so hover in it is one higher. */
+/* A drawer or a side panel is a panel: hover and selection in it are already above it. */
 @utility layer-drawer {
-  background-color: var(--surface-2);
-  --bg-raised: var(--surface-3);
+  background-color: var(--surface-1);
 }
 
 /* The controls in it are all as high as each other: `FilterBar`. */
@@ -682,6 +710,21 @@ pre {
  */
 @utility grid-cols-media {
   grid-template-columns: repeat(auto-fill, minmax(min(max(280px, (100% - 48px) / 4), 100%), 1fr));
+
+  /* Five from 1920px: 64px is the four gaps. */
+  @media (min-width: 1920px) {
+    grid-template-columns: repeat(auto-fill, minmax(min(max(280px, (100% - 64px) / 5), 100%), 1fr));
+  }
+}
+
+/* Folders as compact cards, 240px at least. */
+@utility grid-cols-folders {
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+}
+
+/* A card whose last row is at its foot, so that the feet of a line of cards are level. */
+@utility grid-rows-media-card {
+  grid-template-rows: auto 1fr auto;
 }
 
 /* The browser's own player without its pill: square, on what it stands on. */

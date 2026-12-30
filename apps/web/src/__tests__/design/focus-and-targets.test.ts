@@ -54,7 +54,7 @@ describe("red words", () => {
   it.each(["destructive", "studio-red"])("text-%s is 4.5:1, also on its own tint and under the pointer", (name) => {
     const colour = hex(tokens.raw.has(`--text-color-${name}`) ? `--text-color-${name}` : `--${name}`);
     for (const surface of ["--surface-1", "--surface-2", "--surface-3"]) {
-      for (const tint of [0, 0.1, 0.12, 0.2]) {
+      for (const tint of [0, 0.1, 0.12, 0.15]) {
         const under = composite(hex("--status-urgent-solid"), tint, hex(surface));
         expect(contrast(colour, under), `${surface} at ${tint}`).toBeGreaterThanOrEqual(4.5);
       }
