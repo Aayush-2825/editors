@@ -2,7 +2,7 @@
  * The annotation layer of a publication (OV-API-SPEC §6): team only unless it is asked for,
  * and never over a card the reader is not shown.
  */
-import { canvasPublicationShapes, canvases, comments, eq, versions } from "@repo/db/testing";
+import { canvasEdges, canvasPublicationShapes, canvases, comments, eq, versions } from "@repo/db/testing";
 import type { StorageClient } from "@repo/storage";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, ownerPool } from "../test/fixtures.js";
@@ -149,5 +149,63 @@ describe("the box on", () => {
       expect(results.map((answer) => answer.statusCode)).toEqual(changeLeads ? [200, 201] : [201, 200]);
       expect(texts(await layer())).toEqual([changeLeads ? "after" : "before"]);
     }
+  });
+});
+
+describe("a section round something the reader is not shown", () => {
+  const section = (over: object = {}) => card({ kind: "section", title: "MARKER roadmap", x: 0, y: 0, width: 1000, height: 800, ...over });
+
+  it("goes with all that lies in it, a note of the team's among it, in the preview and in the publication", async () => {
+    await clear();
+    const { deliverableId } = await world();
+    await video(deliverableId, 100, 100);
+    await section();
+    await card({ kind: "note", noteText: "team only", x: 600, y: 500 });
+    await draw(word("Internal Q3", 100, 600), word("outside", 3000, 3000));
+    const seen = await preview();
+    expect(texts(seen.annotations)).toEqual(["outside"]);
+    expect(seen.annotationsLeftOut).toBe(2);
+    ok(await publish(), 201);
+    expect(texts(await layer())).toEqual(["outside"]);
+  });
+
+  it.each(["hidden", "purged"])("goes on a read with its caption once the video in it is %s", async (how) => {
+    await clear();
+    const [one, two] = [await world(), await world()];
+    await video(one.deliverableId, 100, 100);
+    await video(two.deliverableId, 3000, 100);
+    await section();
+    await draw(word("Internal Q3", 100, 600), word("outside", 3000, 3000));
+    const { id } = ok(await publish(), 201).publication as { id: string };
+    const open = await guest();
+    expect(texts(await layer())).toEqual(["Internal Q3", "MARKER roadmap", "outside"]);
+    if (how === "hidden") await handle.db.update(versions).set({ isClientVisible: false }).where(eq(versions.id, one.versionId));
+    else await ownerPool().query("DELETE FROM canvas_publication_items WHERE publication_id = $1 AND ordinal = 0", [id]);
+    expect(texts(await layer())).toEqual(["outside"]);
+    expect(texts((ok(await open()).canvas as { annotations: Annotation[] }).annotations)).toEqual(["outside"]);
+  });
+});
+
+describe("two arrows the same way between two cards", () => {
+  it("publish the newer one, as the board draws it on top, and count what the older one said", async () => {
+    await clear();
+    const [one, two] = [await world(), await world()];
+    const a = await video(one.deliverableId, 0);
+    const b = await video(two.deliverableId, 1000);
+    const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, PROJECT));
+    const edge = (id: string, minutesAgo: number, extra: object) =>
+      handle.db.insert(canvasEdges).values({ id, workspaceId: "a", canvasId: canvas!.id, fromItemId: a.id, toItemId: b.id, createdAt: new Date(Date.now() - minutesAgo * 60_000), ...extra });
+    // The older has the higher id, and the newest says nothing of its own.
+    await edge("ffffffff-ffff-4fff-8fff-ffffffffffff", 3, { label: "old words" });
+    await edge("00000000-0000-4000-8000-000000000001", 2, { label: "new words" });
+    const seen = await preview();
+    expect(texts(seen.annotations)).toEqual(["new words"]);
+    expect(seen.annotationsLeftOut).toBe(1);
+    ok(await publish(), 201);
+    expect(texts(await layer())).toEqual(["new words"]);
+    await edge("11111111-1111-4111-8111-111111111111", 1, {});
+    const after = await preview();
+    expect(after.annotations).toEqual([]);
+    expect(after.annotationsLeftOut).toBe(2);
   });
 });

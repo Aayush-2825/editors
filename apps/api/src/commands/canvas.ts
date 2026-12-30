@@ -506,13 +506,18 @@ export async function publishable(repo: ScopedRepository, projectId: string, can
   const top = Math.min(...kept.map(({ card }) => card.y));
   const items = kept.map(({ card, shown }, ordinal) => ({ ordinal, x: card.x - left, y: card.y - top, width: card.width, height: card.height, shown }));
   const ordinalOf = new Map(kept.map(({ card }, ordinal) => [card.id, ordinal]));
-  const drawn = kept.length === 0 ? [] : await repo.select().from(canvasEdges).where(eq(canvasEdges.canvasId, canvasId)).orderBy(asc(textId(canvasEdges.id)));
-  const edges = new Map(
-    drawn.flatMap((edge) => {
-      const [fromOrdinal, toOrdinal] = [ordinalOf.get(edge.fromItemId), ordinalOf.get(edge.toItemId)];
-      return fromOrdinal === undefined || toOrdinal === undefined ? [] : [[`${fromOrdinal}:${toOrdinal}`, { fromOrdinal, toOrdinal, style: edge.style, label: edge.label, tone: edge.tone }] as const];
-    }),
-  );
+  // Oldest first, as the board draws them, so that of two arrows one way the one on top is kept.
+  const drawn = kept.length === 0 ? [] : await repo.select().from(canvasEdges).where(eq(canvasEdges.canvasId, canvasId)).orderBy(asc(canvasEdges.createdAt), asc(textId(canvasEdges.id)));
+  const edges = new Map<string, { fromOrdinal: number; toOrdinal: number; style: CanvasEdgeRow["style"]; label: string | null; tone: CanvasEdgeRow["tone"] }>();
+  /** Words or a colour of an arrow that a newer one covers. */
+  let covered = 0;
+  for (const { fromItemId, toItemId, style, label, tone } of drawn) {
+    const [fromOrdinal, toOrdinal] = [ordinalOf.get(fromItemId), ordinalOf.get(toItemId)];
+    if (fromOrdinal === undefined || toOrdinal === undefined) continue;
+    const under = edges.get(`${fromOrdinal}:${toOrdinal}`);
+    if (under && (under.label !== null || under.tone !== "neutral")) covered += 1;
+    edges.set(`${fromOrdinal}:${toOrdinal}`, { fromOrdinal, toOrdinal, style, label, tone });
+  }
   const shapes =
     kept.length === 0
       ? []
@@ -525,5 +530,5 @@ export async function publishable(repo: ScopedRepository, projectId: string, can
     kept.length === 0
       ? { rows: [], leftOut: 0 }
       : annotationsOf({ kept: kept.map(({ card }) => card), dropped: cards.filter((card) => !ordinalOf.has(card.id)), origin: { left, top }, sections, edges: [...edges.values()], shapes });
-  return { items, edges: [...edges.values()], hidden: cards.length - kept.length, annotations };
+  return { items, edges: [...edges.values()], hidden: cards.length - kept.length, annotations: { rows: annotations.rows, leftOut: annotations.leftOut + covered } };
 }
