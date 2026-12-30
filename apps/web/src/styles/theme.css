@@ -31,7 +31,7 @@
   --folder-clip: #5dcaa5;
   --folder-photo: #f0997b;
   --folder-page: #fac775;
-  --folder-ink: #15151b;
+  --folder-ink: var(--bg-surface);
   /* Not a step: the player stays near black, so that nothing around it skews a grade. */
   --media-stage: #050505;
   --border-subtle: #34343f;
@@ -731,9 +731,9 @@ pre {
   }
 }
 
-/* Folders as compact cards, 240px at least. */
+/* Drawn folders, 240px at least; on a phone, where that would leave one to a line, two. */
 @utility grid-cols-folders {
-  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, calc(50% - 6px)), 1fr));
 }
 
 /* A card whose last row is at its foot, so that the feet of a line of cards are level. */

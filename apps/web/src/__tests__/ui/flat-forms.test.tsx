@@ -127,6 +127,10 @@ describe("flat forms", () => {
     expect(classesOf(art)).not.toContain("lucide");
     expect(art.querySelectorAll("rect").length).toBe(shape === "folder" ? 3 : 0);
     expect(art.querySelector(".fill-folder-front")).toBeTruthy();
+    // With reduced motion nothing moves at all: every move is asked for only where motion is welcome.
+    const moves = art.innerHTML.match(/[^\s"]*translate-[xy]-\d/g) ?? [];
+    expect(moves.length).toBe(shape === "folder" ? 10 : 0);
+    expect(moves.filter((move) => !move.startsWith("motion-safe:"))).toEqual([]);
   });
 
   it.each(["text", "file"] as const)("a %s has its type written in the frame", (shape) => {
