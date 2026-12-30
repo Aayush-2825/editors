@@ -66,7 +66,8 @@ Today §12 forbids a box around anything that is not a picture or a floating lay
 > - Portal cards
 > - Comment items
 > - Canvas board objects (cards, notes) and Storyboard frames and filmstrip thumbnails
-> - Raw folder cards on the Project Hub
+> - Raw folder cards and Edited video cards on the Project Hub
+> - The Home KPI tiles and `Needs attention` strip
 >
 > **One level deep.** A tonal panel never holds another tonal panel. Inside one, things are rows with hairlines or plain text. A comment item is therefore a panel only when it stands on a rail or the page, never inside another panel.
 
@@ -116,3 +117,11 @@ A **floating dock**, bottom centre of the board: one row of 32px (44px touch) bu
 - Primary CTA: **32px** high on desktop (was 28), **44px** minimum on a phone or `pointer: coarse`.
 
 **Consequence, stated:** `#44444F` measures 2.05 / 1.89 / 1.70 / 1.48 on canvas / panel / object / raised, under the 3:1 that §12.7 asks of control edges. A secondary button is still identified by its word (WCAG 1.4.11 does not require the edge then), so §12.7 would read "**field** edges 3:1". Icon-only secondary buttons must not rely on the edge either: the icon itself keeps 3:1.
+
+## P8. From the second owner review
+
+- **Visual reference (replaces "No mock-up is a reference" in the file's introduction):** `C:\dev\stitch-refs\` is the finish reference for `OV1`–`OV5b`, below real APIs, `UI-UX-SPEC.md` and these rules (`UI-UX-SPEC.md` §0).
+- **Studio bar (§4.1):** canvas, script, storyboard and review replace the 52px app top bar with one 48px studio bar. `Cmd+K` still works.
+- **Accent (§5):** the player's Play button is filled `--accent-bg`, beside the page's one primary action.
+- **Heatmap (§6.1):** cells stretch to the panel's width instead of fixed 18px squares.
+- **Nav rail (§4.1):** `Scripts` and `Chat` join.

@@ -1,7 +1,7 @@
 # OV-API: the one small server PR the studio redesign needs
 
 Status: proposal, not approved. Base read: `origin/main` `061c6f7`. No product code exists for any of it.
-Branch name suggested: `ov/api-canvas-creative`. One migration, numbered at merge (MASTER §2: slot 0032 onwards is planned for P7-A; whichever merges first takes it).
+Branch name suggested: `ov/api-canvas-creative`. One migration, numbered at merge (`main` is at `0033_billing_automation`; `P7-A3` also wants a slot, so whichever merges first takes the next).
 
 ## 0. What already exists (do not rebuild)
 
