@@ -408,6 +408,42 @@ describe("pressing Pay", () => {
   });
 });
 
+describe("an invoice waiting for its message", () => {
+  const shown = async (id: string) => {
+    const list = (await request("GET", "/invoices", undefined, null)).json() as { invoices: { id: string; isConfirming: boolean }[] };
+    const detail = (await request("GET", `/invoices/${id}`, undefined, null)).json() as { lastPayment: string | null };
+    return [list.invoices.find((item) => item.id === id)?.isConfirming, detail.lastPayment];
+  };
+  const change = (attempt: Attempt, set: Partial<typeof billingPaymentAttempts.$inferInsert>) =>
+    handle.db.update(billingPaymentAttempts).set(set).where(eq(billingPaymentAttempts.id, attempt.id));
+
+  it("is one the provider called paid, and no other can be paid into twice", async () => {
+    const { id, attempt } = await opened();
+    const other = await invoice();
+    await change(attempt, { providerPaidSeenAt: new Date() });
+    expect(await shown(id)).toEqual([true, "confirming"]);
+    expect(await shown(other)).toEqual([false, null]);
+    expect((await checkout(id)).statusCode).toBe(409);
+    expect((await checkout(other)).statusCode).toBe(201);
+  });
+
+  it("is not one whose page ran out unpaid, which gets a new page", async () => {
+    const { id, attempt } = await opened();
+    await change(attempt, { expiresAt: new Date(Date.now() - 1000) });
+    expect(await shown(id)).toEqual([false, null]);
+    const response = await checkout(id);
+    expect(response.statusCode, response.body).toBe(201);
+    expect((await attempts(id)).map((entry) => entry.status).sort()).toEqual(["expired", "open"]);
+  });
+
+  it("stops being one when an admin closes the attempt", async () => {
+    const { id, attempt } = await opened();
+    await change(attempt, { status: "abandoned", providerPaidSeenAt: new Date(), resolvedAt: new Date() });
+    expect(await shown(id)).toEqual([false, null]);
+    expect((await checkout(id)).statusCode).toBe(201);
+  });
+});
+
 describe("an invoice and its receipt", () => {
   it("show no provider id, page address or raw failure, and the receipt only once paid", async () => {
     const { id, attempt } = await opened();

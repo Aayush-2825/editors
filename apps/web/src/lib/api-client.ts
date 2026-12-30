@@ -441,6 +441,8 @@ export interface BillingInvoiceRow {
   periodStart?: string | null;
   periodEnd?: string | null;
   number?: string | null;
+  /** In the list: paid at the provider and not confirmed here, so it takes no second payment. */
+  isConfirming?: boolean;
 }
 
 /** What the owner filled in for their receipts; version 0 while there is nothing. */

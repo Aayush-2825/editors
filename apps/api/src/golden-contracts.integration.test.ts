@@ -253,6 +253,8 @@ const VISITOR = /,"canComment":(true|false),"canDecide":false,"workspaceStatus":
 const INVOICE = /("dueAt":"[^"]*"),"graceUntil":null(,"paidAt":null),"paymentMethod":null/g;
 /** Last on each invoice (P7-A2): what it is for and its number; the recorded ones have neither period nor number. */
 const INVOICE_PERIOD = /,"kind":"plan","periodStart":null,"periodEnd":null,"number":null(?=\})/g;
+/** After those: whether it waits for a provider's message; no recorded one does. */
+const INVOICE_CONFIRMING = /,"isConfirming":false(?=\})/g;
 /**
  * On each audit entry (B8, P3-A1): who, what and the change, and a cursor on the list. What an
  * entry's metadata may show is named in `audit-view.ts`; the recorded rows hold only a number of
@@ -309,7 +311,7 @@ const withoutAdditions = (url: string, answer: string): string => {
     expect(answer).toMatch(VISITOR);
     return answer.replace(VISITOR, "}");
   }
-  if (url.startsWith("/billing/invoices") && answer.startsWith("200 ")) return answer.replace(INVOICE, "$1$2").replace(INVOICE_PERIOD, "");
+  if (url.startsWith("/billing/invoices") && answer.startsWith("200 ")) return answer.replace(INVOICE, "$1$2").replace(INVOICE_CONFIRMING, "").replace(INVOICE_PERIOD, "");
   if (!url.startsWith("/share-links") || !answer.startsWith("200 ")) return answer;
   const body = JSON.parse(answer.slice(4)) as { shareLinks: object[] };
   const shareLinks = body.shareLinks.map((row) => {

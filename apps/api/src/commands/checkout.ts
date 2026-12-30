@@ -55,6 +55,16 @@ const liveAttempt = async (repo: ScopedRepository, invoiceId: string) =>
       .limit(1)
   )[0];
 
+/**
+ * The provider said it has this money, no message has come and nobody has closed the
+ * question: the invoice takes no second payment until then.
+ */
+export const awaitingMessage = and(
+  isNotNull(billingPaymentAttempts.providerPaidSeenAt),
+  isNull(billingPaymentAttempts.outcome),
+  isNull(billingPaymentAttempts.resolvedAt),
+);
+
 export async function pay(repo: ScopedRepository, input: PayInput): Promise<object> {
   const { provider: name, complete } = input;
   const answer = async (tx: ScopedRepository, invoiceId: string, page: { url: string; expiresAt: string | null }) => {
@@ -94,18 +104,11 @@ export async function pay(repo: ScopedRepository, input: PayInput): Promise<obje
     if (!provider || !takes(invoice.currency)) {
       throw new ApiHttpError(422, "PROVIDER_NOT_AVAILABLE", "This payment method isn't available for your currency.");
     }
-    // The provider said it has this money and no message has come: a second page could take it twice.
+    // A second page could take the money twice.
     const [seen] = await tx
       .select({ id: billingPaymentAttempts.id })
       .from(billingPaymentAttempts)
-      .where(
-        and(
-          eq(billingPaymentAttempts.invoiceId, invoiceId),
-          isNotNull(billingPaymentAttempts.providerPaidSeenAt),
-          isNull(billingPaymentAttempts.outcome),
-          isNull(billingPaymentAttempts.resolvedAt),
-        ),
-      )
+      .where(and(eq(billingPaymentAttempts.invoiceId, invoiceId), awaitingMessage))
       .limit(1);
     if (seen) throw paymentInProgress();
 

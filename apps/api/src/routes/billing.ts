@@ -52,7 +52,7 @@ import {
   planPrice,
   auditNewInvoice,
 } from "../commands/billing.js";
-import { pay, unpaidPlanInvoice } from "../commands/checkout.js";
+import { awaitingMessage, pay, unpaidPlanInvoice } from "../commands/checkout.js";
 import { applyProviderMessage } from "../commands/provider-messages.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
@@ -88,6 +88,16 @@ const planConfig_currency = (plan: { currency?: string } | undefined) => {
   const currency = plan?.currency ?? "USD";
   return isBillingCurrency(currency) ? currency : null;
 };
+
+/** Which of these invoices are waiting for their message, asked once for all of them. */
+async function confirmingAmong(repo: ScopedRepository, invoiceIds: string[]): Promise<Set<string>> {
+  if (invoiceIds.length === 0) return new Set();
+  const rows = await repo
+    .select({ invoiceId: billingPaymentAttempts.invoiceId })
+    .from(billingPaymentAttempts)
+    .where(and(inArray(billingPaymentAttempts.invoiceId, invoiceIds), awaitingMessage));
+  return new Set(rows.map((row) => row.invoiceId));
+}
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
@@ -126,13 +136,21 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         .orderBy(...keys.orderBy)
         .limit(keys.fetch);
       const { items, nextCursor } = keys.page(rows, (row) => row.invoice.id);
-      return { invoices: items.map((row) => row.invoice), nextCursor, _perm };
+      const confirming = await confirmingAmong(repo, items.map((row) => row.invoice.id));
+      return {
+        invoices: items.map((row) => ({
+          ...row.invoice,
+          isConfirming: confirming.has(row.invoice.id) && row.invoice.status !== "paid",
+        })),
+        nextCursor,
+        _perm,
+      };
     });
 
     app.get("/api/v1/workspace/billing/invoices/:invoiceId", { schema: { params: z.object({ invoiceId: z.string().min(1) }) } }, async (request) => {
       const { repo, _perm } = await billingReader(request);
       const invoice = await invoiceRow(repo, request.params.invoiceId);
-      const [lines, [attempt], [receipt]] = await Promise.all([
+      const [lines, [attempt], [receipt], confirming] = await Promise.all([
         repo
           .select({ kind: workspaceInvoiceLines.kind, description: workspaceInvoiceLines.description, quantity: workspaceInvoiceLines.quantity, amountCents: workspaceInvoiceLines.amountCents })
           .from(workspaceInvoiceLines)
@@ -140,13 +158,14 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           .orderBy(workspaceInvoiceLines.position),
         repo.select().from(billingPaymentAttempts).where(eq(billingPaymentAttempts.invoiceId, invoice.id)).orderBy(desc(billingPaymentAttempts.createdAt)).limit(1),
         repo.select({ number: billingReceipts.number }).from(billingReceipts).where(eq(billingReceipts.invoiceId, invoice.id)).limit(1),
+        confirmingAmong(repo, [invoice.id]),
       ]);
       // In words only: no provider's text, id or address of a payment page.
       const lastPayment = !attempt
         ? null
         : attempt.outcome === "duplicate" || attempt.outcome === "mismatch"
           ? attempt.outcome
-          : invoice.status !== "paid" && attempt.providerPaidSeenAt
+          : invoice.status !== "paid" && confirming.has(invoice.id)
             ? "confirming"
             : invoice.status !== "paid" && attempt.failureCode
               ? "failed"
