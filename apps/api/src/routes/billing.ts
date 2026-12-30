@@ -410,6 +410,8 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               if (!count.isAllowed && count.isExceeded) throw rateLimited(count.ttl / 1000);
               throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
             };
+            // The params are not validated yet, and `deps.providers` answers to any object's names.
+            if (!BILLING_PROVIDERS.includes(provider)) await refuse();
             // A provider's own message is told by its signature header.
             if (provider !== "manual" && (header("stripe-signature") ?? header("x-razorpay-signature")) !== undefined) {
               if (!deps.providers[provider]?.verify(raw, request.headers)) await refuse();
