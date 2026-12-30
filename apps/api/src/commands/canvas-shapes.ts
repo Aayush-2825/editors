@@ -32,7 +32,7 @@ const shapeInvalid = () => new ApiHttpError(422, "CANVAS_SHAPE_INVALID", "That d
 
 /** The fields of a shape's kind; refused if `jsonb` would hold more than the column does. */
 function geometryOf(shape: DrawingShape): DrawingGeometry {
-  const { kind: _kind, color: _color, width: _width, ...geometry } = shape;
+  const geometry = Object.fromEntries(Object.entries(shape).filter(([key]) => !["kind", "color", "width"].includes(key)));
   if (jsonbTextBytes(geometry) > CANVAS_SHAPE_GEOMETRY_BYTES) throw shapeInvalid();
   return geometry as DrawingGeometry;
 }

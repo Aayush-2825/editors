@@ -182,8 +182,9 @@ describe("limits", () => {
   it("counts removed drawings against the rows, and a restore against the live ones", async () => {
     await filled(CANVAS_SHAPE_ROW_LIMIT, CANVAS_SHAPE_ROW_LIMIT - 1);
     expect(outcome(await add())).toEqual([409, "CANVAS_LIMIT"]);
-    await handle.db.update(canvasShapes).set({ deletedAt: null });
-    const [row] = await handle.db.select().from(canvasShapes).limit(1);
+    const mine = eq(canvasShapes.canvasId, (await board()).id);
+    await handle.db.update(canvasShapes).set({ deletedAt: null }).where(mine);
+    const [row] = await handle.db.select().from(canvasShapes).where(mine).limit(1);
     await handle.db.update(canvasShapes).set({ deletedAt: new Date() }).where(eq(canvasShapes.id, row!.id));
     expect(outcome(await restore([{ id: row!.id, expectedRowVersion: row!.rowVersion }]))).toEqual([409, "CANVAS_LIMIT"]);
   }, 120_000);
