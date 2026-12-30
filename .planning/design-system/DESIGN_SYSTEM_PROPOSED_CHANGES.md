@@ -1,4 +1,6 @@
-# Proposed changes to DESIGN_SYSTEM.md (OV0, not yet approved)
+# Proposed changes to DESIGN_SYSTEM.md (OV0, approved)
+
+> All items were approved by the owner and copied into `DESIGN_SYSTEM.md` by `OV1`. MASTER amendment A10 (P5) is left to `OV2`.
 
 `DESIGN_SYSTEM.md` is unchanged. Nothing here applies until the owner approves it in writing; `OV1` then copies the approved items into it.
 Ratios below were computed with the WCAG relative-luminance formula (sRGB). `L*` is CIE lightness, a better guide to how far apart two dark fills look.
