@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { ProjectsShell } from "@/components/hierarchy/projects-shell";
 import { ProjectPage } from "@/components/production/project-page";
 import { blockedMove } from "@/components/production/use-edited";
+import { UploadTray } from "@/components/uploads/upload-tray";
 import { UploadsProvider } from "@/components/uploads/uploads-provider";
 import { ApiClientError } from "@/lib/api-client";
 import { file, fromDisk } from "./disk";
@@ -188,6 +189,8 @@ const view = (search = "") => {
         <ProjectsShell>
           <ProjectPage projectId="p1" />
         </ProjectsShell>
+        {/* The shell's tray, where a file that did not upload is reported. */}
+        <UploadTray />
       </UploadsProvider>
     </NuqsTestingAdapter>,
   );
@@ -216,6 +219,15 @@ describe("the header", () => {
     mocks.api.getKanbanBoard.mockResolvedValue({ statuses: [], columns: { s1: { totalCount: 4 }, s2: { totalCount: 3 } } });
     view();
     expect(await screen.findByRole("link", { name: "Tasks 7" })).toBeTruthy();
+  });
+
+  it("says Tasks with no number when they could not be counted", async () => {
+    mocks.api.getKanbanBoard.mockRejectedValue(new Error("offline"));
+    view();
+    const link = await screen.findByRole("link", { name: "Tasks" });
+    await waitFor(() => expect(mocks.api.getKanbanBoard).toHaveBeenCalled());
+    expect(link.textContent).not.toMatch(/\d/);
+    expect(screen.getByRole("heading", { level: 1, name: "Brand film" })).toBeTruthy();
   });
 
   it("keeps the description behind Details", async () => {
@@ -563,6 +575,22 @@ describe("Edited", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create video" }));
     await waitFor(() => expect(mocks.uploadFile.mock.lastCall![0].target).toEqual({ intent: "new_version", projectId: "p1", targetDeliverableId: "d5" }));
     expect(mocks.api.planVideo).toHaveBeenCalledWith("p1", expect.objectContaining({ name: "cut", description: "Warm" }), expect.any(String));
+  });
+
+  it("keeps the planned video and says so when its first file does not upload", async () => {
+    mocks.uploadFile.mockRejectedValue(new Error("offline"));
+    mocks.api.planVideo.mockResolvedValue({ deliverableId: "d5", taskId: "t5" });
+    await openNewVideo();
+    attach("cut.mp4");
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Warm" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create video" }));
+    expect(await screen.findByText("0 uploaded, 1 failed")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show files" }));
+    expect(screen.getByText("Not uploaded")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry cut.mp4" })).toBeTruthy();
+    expect(mocks.api.planVideo).toHaveBeenCalledTimes(1);
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Video created." }));
+    expect(screen.queryByRole("dialog", { name: "New video" })).toBeNull();
   });
 
   it("makes a video of each of several files, and asks only for their group", async () => {
