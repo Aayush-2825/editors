@@ -3,7 +3,7 @@ import path from "node:path";
 import * as React from "react";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { FolderItem, InlineLabel, InlineSelect, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
+import { InlineLabel, InlineSelect, MediaGlyph, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
 import { renderWithTooltips } from "../render";
 
 beforeAll(() => {
@@ -363,8 +363,8 @@ describe("the tonal cards of a project", () => {
     const select = vi.fn();
     renderWithTooltips(
       <MediaGrid aria-label="Raw folders" compact selectable>
-        <FolderItem title="Day 1" detail="4 files" onOpen={open} selected={false} onSelectedChange={select} menu={<MenuItem>Rename</MenuItem>} />
-        <FolderItem title="Day 2" detail="Empty" onOpen={open} selected onSelectedChange={select} />
+        <MediaItem tonal picture={<MediaGlyph shape="folder" />} title="Day 1" lines={["4 files"]} onOpen={open} selected={false} onSelectedChange={select} menu={<MenuItem>Rename</MenuItem>} />
+        <MediaItem tonal picture={<MediaGlyph shape="empty-folder" />} title="Day 2" lines={["Empty"]} onOpen={open} selected onSelectedChange={select} />
       </MediaGrid>,
     );
     expect(classes(screen.getByRole("grid", { name: "Raw folders" }))).toContain("grid-cols-folders");
@@ -387,7 +387,7 @@ describe("the focus ring of a tonal card", () => {
       <MediaGrid aria-label="Videos">
         <MediaItem tonal picture={<span />} title="Reel" onOpen={() => {}} />
         <MediaItem picture={<span />} title="Plain" onOpen={() => {}} />
-        <FolderItem title="Day 1" detail="Empty" onOpen={() => {}} />
+        <MediaItem tonal picture={<MediaGlyph shape="folder" />} title="Day 1" lines={["Empty"]} onOpen={() => {}} />
       </MediaGrid>,
     );
     const [tonal, plain, folder] = screen.getAllByRole("listitem");
@@ -402,4 +402,19 @@ describe("the focus ring of a tonal card", () => {
     expect(plain!.className).not.toContain("focus-visible]:outline");
     expect(plain!.querySelector("[data-media-target]")!.className).toContain("outline-offset-4");
   });
+});
+
+it("puts tiles two to a line on a phone only where it is asked to", () => {
+  renderWithTooltips(
+    <>
+      <MediaGrid aria-label="Folders" pairs>
+        <MediaItem picture={<span />} title="Spring" onOpen={() => {}} />
+      </MediaGrid>
+      <MediaGrid aria-label="Videos">
+        <MediaItem tonal picture={<span />} title="Reel" onOpen={() => {}} />
+      </MediaGrid>
+    </>,
+  );
+  expect(screen.getByRole("list", { name: "Folders" }).className).toContain("max-sm:grid-cols-2");
+  expect(screen.getByRole("list", { name: "Videos" }).className).not.toContain("grid-cols-2");
 });

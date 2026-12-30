@@ -17,7 +17,7 @@ import {
   FormDialog,
   InlineSelect,
   LoadMore,
-  FolderItem,
+  MediaGlyph,
   MediaGrid,
   MediaItem,
   OwnerStack,
@@ -383,22 +383,25 @@ export function RawSection({ projectId, perm, limited }: RawSectionProps) {
           }
         />
       ) : lens === "grid" ? (
-        // Folders first, in low cards of their own; then the files as pictures.
+        // Folders first, drawn, in narrower columns; then the files as pictures.
         <div className="flex flex-col gap-4">
           {entries.some((entry) => entry.kind === "folder") ? (
             <MediaGrid aria-label="Raw folders" compact selectable={canSelect} selecting={selected.length > 0}>
               {entries
-                .filter((entry) => entry.kind === "folder")
+                .flatMap((entry) => (entry.kind === "folder" ? [entry] : []))
                 .map((entry) => {
                   const { onOpen, detail, owners, menu, dragProps, picking } = viewOf(entry);
+                  const full = entry.row.counts.files + entry.row.counts.folders > 0;
                   return (
-                    <FolderItem
+                    <MediaItem
                       key={entry.key}
+                      tonal
                       title={entry.row.name}
-                      detail={detail}
                       onOpen={onOpen}
+                      picture={<MediaGlyph shape={full ? "folder" : "empty-folder"} />}
+                      lines={[detail]}
                       menu={menu}
-                      owners={owners}
+                      meta={owners ? [owners] : []}
                       dragProps={dragProps}
                       {...picking}
                     />

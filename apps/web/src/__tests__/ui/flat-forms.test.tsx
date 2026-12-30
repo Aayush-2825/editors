@@ -101,7 +101,7 @@ describe("flat forms", () => {
     expect(screen.getByRole("link", { name: "All" }).className).not.toMatch(/rounded-full/);
   });
 
-  it.each(["client", "folder", "empty-folder", "project", "video", "planned", "image", "sound", "text", "file"] as const)("a %s without a picture is a quiet frame with a thin icon and a word", (shape) => {
+  it.each(["client", "project", "video", "planned", "image", "sound", "text", "file"] as const)("a %s without a picture is a quiet frame with a thin icon and a word", (shape) => {
     const { container } = renderWithTooltips(<MediaGlyph shape={shape} label="HEIC" version={2} timecodeMs={5000} />);
     expect(screen.getByText("HEIC")).toBeTruthy();
     expect(screen.getByText("v2")).toBeTruthy();
@@ -118,6 +118,19 @@ describe("flat forms", () => {
       expect.arrayContaining(["border", ...(shape === "planned" ? ["border-dashed", "border-frame"] : ["border-subtle"]), "group-aria-selected/media:border-2", "group-aria-selected/media:border-fg-strong"]),
     );
     expect(container.innerHTML).not.toMatch(BOX);
+  });
+
+  it.each(["folder", "empty-folder"] as const)("a %s is drawn, with its contents only when it has some", (shape) => {
+    const { container } = renderWithTooltips(<MediaGlyph shape={shape} />);
+    const art = container.querySelector(`svg[data-glyph=${shape}]`)!;
+    expect(art.getAttribute("aria-hidden")).toBe("true");
+    expect(classesOf(art)).not.toContain("lucide");
+    expect(art.querySelectorAll("rect").length).toBe(shape === "folder" ? 3 : 0);
+    expect(art.querySelector(".fill-folder-front")).toBeTruthy();
+    // With reduced motion nothing moves at all: every move is asked for only where motion is welcome.
+    const moves = art.innerHTML.match(/[^\s"]*translate-[xy]-\d/g) ?? [];
+    expect(moves.length).toBe(shape === "folder" ? 10 : 0);
+    expect(moves.filter((move) => !move.startsWith("motion-safe:"))).toEqual([]);
   });
 
   it.each(["text", "file"] as const)("a %s has its type written in the frame", (shape) => {
