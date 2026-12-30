@@ -31,10 +31,28 @@ describe("a section that does not go out", () => {
   });
 });
 
+describe("a full board of sections", () => {
+  it("follows a chain of 1,999 touching sections through 5,000 drawings without stalling", () => {
+    const at = (x: number, y: number) => ({ kind: "line", color: "ink" as const, strokeWidth: "thin" as const, geometry: { from: [x, y], to: [x + 10, y] } });
+    // Listed from the far end of the chain, so that each pass in list order would find one more.
+    const sections = Array.from({ length: 1999 }, (_, n) => section(`s${1998 - n}`, (1998 - n) * 100, 0, 100, 100));
+    // The far note widens what the hidden boxes span, so that the drawings kept are compared with them all.
+    const dropped = [card("note", -100, 0), card("far note", 0, 100_000)];
+    const shapes = [...Array.from({ length: 2500 }, (_, n) => at(n * 70, 50)), ...Array.from({ length: 2500 }, (_, n) => at(n * 70, 50_000))];
+    const began = performance.now();
+    const { rows, leftOut } = layer({ dropped, sections, shapes });
+    const took = performance.now() - began;
+    expect(leftOut).toBe(1999 + 2500);
+    expect(rows).toHaveLength(2500);
+    expect(rows.every((row) => row.kind === "line" && (row.geometry.from as number[])[1] === 50_000)).toBe(true);
+    expect(took).toBeLessThan(1500);
+  });
+});
+
 describe("a box beside a card that does not go out", () => {
   const leftOut = (hidden: ReturnType<typeof card>, shape: AnnotationSources["shapes"][number]) => layer({ dropped: [hidden], shapes: [shape] }).leftOut;
 
-  it.each(["a\rb", "a\r\nb", "a\nb"])("counts every line of %j", (words) => {
+  it.each(["a\rb", "a\r\nb", "a\nb", "a\u0085b", "a\u2028b", "a\u2029b"])("counts every line of %j", (words) => {
     // Out of reach of one line and its margin, within reach of two.
     expect(leftOut(card("note", 0, 80), text(words))).toBe(1);
     expect(leftOut(card("note", 0, 80), text("ab"))).toBe(0);

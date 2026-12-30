@@ -7,14 +7,19 @@
 import type { CanvasExternalAnnotation, CanvasPublicationShapeKind, DrawingColor, DrawingWidth, CanvasTone } from "@repo/shared";
 
 /**
- * A text's `x`, `y` is the top left corner of its first line: the renderer (OV2) must draw it
- * from there. Its size is not stored, so these are generous for one character and one line, and
- * a line is added above and below and a character at each side, for glyphs that reach past them
- * and for a caption that sits close beside a hidden card.
+ * What the renderer (OV2) must keep to, since these boxes are all that hides a drawing:
+ * - a text's `x`, `y` is the top left corner of its first line;
+ * - a text is never wrapped: a new line begins only where it holds a line break;
+ * - a font of at most 16px, a character at most 16px wide, a line at most 32px high;
+ * - a line, a shape's outline or an arrowhead reaches no further past its points than
+ *   `HALF_STROKE` for its width.
+ * A text's size is not stored, so its box is 16px a character and 32px a line, with a line
+ * added above and below and a character at each side, for glyphs that reach past them and for
+ * a caption that sits close beside a hidden card.
  */
 const TEXT_CHARACTER = 16;
 const TEXT_LINE = 32;
-/** How far a drawn line may reach past its points, by its width. */
+/** How far a drawn line or its arrowhead may reach past its points, by its width. */
 const HALF_STROKE: Record<DrawingWidth, number> = { thin: 2, regular: 4, thick: 8 };
 
 interface Box {
@@ -48,7 +53,7 @@ function covered(kind: string, geometry: Geometry, text: string | null, width: D
   if (kind === "line" || kind === "arrow") return grown(around([geometry.from as Point, geometry.to as Point]), reach);
   const { x, y } = geometry as { x: number; y: number };
   if (kind === "text") {
-    const lines = (text ?? "").split(/\r\n|\r|\n/);
+    const lines = (text ?? "").split(/\r\n|\r|\n|\u0085|\u2028|\u2029/);
     const across = Math.max(...lines.map((line) => line.length)) * TEXT_CHARACTER;
     return grown(boxOf({ x, y, width: across, height: lines.length * TEXT_LINE }), TEXT_CHARACTER, TEXT_LINE);
   }
@@ -66,18 +71,37 @@ function moved(kind: string, geometry: Geometry, left: number, top: number): { g
 }
 
 /**
- * Adds to `gone` every piece that meets a hidden box, and the box of each section among them to
- * what is hidden, until a pass finds no more.
+ * Adds to `gone` every piece that meets a hidden box. A section among them hides what meets it
+ * in turn, so sections are settled first, each newly hidden box being tried once against those
+ * still left; the drawings, which hide nothing, are then tried against them all.
  */
-function swallow<T>(pieces: readonly T[], gone: Set<T>, hidden: Box[], of: (piece: T) => { box: Box; section: boolean } | null): Set<T> {
-  for (let before = -1; before < gone.size; ) {
-    before = gone.size;
-    for (const piece of pieces) {
-      const found = gone.has(piece) ? null : of(piece);
-      if (!found || !hidden.some((box) => meets(found.box, box))) continue;
-      gone.add(piece);
-      if (found.section) hidden.push(found.box);
-    }
+function swallow<T>(pieces: readonly T[], gone: Set<T>, hidden: readonly Box[], of: (piece: T) => { box: Box; section: boolean } | null): Set<T> {
+  let sections: { piece: T; box: Box }[] = [];
+  const drawings: { piece: T; box: Box }[] = [];
+  for (const piece of pieces) {
+    const found = gone.has(piece) ? null : of(piece);
+    if (found) (found.section ? sections : drawings).push({ piece, box: found.box });
+  }
+  // Grows while it is read: a queue.
+  const boxes = [...hidden];
+  for (let at = 0; at < boxes.length && sections.length > 0; at++) {
+    const box = boxes[at]!;
+    sections = sections.filter((section) => {
+      if (!meets(section.box, box)) return true;
+      gone.add(section.piece);
+      boxes.push(section.box);
+      return false;
+    });
+  }
+  // What all of them span, so that a drawing well away from them is passed over at once.
+  const span = boxes.reduce((all, box) => ({ left: Math.min(all.left, box.left), top: Math.min(all.top, box.top), right: Math.max(all.right, box.right), bottom: Math.max(all.bottom, box.bottom) }), {
+    left: Infinity,
+    top: Infinity,
+    right: -Infinity,
+    bottom: -Infinity,
+  });
+  for (const { piece, box } of drawings) {
+    if (meets(box, span) && boxes.some((other) => meets(box, other))) gone.add(piece);
   }
   return gone;
 }
@@ -107,7 +131,11 @@ export interface AnnotationSources {
   readonly shapes: readonly { readonly kind: string; readonly color: DrawingColor; readonly strokeWidth: DrawingWidth; readonly geometry: object }[];
 }
 
-/** What of the layer goes out with these cards, and how many sections and drawings stay behind. */
+/**
+ * What of the layer goes out with these cards, and how many sections and drawings stay behind.
+ * The publication's `annotationsLeftOut` is that and the arrows' words or colour that a newer
+ * arrow of the same way covers, which `publishable` counts.
+ */
 export function annotationsOf({ kept, dropped, origin: { left, top }, sections, edges, shapes }: AnnotationSources): { rows: AnnotationRow[]; leftOut: number } {
   const shown = kept.map(boxOf);
   type Piece = { box: Box; section: boolean; row: Omit<AnnotationRow, "ordinal" | "touches"> };
