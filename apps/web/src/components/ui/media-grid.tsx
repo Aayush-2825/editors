@@ -19,6 +19,8 @@ export interface MediaGridProps {
   selecting?: boolean;
   /** For folders: narrower columns, closer together. */
   compact?: boolean;
+  /** Two to a line on a phone, for tiles that are small enough to be read so. */
+  pairs?: boolean;
   children: React.ReactNode;
 }
 
@@ -58,7 +60,7 @@ function destination(key: string, from: number, targets: readonly HTMLElement[])
  * as fit, four at most, five from 1920px.
  * Every item stays in the tab order; the arrows, Home and End also move between them.
  */
-export function MediaGrid({ selectable = false, selecting = false, compact = false, children, ...rest }: MediaGridProps) {
+export function MediaGrid({ selectable = false, selecting = false, compact = false, pairs = false, children, ...rest }: MediaGridProps) {
   const mode = React.useMemo(() => ({ selectable, selecting }), [selectable, selecting]);
   const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -78,7 +80,7 @@ export function MediaGrid({ selectable = false, selecting = false, compact = fal
         aria-label={rest["aria-label"]}
         aria-multiselectable={selectable || undefined}
         onKeyDown={onKeyDown}
-        className={cn("grid", compact ? "grid-cols-folders gap-3" : "grid-cols-media gap-x-4 gap-y-6")}
+        className={cn("grid", compact ? "grid-cols-folders gap-3" : "grid-cols-media gap-x-4 gap-y-6", pairs && "max-sm:grid-cols-2")}
       >
         {children}
       </div>

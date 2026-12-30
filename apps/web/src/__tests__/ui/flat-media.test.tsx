@@ -403,3 +403,18 @@ describe("the focus ring of a tonal card", () => {
     expect(plain!.querySelector("[data-media-target]")!.className).toContain("outline-offset-4");
   });
 });
+
+it("puts tiles two to a line on a phone only where it is asked to", () => {
+  renderWithTooltips(
+    <>
+      <MediaGrid aria-label="Folders" pairs>
+        <MediaItem picture={<span />} title="Spring" onOpen={() => {}} />
+      </MediaGrid>
+      <MediaGrid aria-label="Videos">
+        <MediaItem tonal picture={<span />} title="Reel" onOpen={() => {}} />
+      </MediaGrid>
+    </>,
+  );
+  expect(screen.getByRole("list", { name: "Folders" }).className).toContain("max-sm:grid-cols-2");
+  expect(screen.getByRole("list", { name: "Videos" }).className).not.toContain("grid-cols-2");
+});
