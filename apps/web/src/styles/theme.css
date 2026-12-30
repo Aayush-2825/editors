@@ -24,6 +24,14 @@
   --bg-raised: var(--surface-3);
   --bg-selected: var(--surface-3);
   --bg-floating: var(--surface-3);
+
+  /* The drawn folder (DESIGN_SYSTEM 12.10): its two faces, what peeks out, and the marks on that. */
+  --folder-back: #3c3489;
+  --folder-front: #7f77dd;
+  --folder-clip: #5dcaa5;
+  --folder-photo: #f0997b;
+  --folder-page: #fac775;
+  --folder-ink: #15151b;
   /* Not a step: the player stays near black, so that nothing around it skews a grade. */
   --media-stage: #050505;
   --border-subtle: #34343f;
@@ -275,6 +283,12 @@ body:has([data-density="console"]) [data-sonner-toast] [data-close-button]::afte
   --color-inset: var(--bg-inset);
   --color-surface: var(--bg-surface);
   --color-object: var(--bg-object);
+  --color-folder-back: var(--folder-back);
+  --color-folder-front: var(--folder-front);
+  --color-folder-clip: var(--folder-clip);
+  --color-folder-photo: var(--folder-photo);
+  --color-folder-page: var(--folder-page);
+  --color-folder-ink: var(--folder-ink);
   --color-raised: var(--bg-raised);
   --color-selected: var(--bg-selected);
   --color-floating: var(--bg-floating);

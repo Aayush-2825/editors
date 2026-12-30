@@ -3,7 +3,7 @@ import path from "node:path";
 import * as React from "react";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { FolderItem, InlineLabel, InlineSelect, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
+import { InlineLabel, InlineSelect, MediaGlyph, MediaGrid, MediaItem, MenuItem, ThumbnailFrame, ViewToggle, type ViewMode } from "@/components/ui";
 import { renderWithTooltips } from "../render";
 
 beforeAll(() => {
@@ -363,8 +363,8 @@ describe("the tonal cards of a project", () => {
     const select = vi.fn();
     renderWithTooltips(
       <MediaGrid aria-label="Raw folders" compact selectable>
-        <FolderItem title="Day 1" detail="4 files" onOpen={open} selected={false} onSelectedChange={select} menu={<MenuItem>Rename</MenuItem>} />
-        <FolderItem title="Day 2" detail="Empty" onOpen={open} selected onSelectedChange={select} />
+        <MediaItem tonal picture={<MediaGlyph shape="folder" />} title="Day 1" lines={["4 files"]} onOpen={open} selected={false} onSelectedChange={select} menu={<MenuItem>Rename</MenuItem>} />
+        <MediaItem tonal picture={<MediaGlyph shape="empty-folder" />} title="Day 2" lines={["Empty"]} onOpen={open} selected onSelectedChange={select} />
       </MediaGrid>,
     );
     expect(classes(screen.getByRole("grid", { name: "Raw folders" }))).toContain("grid-cols-folders");

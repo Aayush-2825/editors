@@ -409,3 +409,8 @@ Fill `--bg-surface` on the page, or `--bg-object` for an item standing on a pane
 ### 12.9 Canvas toolbar
 
 A **floating dock**, bottom centre of the board: one row of 32px (44px touch) buttons, radius 4, fill `--bg-surface`, 1px `--border-frame`, no shadow, not a pill. Every button has a name, tooltip and shortcut. `Draw` opens a second bar of the same kind above it. The Project Assets panel is a floating, collapsible drawer of the same surface at the top left. Zoom, Fit view, Snap and minimap sit bottom right. On a narrow board the dock keeps icons and drops words.
+
+### 12.10 The drawn folder
+
+Approved 2026-12-30. A folder in a grid is not a `lucide` icon (12.5's `MediaGlyph` keeps that for everything else) but a flat drawing of one, in the same 16:9 frame: two faces and, when the folder holds something, three cards peeking out of it, which rise on hover and focus (120ms ease-out, none under `prefers-reduced-motion`). The cards are decoration, not previews of the files. Its colours are the `--folder-*` tokens and are used by nothing else. No gradient and no shadow. In rows and menus a folder stays the 16px `lucide` icon.
+
