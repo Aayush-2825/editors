@@ -23,6 +23,8 @@ export type NavIconName =
   | "projects"
   | "tasks"
   | "review"
+  | "scripts"
+  | "chat"
   | "payouts"
   | "billing"
   | "team"
@@ -122,6 +124,26 @@ export const NAV_REGISTRY: readonly NavEntry[] = [
     shortcut: "G R",
     section: "primary",
     tab: true,
+  },
+  {
+    id: "scripts",
+    label: "Scripts",
+    shortLabel: "Scripts",
+    href: "/scripts",
+    icon: "scripts",
+    roles: STAFF,
+    flag: "always",
+    section: "primary",
+  },
+  {
+    id: "chat",
+    label: "Chat",
+    shortLabel: "Chat",
+    href: "/chat",
+    icon: "chat",
+    roles: STAFF,
+    flag: "always",
+    section: "primary",
   },
   {
     id: "payouts",
