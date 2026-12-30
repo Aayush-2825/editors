@@ -1486,8 +1486,6 @@ export const api = {
     const qs = sp.toString();
     return apiRequest<{
       tasks: WorkspaceTaskRow[];
-      /** Of the whole answer, over every page. */
-      totalCount?: number;
       hasMore: boolean;
       nextCursor: string | null;
     }>(`/api/v1/workspace/tasks${qs ? `?${qs}` : ""}`, {

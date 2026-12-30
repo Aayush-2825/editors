@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     listHierarchyClients: vi.fn(),
     listHierarchyNodes: vi.fn(),
     getProjectWorkspace: vi.fn(),
-    listTasks: vi.fn(),
+    getKanbanBoard: vi.fn(),
     listScripts: vi.fn(),
   },
   boards: vi.fn(),
@@ -55,7 +55,7 @@ beforeEach(() => {
   mocks.api.listHierarchyClients.mockResolvedValue({ clients: [], unassigned: null, nextCursor: null });
   mocks.api.listHierarchyNodes.mockResolvedValue({ path: [], containers: [], projects: [], nextCursor: null });
   mocks.api.getProjectWorkspace.mockResolvedValue(header());
-  mocks.api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null, totalCount: 0 });
+  mocks.api.getKanbanBoard.mockResolvedValue({ statuses: [], columns: {} });
   mocks.api.listScripts.mockResolvedValue(scripts(["view_studio", "write_script"]));
   mocks.boards.mockResolvedValue({ storyboards: [{ id: "b1", title: "Opening", status: "draft", aspectRatio: "16:9" }], nextCursor: null, _perm: { actions: ["create_storyboard"] } });
 });

@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
     listShareLinks: vi.fn(),
     listMembers: vi.fn(),
     listTasks: vi.fn(),
+    getKanbanBoard: vi.fn(),
     listWorkflowStatuses: vi.fn(),
     updateTask: vi.fn(),
     updateVideoAsset: vi.fn(),
@@ -166,6 +167,7 @@ beforeEach(() => {
   api.listProjectFolders.mockResolvedValue({ folders: [{ id: "g1", name: "Reels" }] });
   api.listProjectMembers.mockResolvedValue({ members: [], nextCursor: null });
   api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null });
+  api.getKanbanBoard.mockResolvedValue({ statuses: [], columns: {} });
   api.listWorkflowStatuses.mockResolvedValue({ statuses: STATUSES });
   api.listRaw.mockResolvedValue({ path: [], folders: [], files: [], nextCursor: null });
   api.listShareLinks.mockResolvedValue({ shareLinks: [], nextCursor: null, _perm: { actions: [] } });
@@ -211,7 +213,7 @@ describe("the header", () => {
   });
 
   it("says how many tasks the project has", async () => {
-    mocks.api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null, totalCount: 7 });
+    mocks.api.getKanbanBoard.mockResolvedValue({ statuses: [], columns: { s1: { totalCount: 4 }, s2: { totalCount: 3 } } });
     view();
     expect(await screen.findByRole("link", { name: "Tasks 7" })).toBeTruthy();
   });

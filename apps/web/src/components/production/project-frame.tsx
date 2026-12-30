@@ -70,7 +70,8 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
   });
   const tasks = useQuery({
     queryKey: ["tasks", "count", projectId],
-    queryFn: () => api.listTasks({ projectId, limit: 1 }),
+    // The list of tasks has no total; the board counts each of its columns.
+    queryFn: () => api.getKanbanBoard({ projectId, limitPerColumn: 1 }),
     enabled: data !== undefined,
     ...onReturn,
   });
@@ -152,7 +153,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
         </ul>
       </nav>
     ) : null;
-  const count = tasks.data?.totalCount;
+  const count = tasks.data && Object.values(tasks.data.columns).reduce((sum, column) => sum + column.totalCount, 0);
   const tasksLink = (
     <Link
       href={`/tasks?project=${encodeURIComponent(projectId)}`}
