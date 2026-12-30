@@ -111,7 +111,7 @@ async function watching(who: Person, projectId: string, on = server) {
   return watcher;
 }
 
-const changeOf = (projectId: string) => ({ projectId, canvasId: randomUUID(), itemIds: [randomUUID()], removedIds: [randomUUID()] });
+const changeOf = (projectId: string) => ({ projectId, canvasId: randomUUID(), itemIds: [randomUUID()], removedIds: [randomUUID()], shapeIds: [randomUUID()], removedShapeIds: [randomUUID()] });
 /** Publishes as the API does, with things no watcher is to be sent. */
 const announce = (change: ReturnType<typeof changeOf>, workspace = workspaceId) =>
   publisher.publish(CANVAS_EVENTS_CHANNEL, JSON.stringify({ workspaceId: workspace, ...change, noteText: "team secret", items: [{ x: 1 }] }));

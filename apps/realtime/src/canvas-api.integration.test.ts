@@ -125,7 +125,7 @@ describe("a change made through the API", () => {
     expect(added.statusCode, added.body).toBe(201);
     const [itemId] = (added.json() as { items: { id: string }[] }).items.map((item) => item.id);
     await until(() => expect(watcher.of("canvas:changed")).toHaveLength(1));
-    expect(watcher.of("canvas:changed")[0]).toEqual({ projectId, canvasId: expect.any(String), itemIds: [itemId], removedIds: [] });
+    expect(watcher.of("canvas:changed")[0]).toEqual({ projectId, canvasId: expect.any(String), itemIds: [itemId], removedIds: [], shapeIds: [], removedShapeIds: [] });
 
     const gone = await call("DELETE", { ids: [itemId] });
     expect(gone.statusCode, gone.body).toBe(200);
