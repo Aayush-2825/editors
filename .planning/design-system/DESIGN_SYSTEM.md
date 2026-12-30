@@ -371,7 +371,7 @@ Video previews are the only large, colourful things on a page: radius 0, on `--b
 ### 12.6 How it is enforced
 
 - **Lint** (P1-B, in the design rules of `apps/web/eslint`): in files that P1-B and later PRs add or change, `rounded-tile`, `rounded-well`, `rounded-bento`, `rounded-lg` and larger, `shadow-*`, and an import of `Card` or `Well` are errors. Files not yet moved are on a list that may only get shorter.
-- **Tonal panel** (12.8): `TonalPanel`, `rounded-panel` and `bg-object` are errors outside the folders of the places named there; a panel written inside a panel is an error, and one nested at run time logs `console.error`, which render tests fail on. `shadow-*` and `backdrop-blur-*` are errors everywhere.
+- **Tonal panel** (12.8): `TonalPanel`, `rounded-panel` and `bg-object` are errors outside the folders of the places named there; a panel written inside a panel is an error, and one nested at run time logs `console.error`. That fails only the tests that spy on `console.error` and assert on it, not every render test. `shadow-*` and `backdrop-blur-*` are errors everywhere.
 - **Token test**: `--radius-control` is 2px, `--radius-panel` 4px; no layout primitive sets a radius.
 - **Review question** for every screen: remove one line, one icon and one fill. If nothing is lost, they go.
 
