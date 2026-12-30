@@ -11,7 +11,7 @@ Branch name suggested: `ov/api-canvas-creative`. One migration, numbered at merg
 | note colour tokens | `canvas_items.tone`: `neutral, one, two, three` | web only: map the names to tokens |
 | video poster frame | `apps/worker/src/video/transcode.ts` writes `poster.webp`; `versions.posterKey`; signed `posterUrl` on the version, edited, review queue, task and resolver reads | **no worker task** |
 | storyboard link badges | frame wire has `scriptId, scriptBlockId, taskId, deliverableId`; names through `POST /references/resolve`; `PUT …/frames/:frameId/links` | web only |
-| edge labels | `canvas_edges.label`, limit **120** | see §4 (limit) and colour is new |
+| edge labels | `canvas_edges.label`, limit **120** | limit stays 120; colour is new |
 | drawings on frames | table `video_annotations`; `annotation` refused with 422; `.passthrough()` element schema | §2, §3 follow `COMPARISON-VIEWER-PLAN.md` §9.2 |
 
 The black player in the screenshots is not a missing poster job: the player sets no `poster` on `<video>` on purpose (its first presented frame calibrates the clock), and the demo seed points at HLS files that do not exist. Web fix: a picture of `posterUrl` over the stage, removed at the first frame.
@@ -47,7 +47,8 @@ Text is rendered as SVG `<text>`, never as HTML.
 - `POST /videos/versions/:versionId/comments` accepts `annotation: drawingShapeSchema("frame")[]` (1..200). It needs a `frame` and no `parentId`, else 422. It takes the comment's frame and audience. `aspectRatio` comes from the version.
 - `video_annotations.elements` holds the array; `CHECK (octet_length(elements::text) <= 262144)`.
 - Preflight: count existing rows. Writing has been refused, so expect 0; if not, **stop and report**, never delete.
-- Guest route keeps refusing drawings (422) until the owner answers Q2 (§9).
+- **Staff only.** A `annotation` from a client (portal) or a guest (share link) is refused with 422 `ANNOTATION_NOT_ACCEPTED`. Guest frame drawing: no. Client frame drawing: deferred until after the pilot.
+- Clients still **see** staff drawings on client-audience comments (and, on the canvas, the opt-in published annotation layer, §6).
 - Read side: no new field. `annotations` is already in the version answer and its projections; the golden contract must stay byte-identical for a version with no drawing.
 
 ## 3. Storage for the canvas
@@ -74,7 +75,7 @@ Text is rendered as SVG `<text>`, never as HTML.
 | live shapes per canvas | 5,000 | counted under the canvas lock → 409 `CANVAS_LIMIT` |
 | shape rows including soft-deleted | 10,000 | same count, so undo loops cannot grow the table |
 | items (sections included) | 2,000 | existing |
-| edge label | ≤ 80 asked | **tighten only if** `SELECT count(*) FROM canvas_edges WHERE char_length(label) > 80` is 0 on every environment; else keep 120 and say so (a migration must not cut text) |
+| edge label | 120 | existing, unchanged |
 
 Every Zod limit has its `CHECK` (AGENTS checklist 5).
 
@@ -131,10 +132,17 @@ Both are optional: without them the web keeps the width for the open tab only, a
 
 Failing first, exact statuses. Required: strict-schema refusals (unknown key, out of bounds, 2,001 points); lock races (two adds at the cap; delete × patch; publish × hide version); leak test with a marker word in a shape text, a section title and an edge label, with the box off and on; drop-with-hidden-card; golden contracts unchanged when nothing new is used. Mutations: put `.passthrough()` back; default the opt-in to `true`; skip the read-time re-check.
 
-Questions for the owner:
-1. Edge label 80 or keep 120 (§4)?
-2. May a guest draw on a frame? (Default here: no.)
-3. Should drawings reach clients at all in the first release, or ship `includeAnnotations` later? (Leaving it out removes `canvas_publication_shapes` and about a third of this PR.)
+Rulings (owner, 30 Dec 2026):
+1. Edge label limit stays 120.
+2. Guests do not draw on frames.
+3. Client frame drawing is deferred until after the pilot. Clients see staff drawings on client-audience comments, and the published annotation layer when it was opted in, so `includeAnnotations` is in this PR.
+
+Added to the tests above: client and guest `annotation` → 422 exactly, and nothing stored.
+
+## 9b. Player stepping (not this PR, recorded for the plan)
+
+- Previous / next frame buttons and the `,` `.` keys **already exist** on `main` (`transport-bar.tsx`, `use-player-keys.ts`). `OV5a` owns their transport layout (`-1f` / `+1f`, volume, speed, full screen, shortcuts).
+- The words **"frame-accurate"** are not shown until `P7-A3` passes its stepping fixture suite. `COMPARISON-VIEWER-PLAN.md` §7.3 says they are not used at all; `P7-A3` amends that line if the label lands.
 
 ## 10. Size and risk
 

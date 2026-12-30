@@ -13,8 +13,8 @@ Ratios below were computed with the WCAG relative-luminance formula (sRGB). `L*`
 | `--bg-inset` (fields), new `--bg-object` (board cards only) | `#18181F` | `#1F1F27` object | 8.5 → 12.1 |
 | `--bg-raised`, `--bg-selected`, `--bg-floating` | `#18181F` / `#21212A` | `#2A2A34` raised | 8.5–13.1 → 17.4 |
 | `--border-subtle` | `#262630` | `#34343F` hairline | 15.5 → 22.1 |
-| `--border-frame` | `#383844` | `#44444F` | |
-| `--border-control` | `#6F6F7E` | **`#767686`** | |
+| `--border-frame` (pictures, **secondary buttons**, segmented controls, floating layers) | `#383844` | `#44444F` | |
+| `--border-control` (**inputs only**: fields, selects, checkboxes, toggles) | `#6F6F7E` | **`#767686`** | |
 | `--media-stage` | `#050505` | unchanged | |
 
 ### Measured surface steps
@@ -55,33 +55,64 @@ On a 14% tint over `--raised`, three status foregrounds fall under 4.5:1. Propos
 
 Solids are unchanged. `--accent-bg #5E6AD2` with white text stays at 4.70. The token contrast test of §9 is extended to the four new surfaces.
 
-## P2. Board-object exception to "no boxed cards" (new §12.8)
+## P2. Flat tonal panels (amends §1, §12.1, §12.2, §15 of §11; new §12.8)
 
-> **Board objects.** On a **Canvas** board and a **Storyboard** grid only, an object a person can pick up, move or select is drawn as: fill `--bg-object`, 1px `--border-subtle` (`--border-control` on hover), radius 2, **no shadow**. Selected: 2px `--accent-text` edge and, on the canvas, resize handles. A canvas section is the one container that holds objects: a 1px `--border-subtle` rectangle with a title, filled with its colour token at 8%. Nothing else gains a box: not page sections, lists, forms, empty states, side panels, Home, Projects or the portal.
+Today §12 forbids a box around anything that is not a picture or a floating layer. Proposed: a **tonal panel** is allowed in named places.
 
-Why only there: on a spatial surface the edge of an object is its hit area and its identity. In a list, a hairline does that job.
-Lint (§12.6): `bg-object` is allowed only under `components/canvas*`, `components/project-canvas` and `components/storyboards`.
+> **Tonal panel.** Fill `--bg-surface` (`#15151B`) on the page, or `--bg-object` (`#1F1F27`) for an item standing on a panel region, rail or board. 1px `--border-subtle` (`#34343F`). Radius 4 for panels, 2 for objects and controls. **No shadow, no blur, no gradient, no pill.** Allowed on:
+> - Home panels
+> - Task cards
+> - Settings sections
+> - Portal cards
+> - Comment items
+> - Canvas board objects (cards, notes) and Storyboard frames and filmstrip thumbnails
+> - Raw folder cards on the Project Hub
+>
+> **One level deep.** A tonal panel never holds another tonal panel. Inside one, things are rows with hairlines or plain text. A comment item is therefore a panel only when it stands on a rail or the page, never inside another panel.
+
+- Layout regions are not containers: the rail, top bar, docked side rails, stage and page are divided by one hairline, radius 0.
+- Fields, buttons and segmented controls inside a panel are controls, not containers.
+- **One stated exception:** a canvas section is a tinted area (colour token at 8%, 1px hairline) that holds board objects. It is the board's only grouping.
+- Selected object: 2px `--accent-text` edge, and resize handles on the canvas.
+- Everywhere else (lists, tables, forms outside Settings, empty states, page sections on Projects) stays as §12 has it.
+
+Lint (§12.6): `rounded-panel` (4px, new `--radius-panel`) and `bg-object` only in the folders of the places above; `shadow-*` and `backdrop-blur-*` stay errors everywhere.
 
 ## P3. Four width archetypes (new §4.4; `PageFrame` in §12.5)
 
-| Archetype | Content width | Header | Used by |
-|---|---|---|---|
-| `reading` | centred column 720–760px, optional right rail 320px; Scripts add `Standard \| Wide \| Two-Column` | sticky | script, settings, legal, portal and guest script, inbox |
-| `workspace` | full width, page gutter only | sticky | projects, project `Normal`, tasks, review queue, team, audit, scripts list |
-| `studio` | full bleed; docked rails 320–380px; no page scroll | one 48px bar + optional tab row | canvas, video review, storyboard editor, chat |
-| `dashboard` | max 1440px, centred, 1 / 2 / 3 columns at <1024 / 1024 / 1440 | sticky | home, payouts, billing, platform |
+`apps/web/src/components/ui/page-frame.tsx` **exists on `main` since #129** (`variant="reading|workspace|studio|dashboard"`, used by owner Billing). OV1 extends it; it is not rebuilt.
 
-**Two-row header budget:** between the top bar and the first content there are at most two rows: (1) title, state, meta, one primary action, `⋯`; (2) tabs or filters. A description is not a row: it moves to a `Details` disclosure.
-This changes §4.3 (portal max width 1120 stays for the portal) and §2.5's "no single-viewport layouts except Review": `studio` pages are single-viewport too.
+| Variant | Proposed | On `main` today |
+|---|---|---|
+| `reading` | centred 720–760px, optional right rail; Scripts add `Standard \| Wide \| Two-Column` | `max-w-3xl` (768), centred |
+| `workspace` | full width, page gutter only | same |
+| `studio` | full bleed; docked right rail 340px (380 from 1900); no page scroll | full height flex |
+| `dashboard` | max 1440px, centred, 1 / 2 / 3 columns at <1024 / 1024 / 1440 | five-part grid, work 3 and side 2 from `xl`, no max width |
+
+The `dashboard` row changes the Billing page #129 shipped, so OV1 keeps Billing's split (a `split` option) and re-checks it.
+
+**Two-row header budget:** between the top bar and the first content there are at most two rows: (1) title, state, meta, one primary action, `⋯`; (2) tabs or filters. A description is not a row. `studio` pages are single-viewport (changes §2.5); the portal keeps its 1120 (§4.3).
 
 ## P4. Changes to §6.3 (project page)
 
-The header's text buttons `Members, Shares, Tasks` become: the people avatars (opens Members), a `Share` secondary button (opens the Shares panel), `Tasks` with its count at the right of the tab row, and `⋯` (Storyboards, Recently deleted, project settings). Still exactly two tabs, `Normal` and `Canvas`. `Normal` gains a fourth section, **Storyboards**, after Script.
+- Header: people avatars (opens Members), `Details`, `Share` (opens the Shares panel), one primary `New video`, `⋯` (Recently deleted, project settings).
+- Tabs: **`Normal`, `Canvas`, `Storyboards`, `Scripts`**, with `Tasks n →` at the right of the row (replaces "exactly two tabs").
+- `Normal`: Edited, Raw videos and assets, Script, as today.
+- Edited has **no `Upload` button**: `New video` is the one way to add a video, and it takes files. Where a role is offered `upload` but not create, that primary reads `Upload`. Drop-on-section stays.
+- Edited keeps the Grid / List toggle. The client and project tree is a toggle in the top bar, a 240px drawer.
+- Raw folders are compact horizontal cards (icon, name, `4 files · owner`, `⋯`), not 16:9 frames. This amends §12.4 for folders.
 
 ## P5. Changes to §10 and MASTER amendment A10 (drawing)
 
 Today: Excalidraw is for drawings on video frames only and the canvas is React Flow. Proposed: React Flow stays the board; Excalidraw (trimmed, lazy, staff only) is also the **input tool** of the canvas draw mode. It never stores or renders: each finished element is converted to the shared drawing schema and drawn by our SVG renderer. If the `OV2` spike fails its stop rule (see `OV-API-SPEC.md` §7), five small custom tools replace it and A10 stays as written.
 
-## P6. Toolbar rules (addition to §12.2)
+## P6. Canvas toolbar (addition to §12.2)
 
-A studio tool dock is a column of 36px (44px touch) icon buttons on the left edge, one hairline at its right side, no floating pill, each with name, tooltip and shortcut. Zoom and minimap sit bottom right.
+A **floating dock**, bottom centre of the board: one row of 32px (44px touch) buttons, radius 4, fill `--bg-surface`, 1px `--border-frame`, no shadow, not a pill. Every button has a name, tooltip and shortcut. `Draw` opens a second bar of the same kind above it. The Project Assets panel is a floating, collapsible drawer of the same surface at the top left. Zoom, Fit view, Snap and minimap sit bottom right. On a narrow board the dock keeps icons and drops words.
+
+## P7. Buttons (amends §5)
+
+- Secondary button edge: `--border-frame` `#44444F`, not `--border-control`. Inputs keep `--border-control`.
+- Primary CTA: **32px** high on desktop (was 28), **44px** minimum on a phone or `pointer: coarse`.
+
+**Consequence, stated:** `#44444F` measures 2.05 / 1.89 / 1.70 / 1.48 on canvas / panel / object / raised, under the 3:1 that §12.7 asks of control edges. A secondary button is still identified by its word (WCAG 1.4.11 does not require the edge then), so §12.7 would read "**field** edges 3:1". Icon-only secondary buttons must not rely on the edge either: the icon itself keeps 3:1.
