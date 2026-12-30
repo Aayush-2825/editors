@@ -137,9 +137,9 @@ function Row({ icon, name, onPress, children }: { icon: React.ReactNode; name: s
       <button
         type="button"
         onClick={onPress}
-        className="flex min-h-11 w-full items-center gap-3 rounded-control py-2 text-left hover:bg-raised"
+        className="group/ic flex min-h-11 w-full items-center gap-3 rounded-control py-2 text-left hover:bg-raised"
       >
-        <span aria-hidden="true" className="shrink-0 text-fg-secondary [&>svg]:size-4">
+        <span aria-hidden="true" className="shrink-0 text-fg-secondary [&>.lucide]:size-4">
           {icon}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-1">
