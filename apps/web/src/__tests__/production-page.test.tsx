@@ -270,6 +270,17 @@ describe("the header", () => {
     expect(await screen.findByTestId("canvas")).toBeTruthy();
   });
 
+  it("keeps the board's header on one row, with Details and Share also under More", async () => {
+    mocks.api.getProjectWorkspace.mockResolvedValue(header({ tabs: ["normal", "canvas"] }));
+    view("?tab=canvas");
+    await screen.findByTestId("canvas");
+    const heading = screen.getByRole("heading", { level: 1, name: "Brand film" });
+    expect(heading.closest("header")!.className).toContain("lg:flex-nowrap");
+    expect(screen.getByRole("button", { name: "Details" }).className).toContain("lg:max-xl:hidden");
+    const items = await more();
+    for (const name of ["Details", "Share"]) expect(items.find((item) => item.textContent === name)?.className).toContain("lg:max-xl:flex");
+  });
+
   it("changes the status in place", async () => {
     mocks.api.updateProject.mockResolvedValue({});
     view();
