@@ -44,6 +44,7 @@ import {
 import {
   CANVAS_EDGE_LIMIT,
   CANVAS_ITEM_LIMIT,
+  CANVAS_SIZE_MAX,
   CANVAS_PUBLICATION_LIMIT,
   type AddCanvasEdgeInput,
   type NewCanvasItem,
@@ -208,6 +209,7 @@ async function lockTargets(tx: ScopedRepository, { actor }: CanvasCaller, projec
     const ref = item.ref;
     switch (item.kind) {
       case "note":
+      case "section":
         return none;
       case "deliverable": {
         const version = ref!.versionId === undefined || cuts.some((cut) => cut.id === ref!.versionId && cut.deliverableId === ref!.id);
@@ -256,7 +258,7 @@ export const canvasCommands = {
       const rows = await tx
         .insert(canvasItems)
         .values(
-          items.map(({ kind, x, y, width, height, noteText, tone }, at) => ({
+          items.map(({ kind, x, y, width, height, noteText, title, tone }, at) => ({
             ...columns[at]!,
             id: generateId(),
             workspaceId: tx.workspaceId,
@@ -269,6 +271,7 @@ export const canvasCommands = {
             height,
             stackKey: keys[at]!,
             noteText: noteText ?? null,
+            title: title ?? null,
             tone: tone ?? ("neutral" as const),
             createdById: caller.audit.actorUserId,
           })),
@@ -294,6 +297,11 @@ export const canvasCommands = {
       if (moving.some((item) => item.noteText !== undefined && byId.get(item.id)!.kind !== "note")) {
         throw new ApiHttpError(422, "NOT_A_NOTE", "Only a note has text.");
       }
+      for (const item of moving) {
+        const section = byId.get(item.id)!.kind === "section";
+        if (item.title !== undefined && !section) throw new ApiHttpError(422, "NOT_A_SECTION", "Only a section has a title.");
+        if (!section && Math.max(item.width ?? 0, item.height ?? 0) > CANVAS_SIZE_MAX) throw new ApiHttpError(422, "CARD_TOO_LARGE", `A card is at most ${CANVAS_SIZE_MAX} across.`);
+      }
 
       const stackKeys = new Map<string, string>();
       if (moving.some((item) => item.before !== undefined)) {
@@ -313,7 +321,7 @@ export const canvasCommands = {
       const updated = new Map<string, CanvasItemRow>();
       if (moving.length > 0) {
         const set: Record<string, unknown> = { rowVersion: oneMore(canvasItems.rowVersion), updatedAt: new Date() };
-        for (const field of ["x", "y", "width", "height", "noteText", "tone"] as const) {
+        for (const field of ["x", "y", "width", "height", "noteText", "title", "tone"] as const) {
           const values = moving.filter((item) => item[field] !== undefined).map((item) => [item.id, item[field]!] as const);
           if (values.length > 0) set[field] = valuePerRow(canvasItems.id, canvasItems[field], values);
         }
@@ -341,7 +349,7 @@ export const canvasCommands = {
       return { canvasId: canvas.id, removed: gone };
     }),
 
-  addEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, { fromItemId, toItemId, label, style }: AddCanvasEdgeInput): Promise<CanvasEdgeRow> =>
+  addEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, { fromItemId, toItemId, label, style, tone }: AddCanvasEdgeInput): Promise<CanvasEdgeRow> =>
     repo.transaction(async (tx) => {
       const canvas = await lockCanvas(tx, caller, projectId, "update", "no key update");
       const [held] = await tx.select({ total: count() }).from(canvasEdges).where(eq(canvasEdges.canvasId, canvas.id));
@@ -355,20 +363,20 @@ export const canvasCommands = {
       if (ends.length !== 2) throw cardGone();
       const [edge] = await tx
         .insert(canvasEdges)
-        .values({ id: generateId(), workspaceId: tx.workspaceId, canvasId: canvas.id, fromItemId, toItemId, label: label || null, ...(style ? { style } : {}) })
+        .values({ id: generateId(), workspaceId: tx.workspaceId, canvasId: canvas.id, fromItemId, toItemId, label: label || null, ...(style ? { style } : {}), ...(tone ? { tone } : {}) })
         .returning();
       await changed(tx, caller, canvas);
       return edge!;
     }),
 
-  updateEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, edgeId: string, { expectedRowVersion, label, style }: UpdateCanvasEdgeInput): Promise<CanvasEdgeRow> =>
+  updateEdge: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, edgeId: string, { expectedRowVersion, label, style, tone }: UpdateCanvasEdgeInput): Promise<CanvasEdgeRow> =>
     repo.transaction(async (tx) => {
       const canvas = await lockCanvas(tx, caller, projectId, "update", "share");
       const edge = await edgeOf(tx, canvas.id, edgeId);
       assertFresh("canvas_edge", edge, expectedRowVersion, (current) => current);
       const [updated] = await tx
         .update(canvasEdges)
-        .set({ ...(label === undefined ? {} : { label: label || null }), ...(style ? { style } : {}), rowVersion: oneMore(canvasEdges.rowVersion) })
+        .set({ ...(label === undefined ? {} : { label: label || null }), ...(style ? { style } : {}), ...(tone ? { tone } : {}), rowVersion: oneMore(canvasEdges.rowVersion) })
         .where(eq(canvasEdges.id, edgeId))
         .returning();
       await changed(tx, caller, canvas);
@@ -480,7 +488,9 @@ async function lockShown(tx: ScopedRepository, shown: readonly Shown[]): Promise
 }
 
 /** What would be published now: the cards a client can see, moved so that the first is at the origin. */
-export async function publishable(repo: ScopedRepository, projectId: string, canvasId: string, cards: readonly CanvasItemRow[]) {
+export async function publishable(repo: ScopedRepository, projectId: string, canvasId: string, board: readonly CanvasItemRow[]) {
+  // A section is part of the annotation layer, not a card: it is neither shown here nor counted as hidden.
+  const cards = board.filter((item) => item.kind !== "section");
   const shown = await shownOutside(repo, projectId, cards);
   const kept = cards.flatMap((card, at) => (shown[at] ? [{ card, shown: shown[at] }] : []));
   const left = Math.min(...kept.map(({ card }) => card.x));

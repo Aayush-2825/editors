@@ -69,12 +69,12 @@ const publicationParams = z.object({ publicationId: z.string().min(1) });
 const withdrawParams = projectParams.extend({ publicationId: z.string().min(1) });
 
 export function toItemWire(row: CanvasItemRow): CanvasItemWire {
-  const { id, kind, x, y, width, height, stackKey, tone, rowVersion, noteText } = row;
+  const { id, kind, x, y, width, height, stackKey, tone, rowVersion, noteText, title } = row;
   const target = row.deliverableId ?? row.projectFileId ?? row.storyboardFrameId ?? row.scriptId ?? row.taskId ?? row.commentId;
   const ref = target === null ? null : { id: target, ...(row.versionId ? { versionId: row.versionId } : {}), ...(row.scriptBlockId ? { blockId: row.scriptBlockId } : {}) };
-  return { id, kind, x, y, width, height, stackKey, ref, ...(noteText === null ? {} : { noteText }), tone, rowVersion };
+  return { id, kind, x, y, width, height, stackKey, ref, ...(noteText === null ? {} : { noteText }), ...(title === null ? {} : { title }), tone, rowVersion };
 }
-const toEdgeWire = ({ id, fromItemId, toItemId, label, style, rowVersion }: CanvasEdgeRow): CanvasEdgeWire => ({ id, from: fromItemId, to: toItemId, label, style, rowVersion });
+const toEdgeWire = ({ id, fromItemId, toItemId, label, style, tone, rowVersion }: CanvasEdgeRow): CanvasEdgeWire => ({ id, from: fromItemId, to: toItemId, label, style, ...(tone === "neutral" ? {} : { tone }), rowVersion });
 
 const pathOf = (url: string | null) => url && new URL(url).pathname;
 

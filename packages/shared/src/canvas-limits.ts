@@ -13,7 +13,7 @@ export const CANVAS_SECTION_TITLE_LENGTH = 120;
 /** Live drawings of one board, and its rows with the deleted ones kept for undo. */
 export const CANVAS_SHAPE_LIMIT = 5000;
 export const CANVAS_SHAPE_ROW_LIMIT = 10_000;
-export const CANVAS_ITEM_KINDS = ["deliverable", "project_file", "storyboard_frame", "script", "script_block", "task", "comment", "note"] as const;
+export const CANVAS_ITEM_KINDS = ["deliverable", "project_file", "storyboard_frame", "script", "script_block", "task", "comment", "section", "note"] as const;
 export type CanvasItemKind = (typeof CANVAS_ITEM_KINDS)[number];
 /** The kinds a client may ever be shown, each with a version they can see. */
 export const CANVAS_PUBLISHED_KINDS = ["deliverable", "storyboard_frame", "script_block"] as const;

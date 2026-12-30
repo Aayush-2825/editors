@@ -7,6 +7,8 @@ import {
   CANVAS_ITEM_KINDS,
   CANVAS_NOTE_LENGTH,
   CANVAS_PIN_SPACES,
+  CANVAS_SECTION_SIZE_MAX,
+  CANVAS_SECTION_TITLE_LENGTH,
   CANVAS_SHAPE_Z_MAX,
   CANVAS_SIZE_MAX,
   CANVAS_SIZE_MIN,
@@ -21,9 +23,11 @@ import { commentVisibilitySchema, createVideoCommentSchema } from "./videos.js";
 import { SCRIPT_BLOCK_ID_LENGTH } from "./script-limits.js";
 
 const coordinate = z.number().finite().min(-CANVAS_COORDINATE_MAX).max(CANVAS_COORDINATE_MAX);
-const size = z.number().finite().min(CANVAS_SIZE_MIN).max(CANVAS_SIZE_MAX);
 const rowVersion = z.number().int().min(0);
 const noteText = text(CANVAS_NOTE_LENGTH);
+/** A section is drawn around cards, so it may be far larger than one. */
+const boardSize = z.number().finite().min(CANVAS_SIZE_MIN).max(CANVAS_SECTION_SIZE_MAX);
+const title = z.string().trim().min(1).max(CANVAS_SECTION_TITLE_LENGTH).refine((value) => !value.includes("\0"));
 
 /** Which of `ref`'s fields each kind takes; `versionId` is a video's alone, `blockId` a script block's. */
 const newItemSchema = z
@@ -32,12 +36,15 @@ const newItemSchema = z
     ref: z.strictObject({ id, versionId: id.optional(), blockId: id.max(SCRIPT_BLOCK_ID_LENGTH).optional() }).optional(),
     x: coordinate,
     y: coordinate,
-    width: size,
-    height: size,
+    width: boardSize,
+    height: boardSize,
     noteText: noteText.optional(),
+    title: title.optional(),
     tone: z.enum(CANVAS_TONES).optional(),
   })
-  .refine((item) => (item.kind === "note") === (item.ref === undefined), { path: ["ref"], message: "Every card but a note points at something." })
+  .refine((item) => (item.kind === "note" || item.kind === "section") === (item.ref === undefined), { path: ["ref"], message: "Every card but a note and a section points at something." })
+  .refine((item) => (item.kind === "section") === (item.title !== undefined), { path: ["title"], message: "A section has a title, and nothing else does." })
+  .refine((item) => item.kind === "section" || (item.width <= CANVAS_SIZE_MAX && item.height <= CANVAS_SIZE_MAX), { path: ["width"], message: `A card is at most ${CANVAS_SIZE_MAX} across.` })
   .refine((item) => (item.kind === "note") === (item.noteText !== undefined), { path: ["noteText"], message: "Only a note has text." })
   .refine((item) => item.ref?.versionId === undefined || item.kind === "deliverable", { path: ["ref", "versionId"], message: "Only a video's card names a version." })
   .refine((item) => (item.kind === "script_block") === (item.ref?.blockId !== undefined), { path: ["ref", "blockId"], message: "A block card names one block." });
@@ -61,11 +68,12 @@ export const updateCanvasItemsSchema = z.strictObject({
         expectedRowVersion: rowVersion,
         x: coordinate.optional(),
         y: coordinate.optional(),
-        width: size.optional(),
-        height: size.optional(),
+        width: boardSize.optional(),
+        height: boardSize.optional(),
         /** Stack it just under this card; `null` puts it on top. */
         before: id.nullable().optional(),
         noteText: noteText.optional(),
+        title: title.optional(),
         tone: z.enum(CANVAS_TONES).optional(),
       }),
     )
@@ -77,9 +85,9 @@ export const removeCanvasItemsSchema = z.strictObject({ ids: z.array(id).min(1).
 
 const label = z.string().trim().max(CANVAS_EDGE_LABEL_LENGTH).refine((value) => !value.includes("\0")).nullable();
 export const addCanvasEdgeSchema = z
-  .strictObject({ fromItemId: id, toItemId: id, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional() })
+  .strictObject({ fromItemId: id, toItemId: id, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional(), tone: z.enum(CANVAS_TONES).optional() })
   .refine((edge) => edge.fromItemId !== edge.toItemId, { path: ["toItemId"], message: "An arrow joins two cards." });
-export const updateCanvasEdgeSchema = z.strictObject({ expectedRowVersion: rowVersion, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional() });
+export const updateCanvasEdgeSchema = z.strictObject({ expectedRowVersion: rowVersion, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional(), tone: z.enum(CANVAS_TONES).optional() });
 export const canvasRowVersionQuerySchema = z.strictObject({ expectedRowVersion: z.coerce.number().int().min(0) });
 
 export const CANVAS_SHAPE_PAGE_SIZE = 1000;
@@ -179,6 +187,8 @@ export interface CanvasItemWire {
   readonly stackKey: string;
   readonly ref: { readonly id: string; readonly versionId?: string; readonly blockId?: string } | null;
   readonly noteText?: string;
+  /** A section's name; no other card has one. */
+  readonly title?: string;
   readonly tone: CanvasTone;
   readonly rowVersion: number;
 }
@@ -188,6 +198,8 @@ export interface CanvasEdgeWire {
   readonly to: string;
   readonly label: string | null;
   readonly style: CanvasEdgeStyle;
+  /** Left out when neutral. */
+  readonly tone?: CanvasTone;
   readonly rowVersion: number;
 }
 
