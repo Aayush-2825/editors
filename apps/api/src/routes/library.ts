@@ -1,4 +1,5 @@
 import type { AppAuth } from "@repo/auth";
+import { librarySize, type StorageClient } from "@repo/storage";
 import {
   and,
   desc,
@@ -20,6 +21,7 @@ export interface LibraryRoutesDeps {
   db: Database;
   auth: Pick<AppAuth, "api">;
   domainConfig: DomainConfig;
+  storage?: StorageClient;
 }
 
 export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsyncZod {
@@ -46,6 +48,10 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
       async (request, reply) => {
         const { repo, workspaceId, userId } = await requireWorkspaceAuthz(deps, request, "manage_library");
         
+        const { url } = request.body;
+        // The declared `sizeBytes` is accepted and ignored: the server measures.
+        const sizeBytes = deps.storage ? await librarySize(deps.storage, workspaceId, url) : 0;
+
         const [created] = await repo
           .insert(workspaceResources)
           .values({
@@ -56,7 +62,7 @@ export function createLibraryRoutes(deps: LibraryRoutesDeps): FastifyPluginAsync
             kind: request.body.kind,
             fileName: request.body.fileName,
             url: request.body.url,
-            sizeBytes: request.body.sizeBytes,
+            sizeBytes,
             uploadedByUserId: userId,
           })
           .returning();

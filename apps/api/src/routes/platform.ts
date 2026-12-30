@@ -26,9 +26,9 @@ import {
   computeStorageQuotaState,
   createWorkspaceSchema,
   platformWorkspacesQuerySchema,
-  setupFeeStatusSchema,
   updateWorkspaceStatusSchema,
   workspacePlanConfigSchema,
+  billingCurrencySchema,
 } from "@repo/shared";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -306,18 +306,23 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           params: z.object({ workspaceId: z.string().min(1) }),
           body: z
             .object({
-              setupFeeStatus: setupFeeStatusSchema.optional(),
               payoutsEnabled: z.boolean().optional(),
               priceCents: workspacePlanConfigSchema.shape.priceCents,
-              currency: workspacePlanConfigSchema.shape.currency,
+              // Invoices can be written in these only.
+              currency: billingCurrencySchema.optional(),
               storagePricePerGbCents: workspacePlanConfigSchema.shape.storagePricePerGbCents,
+              overagePricePerGbCents: workspacePlanConfigSchema.shape.overagePricePerGbCents,
+              setupFeeCents: workspacePlanConfigSchema.shape.setupFeeCents,
+              overageEnabled: z.boolean().optional(),
             })
             .refine(
               (data) =>
-                data.setupFeeStatus !== undefined ||
                 data.payoutsEnabled !== undefined ||
                 data.priceCents !== undefined ||
-                data.storagePricePerGbCents !== undefined,
+                data.storagePricePerGbCents !== undefined ||
+                data.overagePricePerGbCents !== undefined ||
+                data.setupFeeCents !== undefined ||
+                data.overageEnabled !== undefined,
               { message: "At least one setting field must be provided." },
             ),
         },
@@ -337,7 +342,16 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
           throw new ApiHttpError(404, "WORKSPACE_NOT_FOUND", "Workspace not found.");
         }
 
-        const { priceCents, currency, storagePricePerGbCents } = request.body;
+        const { priceCents, currency, storagePricePerGbCents, overagePricePerGbCents, setupFeeCents, overageEnabled } = request.body;
+        // What a later invoice is worked out from.
+        const prices = {
+          ...(priceCents !== undefined ? { priceCents } : {}),
+          ...(priceCents !== undefined || currency !== undefined ? { currency: currency ?? existing.planConfig.currency ?? "USD" } : {}),
+          ...(storagePricePerGbCents !== undefined ? { storagePricePerGbCents } : {}),
+          ...(overagePricePerGbCents !== undefined ? { overagePricePerGbCents } : {}),
+          ...(setupFeeCents !== undefined ? { setupFeeCents } : {}),
+          ...(overageEnabled !== undefined ? { overageEnabled } : {}),
+        };
         const updated = await repository
           .systemScope(workspaceId, "platform workspace settings")
           .transaction(async (tx) => {
@@ -346,12 +360,18 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
               .from(workspaces)
               .where(eq(workspaces.id, workspaceId))
               .for("no key update");
-            if (priceCents !== undefined || storagePricePerGbCents !== undefined) {
-              await mergePlanConfig(tx, {
-                ...(priceCents !== undefined
-                  ? { priceCents, currency: currency ?? existing.planConfig.currency ?? "USD" }
-                  : {}),
-                ...(storagePricePerGbCents !== undefined ? { storagePricePerGbCents } : {}),
+            if (Object.keys(prices).length > 0) {
+              await mergePlanConfig(tx, prices);
+              await tx.insert(auditLogs).values({
+                id: generateId(),
+                workspaceId,
+                actorUserId: actor.userId,
+                action: "billing.prices_changed",
+                targetType: "workspace",
+                targetId: workspaceId,
+                ipAddress: getClientIp(request),
+                userAgent: getUserAgent(request),
+                metadata: { ...prices, actor: CONSOLE_ACTOR },
               });
             }
             // Versioned, so that whoever saw the old settings is told (`recordSetupFee`, a status change).
@@ -359,9 +379,6 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
               id: workspaceId,
               expectedRowVersion: current!.rowVersion,
               set: {
-                ...(request.body.setupFeeStatus !== undefined
-                  ? { setupFeeStatus: request.body.setupFeeStatus }
-                  : {}),
                 ...(request.body.payoutsEnabled !== undefined
                   ? { payoutsEnabled: request.body.payoutsEnabled }
                   : {}),
@@ -378,7 +395,6 @@ export function createPlatformRoutes(deps: PlatformRoutesDeps): FastifyPluginAsy
               ipAddress: getClientIp(request),
               userAgent: getUserAgent(request),
               metadata: {
-                setupFeeStatus: row?.setupFeeStatus,
                 payoutsEnabled: row?.payoutsEnabled,
                 priceCents: row?.planConfig.priceCents,
                 currency: row?.planConfig.currency,

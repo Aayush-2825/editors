@@ -3,6 +3,7 @@ import { createTempDatabase } from "./temp-database.js";
 
 /** Tables without a `workspace_id` column. Listed one by one: a new table must be added here. */
 const TABLES_WITHOUT_WORKSPACE: Record<string, string> = {
+  billing_document_counters: "invoice and receipt numbers run across the whole platform",
   users: "identity is shared by every workspace",
   sessions: "a sign-in session belongs to a user, not a workspace",
   accounts: "a sign-in credential belongs to a user",
@@ -35,6 +36,10 @@ const EXEMPT_COLUMNS: Record<string, string> = {
   "accounts.user_id": GLOBAL_USER,
   "audit_logs.actor_user_id": GLOBAL_USER,
   "audit_logs.target_id": "polymorphic reference that must outlive its target",
+  "billing_payment_attempts.external_id": "the payment page's id, issued by the billing provider",
+  "billing_payment_attempts.external_payment_id": "identifier issued by the billing provider",
+  "billing_payment_attempts.resolved_by_id": GLOBAL_USER,
+  "billing_webhook_events.attempt_id": "the ledger of seen messages outlives the attempt it was about",
   "billing_webhook_events.event_id": "identifier issued by the billing provider",
   "channel_members.user_id": GLOBAL_USER,
   "channels.created_by_id": GLOBAL_USER,

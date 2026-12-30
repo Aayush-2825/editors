@@ -2,7 +2,7 @@
  * A client channel belongs to the company it was made for (CONVERSATIONS-PLAN §3B). Moving its
  * project to another company shows that company nothing of it, archived or not.
  */
-import { clients, count, eq, generateId, messages, outboxEvents, workspaceMembers } from "@repo/db/testing";
+import { clients, count, eq, generateId, messages, outboxEvents, waitForLockWaits, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
 import { as, ids, json, startReviewsHarnessWith, stopHarness, type Who } from "../test/reviews-harness.js";
@@ -135,5 +135,37 @@ describe("the team, in a channel whose project is now another company's", () => 
     await move(a.projectId, "client-a");
     await say(a.channelId, 201);
     await say(b.id, 409);
+  });
+
+  /**
+   * The route has allowed the write; the project moves while it waits for the channel's row, which
+   * a move does not take. Only the look under that lock can still refuse it.
+   */
+  it.each(["send", "edit"] as const)("refuses a %s that was allowed before the move and waited out the channel", async (kind) => {
+    const a = await companyA();
+    const holder = await handle.pool.connect();
+    let answer: ReturnType<typeof as> | undefined;
+    let before: Awaited<ReturnType<typeof written>> | undefined;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT id FROM channels WHERE id = $1 FOR UPDATE", [a.channelId]);
+      answer = Promise.resolve(
+        kind === "send"
+          ? as("pm", "POST", `/channels/${a.channelId}/messages`, { body: "For you" })
+          : as("pm", "PATCH", `/messages/${a.messageId}`, { body: "Rewritten" }),
+      ) as ReturnType<typeof as>;
+      await waitForLockWaits(handle.pool, 1);
+      await move(a.projectId, "client-beta");
+      // The move tells of itself; from here on nothing more may be written.
+      before = await written();
+      await holder.query("COMMIT");
+    } finally {
+      // A no-op after the commit; releases the row if a step above gave up.
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    const response = await answer!;
+    expect([response.statusCode, json(response).code], response.body).toEqual([409, "CHANNEL_COMPANY_CHANGED"]);
+    expect(await written()).toEqual(before);
   });
 });

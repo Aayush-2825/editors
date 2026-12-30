@@ -4,7 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import type { AppAuth } from "@repo/auth";
-import { actorUserId, authorize, toPerm, type PolicyContext } from "@repo/authz";
+import { actorUserId, authorize, outsideCommentCondition, toPerm, type PolicyContext } from "@repo/authz";
 import {
   and,
   asc,
@@ -300,9 +300,10 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
 
     app.get("/api/v1/workspace/canvas-publications/:publicationId/comments", { schema: { params: publicationParams, querystring: pageQuerySchema } }, async (request) => {
       const { publicationId } = request.params;
-      const { authz, repo, projectId } = await forPublication(request, publicationId, "view");
+      const { authz, repo, policy, ref, projectId } = await forPublication(request, publicationId, "view");
       const counted = authz.actor.kind === "member" ? undefined : countedAmong(await shownOfPublication(repo, projectId, publicationId));
-      return canvasNotes(authz, eq(comments.canvasPublicationId, publicationId), { publicationId }, request.query, counted);
+      const where = and(eq(comments.canvasPublicationId, publicationId), outsideCommentCondition(policy, ref))!;
+      return canvasNotes(authz, where, { publicationId }, request.query, counted);
     });
 
     app.post("/api/v1/workspace/canvas-publications/:publicationId/comments", { schema: { params: publicationParams, body: createCanvasPublicationCommentSchema } }, async (request, reply) => {

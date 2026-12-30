@@ -35,10 +35,12 @@ export interface DeletedListProps {
   projectId?: string;
   /** Why nothing can be restored now. It is listed all the same. */
   readOnly?: string;
+  /** What an empty list says: it speaks for no more than this list holds. */
+  emptyMessage?: string;
 }
 
 /** What was deleted and is not gone yet, newest first. The server lists only what this person may restore. */
-export function DeletedList({ projectId, readOnly }: DeletedListProps) {
+export function DeletedList({ projectId, readOnly, emptyMessage = "Nothing was deleted lately." }: DeletedListProps) {
   const client = useQueryClient();
   const { push } = useToast();
   const region = React.useRef<HTMLElement>(null);
@@ -107,7 +109,7 @@ export function DeletedList({ projectId, readOnly }: DeletedListProps) {
           })}
         </ul>
       ) : list.hasMore ? null : (
-        <EmptyState flat icon={<Trash2Icon strokeWidth={ICON_STROKE} />} message="Nothing was deleted lately." />
+        <EmptyState flat icon={<Trash2Icon strokeWidth={ICON_STROKE} />} message={emptyMessage} />
       )}
       {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
     </section>

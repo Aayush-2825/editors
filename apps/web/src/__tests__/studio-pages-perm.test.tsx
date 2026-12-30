@@ -143,6 +143,9 @@ describe("billing page", () => {
       quotaState: { percentUsed: 0, level: "ok" },
       snapshots: [],
       invoices: [],
+      profile: { legalName: "", address: "", country: "", taxNumber: "", rowVersion: 0 },
+      nextInvoiceDate: null,
+      providers: [],
       _perm: { actions },
     });
     renderWithTooltips(<BillingPage />);

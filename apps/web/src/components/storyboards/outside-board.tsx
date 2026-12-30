@@ -50,7 +50,7 @@ export function OutsideBoard({ version, comments, canComment, commentReason, bef
         {version.frames.map((frame, at) => (
           <li key={frame.id} className="grid gap-3 border-t border-subtle pt-6 md:grid-cols-3">
             <div className="flex min-w-0 flex-col gap-2 md:col-span-2">
-              <FramePicture image={frame.image} ratio={version.aspectRatio} alt={frame.caption || `Frame ${at + 1}`} large />
+              <FramePicture image={frame.image} ratio={version.aspectRatio} alt={frame.caption || `Frame ${at + 1}`} large eager />
               <p className="flex justify-between gap-2 text-fg-muted">
                 <span>{frame.shotNumber ? `Shot ${frame.shotNumber}` : `Frame ${at + 1}`}</span>
                 <span>{secondsText(frame.durationMs)}</span>

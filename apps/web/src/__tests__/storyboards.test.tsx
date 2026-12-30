@@ -125,6 +125,17 @@ describe("a board on a share link", () => {
     expect(screen.getByText("Door opens")).toBeTruthy();
   });
 
+  it("asks for every frame's picture at once, so none further down the page is left blank", () => {
+    const value = share(["view"], false);
+    value.storyboard!.version.frames = Array.from({ length: 8 }, (_, at) => ({
+      id: `f${at + 1}`, shotNumber: `${at + 1}`, caption: `Shot ${at + 1}`, durationMs: 2000,
+      image: { width: 1600, height: 900, displayUrl: `https://storage.test/${at + 1}.webp`, thumbUrl: null },
+    }));
+    mount(value);
+    const pictures = screen.getAllByRole("img", { name: /^Shot / });
+    expect(pictures.map((picture) => picture.getAttribute("loading"))).toEqual(Array(8).fill("eager"));
+  });
+
   it("makes the PDF on the link's own route", async () => {
     mocks.board.shareExport.mockResolvedValue({ export: { id: "e1", status: "pending", url: null } });
     mocks.board.getShareExport.mockResolvedValue({ export: { id: "e1", status: "ready", url: "https://storage.test/a.pdf" } });

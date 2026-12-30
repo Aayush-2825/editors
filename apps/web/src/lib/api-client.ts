@@ -436,6 +436,38 @@ export interface BillingInvoiceRow {
   /** Set on a storage order: the GB it adds once paid. */
   storageGb?: number | null;
   createdAt?: string;
+  kind?: "plan" | "storage" | "setup";
+  /** A plan invoice's own days, both counted. */
+  periodStart?: string | null;
+  periodEnd?: string | null;
+  number?: string | null;
+}
+
+/** What the owner filled in for their receipts; version 0 while there is nothing. */
+export interface BillingDetails {
+  legalName: string;
+  address: string;
+  country: string;
+  taxNumber: string;
+  rowVersion: number;
+}
+
+export interface BillingInvoiceDetail {
+  invoice: BillingInvoiceRow;
+  lines: { kind: string; description: string; quantity: number; amountCents: number }[];
+  lastPayment: "duplicate" | "mismatch" | "confirming" | "failed" | null;
+  receiptNumber: string | null;
+}
+
+export interface BillingReceipt {
+  receipt: {
+    number: string;
+    issuedAt: string;
+    seller: { name: string };
+    buyer: { name: string; address: string; country: string; taxNumber: string };
+  };
+  invoice: BillingInvoiceRow;
+  lines: { description: string; amountCents: number }[];
 }
 
 /** An invoice as the platform console reads it, its own notes included. */
@@ -2298,6 +2330,17 @@ export const api = {
       `/api/v1/workspace/billing/invoices${queryString(page)}`,
       { workspaceSlug: slug, signal },
     ),
+  getBillingInvoice: (invoiceId: string) =>
+    apiRequest<BillingInvoiceDetail>(`/api/v1/workspace/billing/invoices/${encodeURIComponent(invoiceId)}`),
+  getBillingReceipt: (invoiceId: string) =>
+    apiRequest<BillingReceipt>(`/api/v1/workspace/billing/invoices/${encodeURIComponent(invoiceId)}/receipt`),
+  checkoutInvoice: (invoiceId: string, provider: "stripe" | "razorpay", idempotencyKey: string) =>
+    apiRequest<{ url: string; expiresAt: string | null }>(
+      `/api/v1/workspace/billing/invoices/${encodeURIComponent(invoiceId)}/checkout`,
+      { method: "POST", body: JSON.stringify({ provider }), headers: { "Idempotency-Key": idempotencyKey } },
+    ),
+  updateBillingProfile: (input: Omit<BillingDetails, "rowVersion"> & { expectedRowVersion: number }) =>
+    apiRequest<{ profile: BillingDetails }>("/api/v1/workspace/billing/profile", { method: "PATCH", body: JSON.stringify(input) }),
   getWorkspaceBilling: (slug?: string | null) =>
     apiRequest<{
       _perm: Perm;
@@ -2313,6 +2356,9 @@ export const api = {
       workspaceStatus: string;
       billedBytes: number;
       previewBytes: number;
+      profile: BillingDetails;
+      nextInvoiceDate: string | null;
+      providers: ("stripe" | "razorpay")[];
       quotaState: {
         percentUsed: number;
         level: "ok" | "warning_80" | "limit_100" | "blocked_110";

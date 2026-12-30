@@ -4,3 +4,14 @@
 @source "../../../../packages/ui/src";
 /* Lint tests hold deliberately bad class names, which must not become CSS. */
 @source not "../__tests__";
+
+/* A receipt is made to be printed, and paper is white whatever the screen is. */
+@media print {
+  body:has([data-receipt]) {
+    background: white;
+  }
+  [data-receipt],
+  [data-receipt] * {
+    color: black !important;
+  }
+}

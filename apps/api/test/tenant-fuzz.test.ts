@@ -58,6 +58,7 @@ const WORKSPACE = "/api/v1/workspace";
 const IDS: Record<string, { a: string; b: string }> = {
   assetId: { a: "asset-a", b: "asset-b" },
   deliverableId: { a: "asset-a", b: "asset-b" },
+  invoiceId: { a: "invoice-a", b: "invoice-b" },
   channelId: { a: "channel-a", b: "channel-b" },
   containerId: { a: CONTAINER_A, b: CONTAINER_B },
   commentId: { a: "script-comment-a", b: "script-comment-b" },
@@ -120,6 +121,9 @@ const PLAIN_PARAMS: Record<string, string> = { variantName: "720p.m3u8" };
  * so that the request reaches the lookup instead of stopping at 400.
  */
 const TENANT_ROUTES: Record<string, object | undefined> = {
+  [`GET ${WORKSPACE}/billing/invoices/:invoiceId`]: undefined,
+  [`GET ${WORKSPACE}/billing/invoices/:invoiceId/receipt`]: undefined,
+  [`POST ${WORKSPACE}/billing/invoices/:invoiceId/checkout`]: { provider: "stripe" },
   [`GET ${WORKSPACE}/channels/:channelId/messages`]: undefined,
   [`POST ${WORKSPACE}/channels/:channelId/messages`]: { body: "Taken" },
   [`POST ${WORKSPACE}/channels/:channelId/read`]: {},
@@ -398,6 +402,10 @@ const ALLOWLIST: { reason: string; routes: string[] }[] = [
       "PATCH /api/v1/platform/workspaces/:workspaceId/settings",
       "GET /api/v1/platform/workspaces/:workspaceId/billing",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices",
+      "GET /api/v1/platform/workspaces/:workspaceId/billing/preview",
+      "PATCH /api/v1/platform/workspaces/:workspaceId/billing/automation",
+      "POST /api/v1/platform/workspaces/:workspaceId/billing/setup-invoice",
+      "POST /api/v1/platform/workspaces/:workspaceId/billing/attempts/:attemptId/resolve",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/run-grace-check",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices/:invoiceId/record-payment",
       "POST /api/v1/platform/workspaces/:workspaceId/billing/invoices/:invoiceId/void",

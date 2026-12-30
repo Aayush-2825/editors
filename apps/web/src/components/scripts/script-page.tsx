@@ -106,6 +106,9 @@ function ScriptWorkspace({ detail, userName }: { detail: ScriptDetail; userName:
   const [viewing, setViewing] = React.useState<string | null>(null);
 
   const editable = perm.actions.includes("update");
+  // An approving review also moves the script on to Approved: one word, not two. Who may move it
+  // keeps the control that moves it; a reader keeps the label.
+  const saidTwice = APPROVAL[script.approvalStatus].label === SCRIPT_STATUS_LABEL[script.productionStatus];
   const versions = useQuery({
     queryKey: ["scripts", script.id, "versions"],
     queryFn: async () =>
@@ -182,7 +185,7 @@ function ScriptWorkspace({ detail, userName }: { detail: ScriptDetail; userName:
           title={script.title}
           meta={
             <>
-              <StatusLabel {...APPROVAL[script.approvalStatus]} />
+              {editable && saidTwice ? null : <StatusLabel {...APPROVAL[script.approvalStatus]} />}
               <span>
                 <span className="sr-only">Connection: </span>
                 {LIVE_STATUS_LABEL[live]}
@@ -204,7 +207,7 @@ function ScriptWorkspace({ detail, userName }: { detail: ScriptDetail; userName:
                     )
                   }
                 />
-              ) : (
+              ) : saidTwice ? null : (
                 <span>{SCRIPT_STATUS_LABEL[script.productionStatus]}</span>
               )}
               {script.hook ? <span>{`Hook: ${script.hook}`}</span> : null}

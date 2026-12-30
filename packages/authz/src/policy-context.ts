@@ -260,6 +260,8 @@ export interface CommentFacts {
   readonly canvasProjectId?: string | null;
   readonly canvasPublicationId?: string | null;
   readonly audience: CommentAudience;
+  /** The company its project was of when it was written; null for the team's own subjects, or none. */
+  readonly clientId?: string | null;
   readonly authorUserId: string | null;
   readonly guestIdentityId: string | null;
   /** Tombstone (Invariant 7): readable as a placeholder, never changed. */

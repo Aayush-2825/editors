@@ -19,6 +19,8 @@ import type { Target } from "./target.js";
  * - Raw footage is for staff only (FH §9): everything in a project they are
  *   assigned to; with only a task there, what is assigned to them and below it.
  *   Hidden is `not_found` here too.
+ * - A note is read outside the team only by the company its project was of when it was
+ *   written (`companyReads`): a project that moves takes none of the old company's talk along.
  * - A script is seen by who its own `visibility` names (SCRIPTS-V2 §3). A client or
  *   guest sees only its published, client-visible versions, never the script: every
  *   other answer is `not_found`, so none tells that there is one.
@@ -164,9 +166,17 @@ function taskScoped(ctx: PolicyContext, target: Target): boolean {
   }
 }
 
+/**
+ * May a reader of this company, outside the team, read a note of that one? A note written while
+ * the project had no company is for whoever sees what it is on.
+ */
+export const companyReads = (noteClientId: string | null | undefined, readerClientId: string | null): boolean =>
+  !noteClientId || noteClientId === readerClientId;
+
 function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target): Decision {
   const kind = target.ref.kind;
   if (target.raw) return deny("not_found");
+  if (target.comment && !companyReads(target.comment.clientId, actor.clientId)) return deny("not_found");
   // Client Chat alone, made for their own company, of a project granted to them and still of that
   // company. Nothing else exists for them.
   if (target.channel) {
@@ -214,6 +224,8 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
   if (kind === "task" || kind === "payout_request" || kind === "member") return deny("visibility");
   if (kind === "project_container" || target.raw || target.channel) return deny("not_found");
   if (kind === "share_link") return target.shareLink?.id === link.id ? ALLOW : deny("not_found");
+  // A link has no company of its own: it reads the talk of the one the project is of now.
+  if (target.comment && !companyReads(target.comment.clientId, target.project?.clientId ?? null)) return deny("not_found");
   if (target.canvas) {
     return link.scopeType === "canvas" && link.canvasProjectId === target.project?.id ? outsideCanvasVisibility(target) : deny("not_found");
   }

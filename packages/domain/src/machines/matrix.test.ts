@@ -118,6 +118,8 @@ describe("terminal states", () => {
       notification: ["archived"],
       payoutRequest: ["cancelled", "paid", "rejected"],
       workspaceBilling: [],
+      invoice: ["paid"],
+      paymentAttempt: ["succeeded"],
     });
   });
 });
@@ -135,6 +137,12 @@ describe("read-only allowlist (§5.7)", () => {
         "notification.mark_read",
         "notification.mark_unread",
         "shareLink.revoke",
+        // Money moves whatever the workspace's state: paying is how a locked one is restored.
+        "invoice.mark_overdue",
+        "invoice.pay",
+        "invoice.void",
+        "paymentAttempt.abandon",
+        "paymentAttempt.succeed",
         "workspaceBilling.admin_lock",
         "workspaceBilling.lock",
         "workspaceBilling.mark_past_due",

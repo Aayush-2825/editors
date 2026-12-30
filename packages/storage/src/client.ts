@@ -23,6 +23,7 @@ import {
   type LifecycleRule,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { isWorkspaceObjectKey, objectKeyOfAddress } from "./keys.js";
 
 export interface StorageConfig {
   endpoint: string;
@@ -92,6 +93,8 @@ export interface StorageClient {
   listParts(objectKey: string, uploadId: string): Promise<StoredPart[]>;
   /** Null when the object does not exist. */
   statObject(objectKey: string): Promise<ObjectStat | null>;
+  /** The key an address names in this bucket; `null` for a link to anywhere else. */
+  objectKeyOfAddress(address: string): string | null;
   /** Open multipart uploads whose key starts with `prefix`. */
   listMultipartUploads(prefix: string): Promise<OpenMultipart[]>;
   createMultipartUpload(
@@ -301,6 +304,8 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       }
       return parts;
     },
+
+    objectKeyOfAddress: (address) => objectKeyOfAddress(address, config),
 
     async statObject(objectKey) {
       try {
@@ -547,4 +552,15 @@ export function createStorageClient(config: StorageConfig): StorageClient {
       return true;
     },
   };
+}
+
+/**
+ * What a library item counts (BILLING-AUTOMATION-PLAN §2.3): the size storage
+ * reports for an object under this workspace's own prefix, and 0 for a link or a
+ * missing object. A size the browser declared is never money.
+ */
+export async function librarySize(storage: Pick<StorageClient, "objectKeyOfAddress" | "statObject">, workspaceId: string, address: string): Promise<number> {
+  const key = storage.objectKeyOfAddress(address);
+  if (!isWorkspaceObjectKey(key, workspaceId)) return 0;
+  return (await storage.statObject(key))?.contentLength ?? 0;
 }

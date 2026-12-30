@@ -743,6 +743,7 @@ async function storageDeliveries(
 }
 
 type BillingEvent =
+  | ConsumerEvent<"billing.invoice_issued">
   | ConsumerEvent<"billing.payment_confirmed">
   | ConsumerEvent<"billing.payment_failed">
   | ConsumerEvent<"billing.payment_due">
@@ -773,6 +774,8 @@ async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): P
           ? "The outstanding invoice was paid. Uploads, edits and comments are available again."
           : "The invoice was paid and recorded on your workspace account.",
         groupKey,
+        // With the receipt on the billing page; a mail holds no payment address.
+        email: true,
       },
       ...(storageGb === null
         ? []
@@ -789,6 +792,16 @@ async function billingDeliveries(repo: ScopedRepository, event: BillingEvent): P
   if (isEvent(event, "billing.invoice_voided")) {
     const body = `Invoice ${invoiceId} was cancelled by support. You do not have to pay it.`;
     return ownerDeliveries(repo, [{ type: "billing", title: "Invoice cancelled", body, groupKey }]);
+  }
+  if (isEvent(event, "billing.invoice_issued")) {
+    const [invoice] = await repo
+      .select({ number: workspaceInvoices.number, dueAt: workspaceInvoices.dueAt })
+      .from(workspaceInvoices)
+      .where(and(eq(workspaceInvoices.id, invoiceId), inArray(workspaceInvoices.status, ["open", "overdue"])))
+      .limit(1);
+    if (!invoice) return [];
+    const body = `Invoice ${invoice.number ?? invoiceId} is ready. Pay it from the billing page by ${onDay(invoice.dueAt)}.`;
+    return ownerDeliveries(repo, [{ type: "billing", title: "New invoice", body, groupKey, email: true }]);
   }
   // Nobody is chased for what was paid or voided meanwhile.
   const [owed] = await repo
@@ -895,6 +908,7 @@ export async function resolveDeliveries(repo: ScopedRepository, event: ConsumerE
   if (isEvent(event, "workspace.storage_level_raised")) return storageDeliveries(repo, event);
   if (isEvent(event, "chat.message_created")) return chatDeliveries(repo, event);
   if (
+    isEvent(event, "billing.invoice_issued") ||
     isEvent(event, "billing.payment_confirmed") ||
     isEvent(event, "billing.payment_failed") ||
     isEvent(event, "billing.payment_due") ||

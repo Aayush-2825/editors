@@ -5,6 +5,8 @@
  * Replies are one level deep. A comment is about a subject: a version of a video or of a script;
  * or a task (0024) or the live draft of a script (0027), whose comments are the team's own and
  * always internal.
+ * A comment on a published version keeps the company its project is of (0032): outside the team
+ * only that company reads it, and after a move nobody adds to its client thread.
  */
 import {
   and,
@@ -17,6 +19,7 @@ import {
   canvasPublications,
   deliverables,
   eq,
+  projects,
   generateId,
   inArray,
   isNotNull,
@@ -38,7 +41,7 @@ import {
   workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
-import type { MentionAuthor, MentionSubject } from "@repo/authz";
+import { companyReads, type MentionAuthor, type MentionSubject } from "@repo/authz";
 import { appendEvent } from "@repo/commands";
 import type { CommentAudience } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
@@ -150,6 +153,37 @@ function placeOf(input: CreateCommentInput): { frame: number | null; audience: C
   return { frame, audience: audienceOf(input as VersionComment) };
 }
 
+/** A published version a note is on: the four subjects someone outside the team can read about. */
+type Published =
+  | { readonly kind: "version" | "script_version" | "storyboard_version" | "canvas_publication"; readonly id: string; readonly scriptId?: string | null; readonly storyboardId?: string | null; readonly canvasId?: string | null };
+
+/**
+ * The company of the project the version is in, with the project row held so that a move waits
+ * for this to commit. Taken before any lock below the project (§6.6).
+ */
+async function holdCompany(tx: ScopedRepository, subject: Published): Promise<string | null> {
+  const [place] =
+    subject.kind === "version"
+      ? await tx.select({ projectId: deliverables.projectId }).from(versions).innerJoin(deliverables, eq(deliverables.id, versions.deliverableId)).where(eq(versions.id, subject.id))
+      : subject.kind === "script_version"
+        ? await tx.select({ projectId: scripts.projectId }).from(scripts).where(eq(scripts.id, subject.scriptId!))
+        : subject.kind === "storyboard_version"
+          ? await tx.select({ projectId: storyboards.projectId }).from(storyboards).where(eq(storyboards.id, subject.storyboardId!))
+          : await tx.select({ projectId: canvases.projectId }).from(canvases).where(eq(canvases.id, subject.canvasId!));
+  if (!place?.projectId) return null;
+  const [project] = await tx.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, place.projectId)).for("share");
+  return project?.clientId ?? null;
+}
+
+const isPublished = (subject: CreateCommentInput["subject"]): subject is Extract<CreateCommentInput["subject"], Published> =>
+  subject.kind === "version" || subject.kind === "script_version" || subject.kind === "storyboard_version" || subject.kind === "canvas_publication";
+
+/** What a client whose company the project left a moment ago is told: what the route answers next time. */
+const subjectGone = { version: videoGone, script_version: versionGone, storyboard_version: storyboardVersionGone, canvas_publication: publicationGone };
+
+const companyChanged = () =>
+  new ApiHttpError(409, "COMMENT_COMPANY_CHANGED", "This note was written for a company the project is no longer of. It takes no reply the client would read.");
+
 /**
  * Holds the script, so that the version is neither hidden nor archived before the note commits,
  * and looks again at what it is by now.
@@ -217,7 +251,7 @@ async function holdCanvas(tx: ScopedRepository, { subject, author }: CanvasComme
 async function holdClientNote(tx: ScopedRepository, subject: CreateCommentInput["subject"], noteId: string) {
   if (subject.kind === "version") await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("share");
   const [note] = await tx
-    .select({ audience: comments.audience, frame: comments.frame, scriptBlockId: comments.scriptBlockId })
+    .select({ audience: comments.audience, frame: comments.frame, scriptBlockId: comments.scriptBlockId, clientId: comments.clientId })
     .from(comments)
     .where(and(eq(comments.id, noteId), eq(SUBJECT_COLUMN[subject.kind], subject.id), isNull(comments.deletedAt)))
     .for("update");
@@ -262,6 +296,16 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
     // Locks (MASTER §5): guest identity → script, version or task → the parent, whose audience a manager may be changing.
     const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
     let inherited: CommentAudience | undefined;
+    const company = isPublished(subject) ? await holdCompany(tx, subject) : null;
+    // Whose notes this author reads and writes among: a client's their company's, a guest's the project's.
+    let reader = company;
+    if (author.kind === "client") {
+      const [member] = await tx.select({ clientId: workspaceMembers.clientId }).from(workspaceMembers).where(eq(workspaceMembers.userId, author.userId));
+      reader = member?.clientId ?? null;
+      // The project moved between the route's decision and the lock.
+      if (company !== null && company !== reader && isPublished(subject)) throw subjectGone[subject.kind]();
+    }
+    let threadCompany: string | null = null;
     const named = input.mentions?.ids.length ? input.mentions : undefined;
     // Who sees a version is asked below: hidden meanwhile, its client may not be named (§4).
     if (named && subject.kind === "version") {
@@ -285,7 +329,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
       // Named people already hold the version.
       if (subject.kind === "version" && !named) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, subject.id)).for("key share");
       const [parent] = await tx
-        .select({ audience: comments.audience, parentId: comments.parentId })
+        .select({ audience: comments.audience, parentId: comments.parentId, clientId: comments.clientId })
         .from(comments)
         .where(
           and(
@@ -300,13 +344,15 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         .limit(1)
         .for("share");
       // Clients and guests cannot see internal comments, so cannot reply to one.
-      if (!parent || (author.kind !== "staff" && parent.audience !== "client")) {
+      if (!parent || (author.kind !== "staff" && (parent.audience !== "client" || !companyReads(parent.clientId, reader)))) {
         throw new ApiHttpError(404, "COMMENT_NOT_FOUND", "Parent comment not found.");
       }
       if (parent.parentId) {
         throw new ApiHttpError(422, "REPLY_DEPTH", "Reply to the first comment of the thread.");
       }
+      if (parent.audience === "client" && parent.clientId !== null && parent.clientId !== company) throw companyChanged();
       inherited = parent.audience;
+      threadCompany = parent.clientId;
     }
 
     const audience = note ? "internal" : (inherited ?? place.audience);
@@ -342,6 +388,8 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         body: people.length > 0 ? mentionDoc(input.body, people) : toRichText(input.body),
         plainText: input.body,
         audience,
+        // A reply stays with its thread's company, and a team thread with its note's.
+        clientId: isPublished(subject) ? (note?.clientId ?? threadCompany ?? reader) : null,
       })
       .returning();
 
@@ -427,6 +475,16 @@ export async function changeCommentAudience(
     const [found] = await tx.select({ versionId: comments.versionId, scriptId: comments.scriptId, scriptVersionId: comments.scriptVersionId, storyboardId: comments.storyboardId, storyboardVersionId: comments.storyboardVersionId, canvasId: comments.canvasId, canvasPublicationId: comments.canvasPublicationId, parentId: comments.parentId }).from(comments).where(eq(comments.id, commentId)).limit(1);
     if (!found || (found.versionId === null && found.scriptVersionId === null && found.storyboardVersionId === null && found.canvasPublicationId === null)) throw commentNotFound();
     const { versionId, scriptVersionId, storyboardVersionId, canvasPublicationId } = found;
+    const company = await holdCompany(
+      tx,
+      versionId !== null
+        ? { kind: "version", id: versionId }
+        : scriptVersionId !== null
+          ? { kind: "script_version", id: scriptVersionId, scriptId: found.scriptId }
+          : storyboardVersionId !== null
+            ? { kind: "storyboard_version", id: storyboardVersionId, storyboardId: found.storyboardId }
+            : { kind: "canvas_publication", id: canvasPublicationId!, canvasId: found.canvasId },
+    );
     if (versionId !== null) await tx.select({ id: versions.id }).from(versions).where(eq(versions.id, versionId)).for("share");
     else if (scriptVersionId !== null) await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.id, found.scriptId!)).for("share");
     else if (storyboardVersionId !== null) await tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.id, found.storyboardId!)).for("share");
@@ -436,6 +494,7 @@ export async function changeCommentAudience(
     const replies = await lock(found.parentId === null ? eq(comments.parentId, commentId) : eq(comments.id, commentId));
     const note = found.parentId === null ? first : replies[0];
     if (!first || !note || note.deletedAt !== null) throw commentNotFound();
+    if (first.clientId !== null && first.clientId !== company) throw companyChanged();
 
     const named = new Set(input.replyIds);
     const chosen = replies.filter((row) => named.has(row.id) && row.deletedAt === null);

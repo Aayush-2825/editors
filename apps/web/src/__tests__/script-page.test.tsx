@@ -133,6 +133,26 @@ afterEach(() => {
 });
 
 describe("the page of a script", () => {
+  it.each([
+    ["someone who writes", ["view", "update", "publish_version"]],
+    ["a reader", ["view"]],
+  ])("says Approved once to %s, when the review and the production status agree", async (_, actions) => {
+    const approved = script(actions);
+    approved.script.approvalStatus = "approved";
+    approved.script.productionStatus = "approved";
+    mocks.getScript.mockResolvedValue(approved);
+    renderWithTooltips(
+      <NuqsTestingAdapter>
+        <ToastProvider>
+          <ScriptPage />
+        </ToastProvider>
+      </NuqsTestingAdapter>,
+    );
+    await screen.findByText("editor");
+    // The closed list's own options are not on screen.
+    expect(screen.getAllByText("Approved", { ignore: "option" })).toHaveLength(1);
+  });
+
   it("connects the live script on the page's own host, and has no Approve of its own", async () => {
     vi.stubEnv("NEXT_PUBLIC_REALTIME_URL", "http://realtime.elsewhere.test:4005");
     await open();

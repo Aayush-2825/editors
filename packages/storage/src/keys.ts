@@ -128,3 +128,29 @@ export function buildStoryboardImageKeys(workspaceId: string, storyboardId: stri
 }
 
 export const buildStoryboardExportKey = (workspaceId: string, storyboardId: string, exportId: string) => `workspaces/${workspaceId}/storyboards/${storyboardId}/exports/${exportId}.pdf`;
+
+/**
+ * The key an address names in our own bucket, or `null` for any other address:
+ * a bare key, `s3://bucket/key`, or a URL of the bucket on the storage host.
+ */
+export function objectKeyOfAddress(address: string, at: { readonly endpoint: string; readonly bucket: string }): string | null {
+  if (/^\/?workspaces\//.test(address)) return address.replace(/^\//, "");
+  let url: URL;
+  let endpoint: URL;
+  try {
+    url = new URL(address);
+    endpoint = new URL(at.endpoint);
+  } catch {
+    return null;
+  }
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname).slice(1);
+  } catch {
+    return null;
+  }
+  if (url.protocol === "s3:") return url.host === at.bucket ? path : null;
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (url.host === `${at.bucket}.${endpoint.host}`) return path;
+  return url.host === endpoint.host && path.startsWith(`${at.bucket}/`) ? path.slice(at.bucket.length + 1) : null;
+}

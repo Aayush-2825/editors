@@ -64,6 +64,10 @@ function scopeOf({ clientId, projectIds }: Pick<WorkspaceMemberRow, "clientId" |
   return [name, projectIds.length === 0 ? "No projects yet" : plural(projectIds.length, "project")].filter(Boolean).join(" · ");
 }
 
+/** A client is a client contact, whatever employment an older row or the seed recorded for them. */
+const typeOf = ({ role, employmentType }: Pick<WorkspaceMemberRow, "role" | "employmentType">) =>
+  EMPLOYMENT_LABEL[role === "client_reviewer" ? "client_contact" : employmentType];
+
 export function MembersTab({ me, perm, clients, onChanged }: MembersTabProps) {
   const members = useCursorList({
     queryKey: ["team", "members"],
@@ -132,7 +136,7 @@ function MemberList({ me, perm, clients, members, onChanged }: MembersTabProps &
       ),
     },
     { id: "role", header: "Role", cell: (member) => roleLabel(member.role) },
-    { id: "type", header: "Type", cell: (member) => EMPLOYMENT_LABEL[member.employmentType] },
+    { id: "type", header: "Type", cell: typeOf },
     {
       id: "scope",
       header: "Client and projects",
@@ -163,7 +167,7 @@ function MemberList({ me, perm, clients, members, onChanged }: MembersTabProps &
                   {member.userId === me ? <span className="font-normal text-fg-muted"> You</span> : null}
                 </p>
                 <p className="truncate text-caption text-fg-secondary">
-                  {[roleLabel(member.role), scopeOf(member, clients) ?? EMPLOYMENT_LABEL[member.employmentType]].join(" · ")}
+                  {[roleLabel(member.role), scopeOf(member, clients) ?? typeOf(member)].join(" · ")}
                 </p>
               </div>
               {menuOf(member)}

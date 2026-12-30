@@ -110,7 +110,12 @@ function Content({ block, number, renderCard }: { block: ScriptBlock; number: nu
         </p>
       );
     case "checkListItem":
-      return <p className="text-body text-fg-primary">{[props.checked === true ? "☑ " : "☐ ", wordsOf(block)]}</p>;
+      return (
+        <p className="text-body text-fg-primary">
+          {props.checked === true ? "☑ " : "☐ "}
+          {wordsOf(block)}
+        </p>
+      );
     case "quote":
       return <blockquote className="border-l-2 border-control pl-3 text-body text-fg-secondary">{wordsOf(block)}</blockquote>;
     case "codeBlock":

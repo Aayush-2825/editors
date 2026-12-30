@@ -107,7 +107,7 @@ beforeAll(async () => {
     id: "inv-b-storage",
     workspaceId: "b",
     amountCents: 500,
-    storageGb: 1,
+    kind: "storage", storageGb: 1,
     dueAt: new Date("2020-01-01T00:00:00.000Z"),
   });
 }, 60_000);

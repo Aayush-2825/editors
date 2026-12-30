@@ -1,3 +1,4 @@
+import { paymentProvidersFromEnv } from "@repo/billing";
 import { loadShareTokens } from "@repo/commands";
 
 export interface ApiEnv {
@@ -61,10 +62,8 @@ export function validateApiEnv(source: NodeJS.ProcessEnv = process.env): void {
     );
   }
 
-  // Payments are confirmed only by signed webhooks.
-  if (source.NODE_ENV === "production" && !source.BILLING_WEBHOOK_SECRET?.trim()) {
-    throw new Error("BILLING_WEBHOOK_SECRET is required in production.");
-  }
+  // Each payment provider has all of its secrets or none. With none, payments are recorded by hand.
+  paymentProvidersFromEnv(source);
 
   // Read here so that a missing or malformed key stops the start, not the first share link.
   loadShareTokens(source);

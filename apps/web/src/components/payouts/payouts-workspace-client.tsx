@@ -40,6 +40,9 @@ const STATUS: Record<PayoutSummaryResponse["requests"][number]["status"], { labe
   rejected: { label: "Rejected", status: "urgent" },
   cancelled: { label: "Cancelled", status: "neutral" },
 };
+/** A method is typed or sent as free text; one written as a key is read as words. */
+const methodLabel = (method: string) =>
+  /^[a-z]+(_[a-z]+)+$/.test(method) ? method.charAt(0).toUpperCase() + method.slice(1).replaceAll("_", " ") : method;
 type ReviewStatus = "approved" | "paid" | "rejected";
 const METHODS = ["Wise", "UPI", "ACH / Wire", "PayPal"];
 
@@ -138,10 +141,8 @@ export function PayoutsWorkspaceClient() {
   const canRequest = offers(perm, "request_payout");
   const lockReason = readOnlyReason(workspace?._perm?.actions.includes("view_billing") ?? false);
 
-  const myRow =
-    summary && workspace
-      ? (summary.editors.find((e) => e.userId === workspace.actor.userId) ?? summary.editors[0] ?? null)
-      : null;
+  // The reader's own balance. The requests and ledger below may be the whole team's.
+  const myRow = summary?.editors.find((e) => e.userId === workspace?.actor.userId) ?? null;
 
   const handleToggleEnabled = async () => {
     if (!summary || savingEnabled) return;
@@ -328,15 +329,17 @@ export function PayoutsWorkspaceClient() {
         ) : (
           <>
             {myRow ? (
-              <dl className="grid grid-cols-2 gap-x-3 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-10">
-                <Figure label="Owed Now" value={formatCents(myRow.owedNowCents, myRow.currency)} />
-                <Figure label="Approved This Month" value={formatCents(myRow.approvedThisMonthCents, myRow.currency)} />
-                <Figure label="Tips & Bonuses" value={formatCents(myRow.totalTipsCents, myRow.currency)} />
-                <Figure
-                  label={`Current Rate (${myRow.rateMode.replaceAll("_", " ")})`}
-                  value={formatCents(myRow.rateCents, myRow.currency)}
-                />
-              </dl>
+              <Section title="Your earnings">
+                <dl className="grid grid-cols-2 gap-x-3 gap-y-4 sm:flex sm:flex-wrap sm:gap-x-10">
+                  <Figure label="Owed Now" value={formatCents(myRow.owedNowCents, myRow.currency)} />
+                  <Figure label="Approved This Month" value={formatCents(myRow.approvedThisMonthCents, myRow.currency)} />
+                  <Figure label="Tips & Bonuses" value={formatCents(myRow.totalTipsCents, myRow.currency)} />
+                  <Figure
+                    label={`Current Rate (${myRow.rateMode.replaceAll("_", " ")})`}
+                    value={formatCents(myRow.rateCents, myRow.currency)}
+                  />
+                </dl>
+              </Section>
             ) : null}
 
             {canRequest || canManage ? (
@@ -531,7 +534,7 @@ export function PayoutsWorkspaceClient() {
                     <li key={req.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                       <div className="flex min-w-0 flex-col gap-1">
                         <p className="text-body-sm font-semibold text-fg-primary">
-                          {req.editorName} · {formatCents(req.amountCents, req.currency)} via {req.payoutMethod}
+                          {req.editorName} · {formatCents(req.amountCents, req.currency)} via {methodLabel(req.payoutMethod)}
                         </p>
                         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-secondary">
                           <StatusLabel {...STATUS[req.status]} className="text-caption" />

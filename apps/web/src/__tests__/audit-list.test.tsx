@@ -1,4 +1,5 @@
 /** B8: every row says who and what, and nothing a workspace user may not read. */
+import { auditDid } from "@/lib/audit-copy";
 import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuditLogEntry } from "@repo/shared";
@@ -69,7 +70,7 @@ describe("audit log", () => {
     );
     expect(removed!.textContent).toContain("A former member deleted a task");
     expect(guest!.textContent).toContain("A guest commented on a comment");
-    expect(unknown!.textContent).toContain("Codec Studio made a change to something");
+    expect(unknown!.textContent).toContain("Codec Studio recorded “Something new”");
     expect(unknown!.textContent).not.toContain("something.new");
   });
 
@@ -112,5 +113,50 @@ describe("audit log", () => {
   it("shows an amount only where the server sent one", async () => {
     const [paid] = await rows(entry({ id: "1", action: "billing.invoice_paid", metadata: { amountCents: 5000, currency: "USD" } }));
     expect(paid!.textContent).toMatch(/50\.00/);
+  });
+});
+
+/** Every action the server writes (apps/api, apps/worker, packages/auth and packages/db). */
+const WRITTEN = `access_request.status_updated account.linked asset.download_authorized auth.email_verified auth.password_reset
+auth.session.created auth.session.revoked billing.grace_extended billing.grace_reminder billing.invoice_created billing.invoice_paid
+billing.invoice_voided billing.invoice_voided_stale billing.payment_confirmed billing.payment_due billing.payment_duplicate
+billing.payment_failed billing.payment_mismatch billing.payment_recorded billing.storage_purchase_requested canvas.changed
+canvas.items_deleted canvas.published canvas.withdrawn client.created comment.audience_changed comment.created comment.mentioned
+comment.reopened comment.resolved deliverable.delivered deliverable.payable_editor_changed deliverable.planned deliverable.reopened
+delivery.sent_to_client guest.verified invitation.resent ledger.earning_accrued media.purged member.access_changed
+member.client_access_updated member.invitation_accepted member.invitation_canceled member.invited member.removed member.role_updated
+payout.ledger_adjusted payout.profile_updated payout.request_approved payout.request_paid payout.request_rejected
+payout.request_submitted payout.settings_updated payout.tip_sent platform.admin_seeded project.access_decided
+project.access_request_approved project.access_requested project.client_access_updated project.created project.deleted
+project.member_assigned project.placed project.restored project.updated project_container.created project_container.deleted
+project_container.moved project_container.renamed project_container.restored project_file.deleted project_file.download_authorized
+project_file.moved project_file.preview_requested project_file.renamed project_file.restored project_file.uploaded raw.assigned
+raw.unassigned raw_folder.created raw_folder.deleted raw_folder.moved raw_folder.renamed raw_folder.restored review.cancelled
+review.completed review.decided review.no_eligible_reviewers review.requested review.reviewers_amended review.superseded
+review_request.cancelled review_request.completed review_request.created review_request.decided
+review_request.no_eligible_reviewers review_request.reviewer_ineligible review_request.reviewers_amended review_request.superseded
+script.access_changed script.archived script.client_visibility_changed script.converted script.converted_to_project script.created
+script.deleted script.moved script.restored script.reviewed script.unarchived script.version_published seed.completed share_link.created
+share_link.revoked share_link.updated share_link.url_copied storyboard.archived storyboard.created storyboard.deleted
+storyboard.export_requested storyboard.exported storyboard.image_uploaded storyboard.unarchived storyboard.version_published
+storyboard.visibility_changed subscription.overage_disabled subscription.overage_enabled task.assigned task.created task.deleted
+task.moved task.updated team_dashboard.exported upload.aborted upload.expired upload.rejected user.consent_recorded
+user.gdpr_anonymized user.gdpr_exported user.updated version.client_visibility_changed version.download_access_changed
+version.failed version.ready version.sent_to_client version.upload_completed video.asset_archived video.asset_deleted
+video.asset_restored video.asset_unarchived video.uploaded video.version_deleted video.version_restored workflow_status.created
+workspace.created workspace.grace_ended workspace.grace_read_only workspace.past_due workspace.payment_recorded
+workspace.settings_updated workspace.setup_fee_recorded workspace.status_changed workspace.status_updated
+workspace.storage_level_raised`.split(/\s+/);
+
+describe("every action that is written", () => {
+  it("has a sentence of its own", () => {
+    const unnamed = WRITTEN.filter((action) => /^recorded “|^made a change/.test(auditDid(action, "workspace")));
+    expect(unnamed).toEqual([]);
+  });
+
+  it("says the sample data was set up, and names no thing after it", async () => {
+    const nothing = { name: null, projectId: null, projectName: null, deliverableId: null, versionId: null };
+    const [row] = await rows(entry({ id: "1", action: "seed.completed", actor: { kind: "system", id: "seed", name: null }, target: { type: "workspace", id: "w1", ...nothing } }));
+    expect(row!.textContent).toMatch(/^Codec Studio set up the sample data(?! something)/);
   });
 });

@@ -3,8 +3,10 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltips } from "./render";
 import BillingPage from "@/app/billing/page";
+import { BillingReceiptPage } from "@/components/settings/billing-receipt";
 import { BillingSettings } from "@/components/settings/billing-settings";
 import { SettingsPanes } from "@/components/settings/settings-panes";
+import { ApiClientError } from "@/lib/api-client";
 
 const mocks = vi.hoisted(() => ({
   redirect: vi.fn(),
@@ -13,6 +15,10 @@ const mocks = vi.hoisted(() => ({
   getWorkspaceBilling: vi.fn(),
   listBillingInvoices: vi.fn(),
   purchaseStorage: vi.fn(),
+  getBillingInvoice: vi.fn(),
+  getBillingReceipt: vi.fn(),
+  checkoutInvoice: vi.fn(),
+  updateBillingProfile: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
@@ -43,14 +49,52 @@ const billing = ({ percent = 10, status = "active", priceCents = 5000 as number 
     quotaState: { percentUsed: percent, level: "ok", uploadsBlocked: false },
     snapshots: [],
     invoices: [],
+    profile: { legalName: "", address: "", country: "", taxNumber: "", rowVersion: 0 },
+    nextInvoiceDate: null,
+    providers: [],
+  });
+const billingWith = async (over: object) => {
+  billing();
+  mocks.getWorkspaceBilling.mockResolvedValue({ ...(await mocks.getWorkspaceBilling()), ...over });
+};
+const invoice = (over: object = {}) => ({
+  id: "i1",
+  provider: "manual",
+  status: "open",
+  amountCents: 9900,
+  currency: "USD",
+  dueAt: "2027-01-12T00:00:00.000Z",
+  number: "INV-000001",
+  kind: "plan",
+  periodStart: "2027-01-05",
+  periodEnd: "2027-02-04",
+  ...over,
+});
+const listed = (...invoices: object[]) => mocks.listBillingInvoices.mockResolvedValue({ invoices, nextCursor: null });
+const detail = (over: object = {}) =>
+  mocks.getBillingInvoice.mockResolvedValue({
+    invoice: invoice(),
+    lines: [{ kind: "plan", description: "starter plan", quantity: 1, amountCents: 9900 }],
+    lastPayment: null,
+    receiptNumber: null,
+    ...over,
   });
 
+/** A page that renders is one that says nothing to `console.error`. */
+let errors: ReturnType<typeof vi.spyOn>;
+
 beforeEach(() => {
+  errors = vi.spyOn(console, "error");
+  detail();
+  window.history.replaceState(null, "", "/settings/billing");
   workspace("active");
   billing();
   mocks.listBillingInvoices.mockResolvedValue({ invoices: [], nextCursor: null });
 });
 afterEach(() => {
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
+  vi.useRealTimers();
   cleanup();
   vi.clearAllMocks();
 });
@@ -79,6 +123,20 @@ describe("settings list", () => {
 });
 
 describe("billing pane", () => {
+  it("prints a receipt from the copy made at payment", async () => {
+    mocks.getBillingReceipt.mockResolvedValue({
+      receipt: { number: "RCT-000001", issuedAt: "2027-01-06T00:00:00.000Z", seller: { name: "Codec Studio" }, buyer: { name: "Starship Pvt Ltd", address: "1 Road", country: "IN", taxNumber: "" } },
+      invoice: invoice({ status: "paid" }),
+      lines: [{ description: "starter plan", amountCents: 9900 }],
+    });
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    renderWithTooltips(<BillingReceiptPage invoiceId="i1" />);
+    expect(await screen.findByRole("heading", { name: "Receipt RCT-000001" })).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Print" }));
+    expect(print).toHaveBeenCalled();
+    print.mockRestore();
+  });
+
   it("sends the old address to the pane", () => {
     BillingPage();
     expect(mocks.redirect).toHaveBeenCalledWith("/settings/billing");
@@ -106,17 +164,110 @@ describe("billing pane", () => {
     expect(await screen.findByText(/^Locked by support/)).toBeDefined();
   });
 
-  // The providers are stand-ins: a press would make one more plan invoice nobody can pay, and that locks.
-  it.each(["active", "past_due", "read_only"])("has no Pay button while %s, and says how to pay what is owed", async (status) => {
+  it.each(["active", "past_due", "read_only"])("says how to pay while %s and no provider takes the currency", async (status) => {
     workspace(status, status === "read_only" ? "overdue" : null);
     billing({ status });
-    mocks.listBillingInvoices.mockResolvedValue({
-      invoices: [{ id: "i1", provider: "manual", status: "open", amountCents: 9900, currency: "USD", dueAt: "2027-01-01T00:00:00.000Z" }],
-      nextCursor: null,
-    });
+    listed(invoice());
     renderWithTooltips(<BillingSettings />);
     expect(await screen.findByText("Online payment is not set up yet. Contact support to pay an invoice.")).toBeDefined();
     expect(screen.queryAllByRole("button", { name: /pay/i })).toHaveLength(0);
+  });
+
+  it("has one Pay button for the invoice due first, and opens its page once", async () => {
+    await billingWith({ providers: ["stripe"] });
+    listed(invoice({ id: "i2", number: "INV-000002", dueAt: "2027-03-01T00:00:00.000Z" }), invoice());
+    mocks.checkoutInvoice.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<BillingSettings />);
+    const pay = await screen.findByRole("button", { name: "Pay with Stripe" });
+    act(() => {
+      pay.click();
+      pay.click();
+    });
+    await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalled());
+    expect(mocks.checkoutInvoice).toHaveBeenCalledTimes(1);
+    expect(mocks.checkoutInvoice).toHaveBeenCalledWith("i1", "stripe", expect.any(String));
+    expect(screen.getAllByRole("button", { name: /pay/i })).toHaveLength(1);
+  });
+
+  it("says when the payment page could not be opened, and keeps the button", async () => {
+    await billingWith({ providers: ["razorpay"] });
+    listed(invoice());
+    mocks.checkoutInvoice.mockRejectedValue(new ApiClientError(503, "PAYMENT_PROVIDER_UNAVAILABLE", "raw"));
+    renderWithTooltips(<BillingSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Pay with Razorpay" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("The payment page couldn't be opened. Try again.");
+    expect(screen.getByRole("button", { name: "Pay with Razorpay" })).toBeDefined();
+  });
+
+  it("back from the payment page it waits, never says Paid, and after a minute says it may take longer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.history.replaceState(null, "", "/settings/billing?returned=i1");
+    await billingWith({ providers: ["stripe"] });
+    listed(invoice());
+    renderWithTooltips(<BillingSettings />);
+    expect(await screen.findByText("We are confirming your payment.")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Pay with Stripe" }));
+    expect(mocks.checkoutInvoice).not.toHaveBeenCalled();
+    const reads = mocks.listBillingInvoices.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(mocks.listBillingInvoices.mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.getByText("This can take a few minutes. You can leave this page.")).toBeDefined();
+    expect(screen.queryByText(/^Paid/)).toBeNull();
+  });
+
+  it.each([
+    ["failed", "The last payment didn't go through."],
+    ["duplicate", "We received this payment twice. We will contact you."],
+  ])("says a %s payment in words", async (lastPayment, words) => {
+    await billingWith({ providers: ["stripe"] });
+    detail({ lastPayment });
+    listed(invoice());
+    renderWithTooltips(<BillingSettings />);
+    expect(await screen.findByText(words)).toBeDefined();
+  });
+
+  it("opens an invoice to its lines and its receipt", async () => {
+    detail({ receiptNumber: "RCT-000001" });
+    listed(invoice({ status: "paid", paidAt: "2027-01-06T00:00:00.000Z", paymentMethod: "provider" }));
+    renderWithTooltips(<BillingSettings />);
+    const row = await screen.findByRole("button", { name: /INV-000001/ });
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(row);
+    expect(await screen.findByText("starter plan")).toBeDefined();
+    expect(link("Receipt RCT-000001")?.getAttribute("href")).toBe("/settings/billing/receipts/i1");
+  });
+
+  it("with no invoice yet, says when the first one comes", async () => {
+    await billingWith({ nextInvoiceDate: "2027-01-05" });
+    renderWithTooltips(<BillingSettings />);
+    expect(await screen.findByText("No invoices yet. The first one is made on 5 Jan 2027.")).toBeDefined();
+  });
+
+  it("saves the owner's details against the version it read", async () => {
+    mocks.updateBillingProfile.mockResolvedValue({ profile: {} });
+    renderWithTooltips(<BillingSettings />);
+    fireEvent.change(await screen.findByLabelText("Legal name"), { target: { value: "Starship Pvt Ltd" } });
+    fireEvent.change(screen.getByLabelText("Country code"), { target: { value: "india" } });
+    expect(screen.getByText("Use the two letter country code.")).toBeDefined();
+    fireEvent.change(screen.getByLabelText("Country code"), { target: { value: "IN" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save details" }));
+    await waitFor(() =>
+      expect(mocks.updateBillingProfile).toHaveBeenCalledWith({ legalName: "Starship Pvt Ltd", address: "", country: "IN", taxNumber: "", expectedRowVersion: 0 }),
+    );
+  });
+
+  it("says what went wrong when billing cannot be read, with a way to try again", async () => {
+    mocks.getWorkspaceBilling.mockRejectedValue(new Error("boom"));
+    renderWithTooltips(<BillingSettings />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Billing could not be loaded.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeDefined();
+  });
+
+  it("stands in the shared page frame", async () => {
+    const { container } = renderWithTooltips(<BillingSettings />);
+    await screen.findByRole("meter");
+    expect(container.querySelector('[data-frame="dashboard"]')).not.toBeNull();
+    expect(container.innerHTML).not.toContain("max-w-2xl");
   });
 
   it("orders storage once however fast it is pressed", async () => {
@@ -150,6 +301,6 @@ describe("billing pane", () => {
       planConfig: { tierName: "starter", storageQuotaBytes: 100e9, burstPercent: 10, overageEnabled: false },
     });
     renderWithTooltips(<BillingSettings />);
-    expect(await screen.findByText("Your plan has no price yet. Contact support.")).toBeDefined();
+    expect(await screen.findByText("Your plan has no price yet. We will contact you.")).toBeDefined();
   });
 });
