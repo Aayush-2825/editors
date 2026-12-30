@@ -121,9 +121,11 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
   const isGbRight = Number.isInteger(gb) && gb >= 1 && gb <= 1000;
   const pricePerGb = planConfig.storagePricePerGbCents;
   // The most pressing one has the page's one Pay button; the next takes it once this is paid.
+  // A plan invoice can lock the workspace, so it comes before an optional one, whatever their dates.
+  const optional = (invoice: { kind?: string }) => Number(invoice.kind !== "plan");
   const due =
     invoices.items.find((invoice) => invoice.id === returned && isUnpaid(invoice)) ??
-    invoices.items.filter(isUnpaid).sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0];
+    invoices.items.filter(isUnpaid).sort((a, b) => optional(a) - optional(b) || a.dueAt.localeCompare(b.dueAt))[0];
 
   /** A request: the space is added when support records the payment. */
   const orderStorage = async () => {

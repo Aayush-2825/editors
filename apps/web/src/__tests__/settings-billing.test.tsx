@@ -189,6 +189,22 @@ describe("billing pane", () => {
     expect(screen.getAllByRole("button", { name: /pay/i })).toHaveLength(1);
   });
 
+  it("gives the Pay button to an invoice that can lock the workspace before an optional one due sooner", async () => {
+    await billingWith({ providers: ["stripe"] });
+    listed(
+      invoice({ id: "storage", kind: "storage", storageGb: 3, dueAt: "2027-01-01T00:00:00.000Z" }),
+      invoice({ id: "setup", kind: "setup", dueAt: "2027-01-02T00:00:00.000Z" }),
+      invoice({ id: "plan-late", number: "INV-000003", dueAt: "2027-03-01T00:00:00.000Z" }),
+      invoice({ id: "plan-soon", number: "INV-000002", dueAt: "2027-02-01T00:00:00.000Z" }),
+    );
+    mocks.checkoutInvoice.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<BillingSettings />);
+    const pay = await screen.findByRole("button", { name: "Pay with Stripe" });
+    act(() => pay.click());
+    await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalled());
+    expect(mocks.checkoutInvoice).toHaveBeenCalledWith("plan-soon", "stripe", expect.any(String));
+  });
+
   it("says when the payment page could not be opened, and keeps the button", async () => {
     await billingWith({ providers: ["razorpay"] });
     listed(invoice());
