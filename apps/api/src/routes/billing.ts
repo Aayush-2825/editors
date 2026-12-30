@@ -52,11 +52,12 @@ import {
   planPrice,
   auditNewInvoice,
 } from "../commands/billing.js";
-import { pay, unpaidPlanInvoice } from "../commands/checkout.js";
+import { awaitingMessage, pay, unpaidPlanInvoice } from "../commands/checkout.js";
 import { applyProviderMessage } from "../commands/provider-messages.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { idempotently } from "../lib/idempotency.js";
 import { requireRequestAuthz } from "../middleware/authz.js";
+import { rateLimited } from "../plugins/auth-rate-limit.js";
 import { getClientIp, getUserAgent } from "../middleware/auth-tenant.js";
 
 export interface BillingRoutesDeps {
@@ -87,6 +88,16 @@ const planConfig_currency = (plan: { currency?: string } | undefined) => {
   const currency = plan?.currency ?? "USD";
   return isBillingCurrency(currency) ? currency : null;
 };
+
+/** Which of these invoices are waiting for their message, asked once for all of them. */
+async function confirmingAmong(repo: ScopedRepository, invoiceIds: string[]): Promise<Set<string>> {
+  if (invoiceIds.length === 0) return new Set();
+  const rows = await repo
+    .select({ invoiceId: billingPaymentAttempts.invoiceId })
+    .from(billingPaymentAttempts)
+    .where(and(inArray(billingPaymentAttempts.invoiceId, invoiceIds), awaitingMessage));
+  return new Set(rows.map((row) => row.invoiceId));
+}
 
 export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsyncZod {
   const repository = createRepository(deps.db);
@@ -125,13 +136,21 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
         .orderBy(...keys.orderBy)
         .limit(keys.fetch);
       const { items, nextCursor } = keys.page(rows, (row) => row.invoice.id);
-      return { invoices: items.map((row) => row.invoice), nextCursor, _perm };
+      const confirming = await confirmingAmong(repo, items.map((row) => row.invoice.id));
+      return {
+        invoices: items.map((row) => ({
+          ...row.invoice,
+          isConfirming: confirming.has(row.invoice.id) && row.invoice.status !== "paid",
+        })),
+        nextCursor,
+        _perm,
+      };
     });
 
     app.get("/api/v1/workspace/billing/invoices/:invoiceId", { schema: { params: z.object({ invoiceId: z.string().min(1) }) } }, async (request) => {
       const { repo, _perm } = await billingReader(request);
       const invoice = await invoiceRow(repo, request.params.invoiceId);
-      const [lines, [attempt], [receipt]] = await Promise.all([
+      const [lines, [attempt], [receipt], confirming] = await Promise.all([
         repo
           .select({ kind: workspaceInvoiceLines.kind, description: workspaceInvoiceLines.description, quantity: workspaceInvoiceLines.quantity, amountCents: workspaceInvoiceLines.amountCents })
           .from(workspaceInvoiceLines)
@@ -139,13 +158,14 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
           .orderBy(workspaceInvoiceLines.position),
         repo.select().from(billingPaymentAttempts).where(eq(billingPaymentAttempts.invoiceId, invoice.id)).orderBy(desc(billingPaymentAttempts.createdAt)).limit(1),
         repo.select({ number: billingReceipts.number }).from(billingReceipts).where(eq(billingReceipts.invoiceId, invoice.id)).limit(1),
+        confirmingAmong(repo, [invoice.id]),
       ]);
       // In words only: no provider's text, id or address of a payment page.
       const lastPayment = !attempt
         ? null
         : attempt.outcome === "duplicate" || attempt.outcome === "mismatch"
           ? attempt.outcome
-          : invoice.status !== "paid" && attempt.providerPaidSeenAt
+          : invoice.status !== "paid" && confirming.has(invoice.id)
             ? "confirming"
             : invoice.status !== "paid" && attempt.failureCode
               ? "failed"
@@ -359,6 +379,9 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
     // parsed only once the signature over those bytes has passed.
     await app.register(async (plain) => {
       const webhooks = plain.withTypeProvider<ZodTypeProvider>();
+      // A provider sends bursts from a few addresses and counts a 429 as a failure, so a signed
+      // delivery is never limited. Refused ones are, with the server's own limit per address.
+      const countRefused = plain.createRateLimit({ keyGenerator: (request) => `webhook-refused:${request.ip}` });
       webhooks.removeContentTypeParser("application/json");
       webhooks.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, body, done) => {
         rawBodies.set(request, body as Buffer);
@@ -372,6 +395,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
               provider: z.enum(BILLING_PROVIDERS),
             }),
           },
+          config: { rateLimit: false },
           // Before parsing and validation: an unsigned delivery learns nothing,
           // not even whether its body is JSON. No secret configured refuses all.
           preValidation: async (request) => {
@@ -381,10 +405,16 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
             };
             const { provider } = request.params as { provider: BillingProviderName };
             const raw = rawBodies.get(request) ?? Buffer.alloc(0);
-            const refused = new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+            const refuse = async (): Promise<never> => {
+              const count = await countRefused(request);
+              if (!count.isAllowed && count.isExceeded) throw rateLimited(count.ttl / 1000);
+              throw new ApiHttpError(401, "INVALID_SIGNATURE", "Webhook signature invalid.");
+            };
+            // The params are not validated yet, and `deps.providers` answers to any object's names.
+            if (!BILLING_PROVIDERS.includes(provider)) await refuse();
             // A provider's own message is told by its signature header.
             if (provider !== "manual" && (header("stripe-signature") ?? header("x-razorpay-signature")) !== undefined) {
-              if (!deps.providers[provider]?.verify(raw, request.headers)) throw refused;
+              if (!deps.providers[provider]?.verify(raw, request.headers)) await refuse();
               return;
             }
             const valid =
@@ -395,7 +425,7 @@ export function createBillingRoutes(deps: BillingRoutesDeps): FastifyPluginAsync
                 signature: header("x-billing-signature"),
                 timestamp: header("x-billing-timestamp"),
               });
-            if (!valid) throw refused;
+            if (!valid) await refuse();
             let body: unknown;
             try {
               body = JSON.parse(raw.toString("utf8"));

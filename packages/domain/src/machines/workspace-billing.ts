@@ -25,7 +25,9 @@ export function isBillingWritable(state: WorkspaceBillingState): boolean {
 export interface WorkspaceBillingContext {
   /** Required by `admin_lock` (audited). */
   readonly reason?: string;
-  /** The locked row's `lock_source`, read by `record_payment`. */
+  /** The locked row's `status`, read by `admin_lock`. */
+  readonly status?: WorkspaceBillingState;
+  /** The locked row's `lock_source`, read by `record_payment` and `admin_lock`. */
   readonly lockSource?: "overdue" | "admin" | null;
 }
 
@@ -37,6 +39,13 @@ const notAdminLocked: Guard<Ctx> = (context, actor) =>
 
 const reasonGiven: Guard<Ctx> = (context) =>
   context?.reason?.trim() ? pass : fail("reason_required");
+
+/**
+ * `admin_lock` says why, and there is nothing to take over from a lock that is the admin's already.
+ * A `lock_source` on a workspace that is not locked says nothing.
+ */
+const canAdminLock: Guard<Ctx> = (context, actor) =>
+  context?.status === "read_only" && context.lockSource === "admin" ? fail("admin_locked") : reasonGiven(context, actor);
 
 /**
  * The system moves that lock a workspace whose invoice is past the grace
@@ -93,14 +102,15 @@ export const workspaceBillingMachine = defineMachine<WorkspaceBillingState, Work
       effects: ["audit"],
       allowedWhenReadOnly: true,
     },
-    // Platform console: lock an active workspace directly, with a reason. The
+    // Platform console: lock an active workspace directly, or take over an
+    // overdue lock so that the next payment does not lift it, with a reason. The
     // grace check and webhook keep the stepped path (`overdueLockPath`).
     {
-      from: "active",
+      from: ["active", "read_only"],
       to: "read_only",
       command: "admin_lock",
       actors: ["platform_admin"],
-      guard: reasonGiven,
+      guard: canAdminLock,
       effects: ["audit"],
       allowedWhenReadOnly: true,
     },
