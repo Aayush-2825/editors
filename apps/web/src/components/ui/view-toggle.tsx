@@ -1,8 +1,7 @@
 "use client";
 
-import { LayoutGridIcon, ListIcon } from "lucide-react";
+import { CodecIcon } from "@/components/icons/codec-icons";
 import { cn } from "@/lib/cn";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { IconButton } from "./icon-button";
 
 export type ViewMode = "grid" | "list";
@@ -13,21 +12,21 @@ export interface ViewToggleProps {
 }
 
 const VIEWS = [
-  { value: "grid", label: "Grid", Icon: LayoutGridIcon },
-  { value: "list", label: "List", Icon: ListIcon },
+  { value: "grid", label: "Grid", icon: "view-grid" },
+  { value: "list", label: "List", icon: "view-list" },
 ] as const;
 
 /** Grid or List, in one edge. The active one has a fill and a 2px line under it. */
 export function ViewToggle({ value, onChange }: ViewToggleProps) {
   return (
     <div role="group" aria-label="View" className="flex items-center">
-      {VIEWS.map(({ value: view, label, Icon }) => {
+      {VIEWS.map(({ value: view, label, icon }) => {
         const active = view === value;
         return (
           <IconButton
             key={view}
             label={label}
-            icon={<Icon strokeWidth={ICON_STROKE} />}
+            icon={<CodecIcon name={icon} />}
             aria-pressed={active}
             onClick={() => {
               if (!active) onChange(view);

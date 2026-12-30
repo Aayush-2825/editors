@@ -8,6 +8,7 @@ import { watchHref, type PortalVideo } from "@/lib/portal";
 import { WAITING_FOR_YOU } from "@/lib/review-status";
 import { usePortalScripts } from "./portal-scripts";
 import { VideoRow } from "./video-row";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const dueOf = ({ version }: PortalVideo) => version?.openRequest?.dueAt ?? null;
 const byDue = (a: PortalVideo, b: PortalVideo) => (dueOf(a) ?? "9999").localeCompare(dueOf(b) ?? "9999");
@@ -33,6 +34,7 @@ export function WaitingForYou({ videos, projectName }: { videos: PortalVideo[]; 
     }
     return (
       <div className="flex flex-col gap-1">
+        <CodecArt name="empty-inbox" />
         <h1 className="text-h2 text-fg-strong">{"You're all caught up"}</h1>
         <p className="text-fg-secondary">When a version is ready for your review, it is shown here.</p>
       </div>

@@ -2,7 +2,7 @@
 
 /** `/projects/:projectId/scripts`: the project's scripts, from `GET /scripts?projectId=`. */
 import * as React from "react";
-import { FileTextIcon, PlusIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { MAX_PAGE_SIZE } from "@repo/shared";
 import { useWorkspaceSession } from "@/components/providers";
 import { NewScriptDialog, SCRIPT_STATUS_LABEL } from "@/components/scripts/script-dialogs";
@@ -14,6 +14,8 @@ import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import type { ScriptRow } from "@/lib/script-wire";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { ProjectFrame } from "./project-frame";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 export function ProjectScripts({ projectId }: { projectId: string }) {
   const [creating, setCreating] = React.useState(false);
@@ -60,7 +62,7 @@ function ScriptRows({ projectId, onWrite }: { projectId: string; onWrite: (write
 
   if (list.error && !list.first) return <ErrorState flat message={errorCopy(list.error, "Could not load the scripts.")} onRetry={() => void list.reload()} />;
   if (list.loading) return <SkeletonRows />;
-  if (list.items.length === 0) return <EmptyState flat icon={<FileTextIcon strokeWidth={ICON_STROKE} />} message="No scripts yet." />;
+  if (list.items.length === 0) return <EmptyState flat icon={<CodecArt name="empty-scripts" />} message="No scripts yet." />;
   return (
     <>
       <RowList aria-label="Scripts">
@@ -69,7 +71,7 @@ function ScriptRows({ projectId, onWrite }: { projectId: string; onWrite: (write
             key={script.id}
             title={script.title}
             href={`/scripts/${encodeURIComponent(script.id)}`}
-            leading={<FileTextIcon strokeWidth={ICON_STROKE} />}
+            leading={<CodecIcon name="script" />}
             meta={SCRIPT_STATUS_LABEL[script.productionStatus]}
           />
         ))}

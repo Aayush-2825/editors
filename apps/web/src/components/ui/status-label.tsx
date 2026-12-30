@@ -1,30 +1,20 @@
-import {
-  CircleAlertIcon,
-  CircleCheckIcon,
-  CircleDashedIcon,
-  CircleIcon,
-  ClockIcon,
-  InfoIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { CodecIcon, type CodecIconName } from "@/components/icons/codec-icons";
 import { cn } from "@/lib/cn";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { STATUS_TEXT, type StatusName } from "./status";
 
 /** One shape for each status, so that it can be told apart without its colour. */
-const STATUS_ICON: Record<StatusName, LucideIcon> = {
-  urgent: CircleAlertIcon,
-  attention: ClockIcon,
-  success: CircleCheckIcon,
-  progress: CircleDashedIcon,
-  info: InfoIcon,
-  neutral: CircleIcon,
+const STATUS_ICON: Record<StatusName, CodecIconName> = {
+  urgent: "status-overdue",
+  attention: "status-waiting",
+  success: "status-done",
+  progress: "status-progress",
+  info: "status-confirming",
+  neutral: "status-draft",
 };
 
-/** The shape of a status, in the colour of the text around it. */
+/** The shape of a status, in its own colour: the word beside it says the same. */
 export function StatusMark({ status }: { status: StatusName }) {
-  const Icon = STATUS_ICON[status];
-  return <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5 shrink-0" />;
+  return <CodecIcon name={STATUS_ICON[status]} className="size-4.5 shrink-0" />;
 }
 
 export interface StatusLabelProps {

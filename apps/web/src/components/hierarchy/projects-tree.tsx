@@ -1,22 +1,21 @@
 "use client";
 
 import * as React from "react";
-import { BriefcaseIcon, ClapperboardIcon, FolderIcon } from "lucide-react";
 import { NO_CLIENT_ROOT, type HierarchyCrumb } from "@repo/shared";
 import { Tree, type TreeNode } from "@/components/ui";
 import type { HierarchyNodesResponse } from "@/lib/api-client";
 import { crumbHref } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import type { HierarchyClientsPage } from "./projects-shell";
 import { placeOfKey, useLevels } from "./use-levels";
 import type { NodeActions } from "./use-node-actions";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 export const treeId = (step: Pick<HierarchyCrumb, "nodeType" | "id">) => `${step.nodeType}:${step.id}`;
 
 const ICONS = {
-  client: <BriefcaseIcon strokeWidth={ICON_STROKE} />,
-  container: <FolderIcon strokeWidth={ICON_STROKE} />,
-  production: <ClapperboardIcon strokeWidth={ICON_STROKE} />,
+  client: <CodecIcon name="client" className="size-4.5" />,
+  container: <CodecIcon name="folder" className="size-4.5" />,
+  production: <CodecIcon name="folder-video" className="size-4.5" />,
 };
 
 export interface ProjectsTreeProps {

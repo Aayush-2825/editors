@@ -1,12 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { MessageSquareIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { CommentThread, type CommentThreadProps } from "./comment-thread";
 import type { ReviewNote } from "./notes";
+import { CodecArt } from "@/components/icons/codec-art";
 
 export type NoteFilter = "all" | "open" | "team" | "client";
 
@@ -69,7 +68,7 @@ export function CommentsPanel({ notes, staff, selectedId, filter, onFilter, ...t
       ) : (
         <EmptyState
           flat
-          icon={<MessageSquareIcon strokeWidth={ICON_STROKE} />}
+          icon={<CodecArt name="empty-chat" />}
           message={notes.length ? "Nothing matches this filter." : "No comments yet."}
         />
       )}

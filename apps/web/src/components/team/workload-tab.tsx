@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { DownloadIcon, UsersIcon } from "lucide-react";
 import { INTERNAL_TENANT_ROLES } from "@repo/shared";
 import {
   Button,
@@ -18,7 +17,6 @@ import {
 } from "@/components/ui";
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
 import {
@@ -34,6 +32,8 @@ import { CLIENTS_CUT, fetchAllProjects, PROJECTS_CUT, useCursorList } from "@/li
 import type { Clients } from "./membership-fields";
 import { TeamTable } from "./team-table";
 import { isWords, NO_FILTERS, useWorkloadUrl } from "./use-workload-url";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const ALL = "all";
 const ALERT: Record<TeamAlert, { label: string; status: StatusName }> = {
@@ -110,7 +110,10 @@ export function WorkloadTab({ clients }: { clients: Clients }) {
           onChange={(client) => void setUrl({ client: client === ALL ? null : client })}
         />
         <span className="flex min-w-0 items-center gap-2 text-body-sm text-fg-secondary">
-          <span aria-hidden="true">Sort by</span>
+          <span aria-hidden="true" className="flex items-center gap-1">
+            <CodecIcon name="sort" className="size-4.5" />
+            Sort by
+          </span>
           <InlineSelect
             field
             label="Sort by"
@@ -127,7 +130,7 @@ export function WorkloadTab({ clients }: { clients: Clients }) {
           onChange={(dir) => void setUrl({ dir })}
         />
         <a href={api.getTeamCsvUrl(filters)} className={flatButtonVariants({ variant: "secondary" })}>
-          <DownloadIcon aria-hidden="true" className="size-4" strokeWidth={ICON_STROKE} />
+          <CodecIcon name="download" className="size-4.5" />
           Export CSV
         </a>
       </FilterBar>
@@ -153,7 +156,7 @@ export function WorkloadTab({ clients }: { clients: Clients }) {
           empty={
             <EmptyState
               flat
-              icon={<UsersIcon strokeWidth={ICON_STROKE} />}
+              icon={<CodecArt name="empty-team" />}
               message={isFiltered ? "Nobody matches these filters." : "Nobody is in the team yet."}
               action={
                 isFiltered ? (

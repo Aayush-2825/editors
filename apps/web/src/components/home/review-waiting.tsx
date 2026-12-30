@@ -7,6 +7,7 @@ import { errorCopy } from "@/lib/reason-copy";
 import { since } from "@/lib/since";
 import { onReturn } from "@/lib/refetch-on-return";
 import { Quiet } from "./home-widgets";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const ROWS = 5;
 
@@ -22,6 +23,7 @@ export function ReviewWaiting({ isMine }: { isMine: boolean }) {
   return (
     <Section
       title="Waiting on review"
+      icon={<CodecIcon name="status-waiting" className="size-4.5" />}
       count={queue.data?.counts.needs_review}
       action={{ label: "View all", href: isMine ? "/review?assignee=me" : "/review" }}
     >

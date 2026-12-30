@@ -8,7 +8,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderXIcon } from "lucide-react";
 import type { ProjectStatus } from "@repo/shared";
 import { useHierarchy, usePlace, type Place } from "@/components/hierarchy/hierarchy-context";
 import { isHidden, LoadFailure } from "@/components/hierarchy/not-available";
@@ -19,11 +18,11 @@ import { ProjectSharesPanel } from "@/components/video/project-shares-panel";
 import { api, type ProjectWorkspaceResponse } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { crumbHref, dueText, HIERARCHY_KEY, PROJECT_STATUS } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { onReturn } from "@/lib/refetch-on-return";
 import { ArchivedVideosPanel } from "./archived-videos-panel";
+import { CodecArt } from "@/components/icons/codec-art";
 
 export type ProjectView = "normal" | "canvas" | "storyboards" | "scripts";
 export type ProjectPanel = { name: "members" | "shares" | "archived" | "details"; group?: string };
@@ -259,7 +258,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
           </header>
         )}
         {limited && (view === "storyboards" || view === "scripts") ? (
-          <EmptyState flat icon={<FolderXIcon strokeWidth={ICON_STROKE} />} message="This page is not available to you." />
+          <EmptyState flat icon={<CodecArt name="emblem-denied" />} message="This page is not available to you." />
         ) : (
           children(context)
         )}

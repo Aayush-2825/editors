@@ -6,6 +6,7 @@ import { ActionButton } from "@/components/ui/action-button";
 import { Button } from "@/components/ui/button";
 import { MentionText } from "@/components/ui/mention-text";
 import type { ReviewNote } from "./notes";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 export interface CommentThreadProps {
   note: ReviewNote;
@@ -51,7 +52,12 @@ export function CommentThread({
             {note.audience === "client" ? "Client" : "Team"}
           </span>
         ) : null}
-        {note.resolved ? <span className="text-fg-muted">Resolved</span> : null}
+        {note.resolved ? (
+          <span className="flex items-center gap-1 text-fg-muted">
+            <CodecIcon name="status-resolved" className="size-4.5" />
+            Resolved
+          </span>
+        ) : null}
         {note.frame !== null ? (
           <button
             type="button"

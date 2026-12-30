@@ -2,19 +2,18 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { SearchIcon } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@/components/ui/menu";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import type {
   ShellCrumb,
   ShellMenuLink,
   ShellUser,
   ShellWorkspaceOption,
 } from "./types";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 /** Reads as a field and opens the search dialog. Below 768px it is the icon alone, so its name is in a tooltip there. */
 export function SearchField({ onOpen }: { onOpen: () => void }) {
@@ -26,7 +25,7 @@ export function SearchField({ onOpen }: { onOpen: () => void }) {
         onClick={onOpen}
         className="font-normal text-fg-secondary max-md:border-transparent max-md:px-2 md:min-w-56 md:justify-start"
       >
-        <SearchIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4 shrink-0" />
+        <CodecIcon name="search" className="shrink-0" />
         <span className="max-md:hidden">Search or Cmd+K</span>
       </Button>
     </Tooltip>

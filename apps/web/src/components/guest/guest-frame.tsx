@@ -1,16 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { LinkIcon } from "lucide-react";
 import { GuestShell } from "@/components/shell/guest-shell";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { PlayerSkeleton } from "@/components/ui/skeleton";
 import { ApiClientError, type ShareViewResponse } from "@/lib/api-client";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
 import { STATE_POLL_MS } from "@/lib/state-poll";
 import { GuestShareProvider, readShare } from "@/lib/use-guest-share";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const isGone = (error: unknown) => error instanceof ApiClientError && [403, 404, 410].includes(error.status);
 const isExpired = (error: unknown) => error instanceof ApiClientError && error.code === "SHARE_LINK_EXPIRED";
@@ -72,7 +71,7 @@ export function GuestFrame({ token, children }: { token: string; children: React
         isGone(error) ? (
           <EmptyState
             flat
-            icon={<LinkIcon strokeWidth={ICON_STROKE} />}
+            icon={<CodecArt name="emblem-guest-link" />}
             message={isExpired(error) ? errorCopy(error) : NOT_AVAILABLE}
           />
         ) : (

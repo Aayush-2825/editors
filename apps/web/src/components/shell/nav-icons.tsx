@@ -1,33 +1,19 @@
-import {
-  ClapperboardIcon,
-  CreditCardIcon,
-  FileTextIcon,
-  FolderKanbanIcon,
-  HomeIcon,
-  InboxIcon,
-  MessageSquareIcon,
-  SettingsIcon,
-  SquareCheckIcon,
-  UsersIcon,
-  WalletIcon,
-  type LucideIcon,
-} from "lucide-react";
-import { ICON_STROKE } from "@/lib/icon-stroke";
+import { CodecIcon, type CodecIconName } from "@/components/icons/codec-icons";
 import type { NavIconName } from "@/lib/nav-registry";
 import { formatBadge, type ShellNavItem } from "./types";
 
-export const NAV_ICONS: Record<NavIconName, LucideIcon> = {
-  home: HomeIcon,
-  inbox: InboxIcon,
-  projects: FolderKanbanIcon,
-  tasks: SquareCheckIcon,
-  review: ClapperboardIcon,
-  scripts: FileTextIcon,
-  chat: MessageSquareIcon,
-  payouts: WalletIcon,
-  billing: CreditCardIcon,
-  team: UsersIcon,
-  settings: SettingsIcon,
+export const NAV_ICONS: Record<NavIconName, CodecIconName> = {
+  home: "home",
+  inbox: "inbox",
+  projects: "projects",
+  tasks: "tasks",
+  review: "review",
+  scripts: "scripts",
+  chat: "chat",
+  payouts: "payouts",
+  billing: "billing",
+  team: "team",
+  settings: "settings",
 };
 
 /** The unread count as it is shown, or nothing. */
@@ -39,13 +25,12 @@ export function navLabel(item: ShellNavItem): string {
   return badge ? `${item.label}, ${badge} unread` : item.label;
 }
 
-/** An entry's 18px icon with its count, the same in the rail and in the tab bar. */
+/** An entry's 20px icon with its count, the same in the rail and in the tab bar. */
 export function NavIcon({ item }: { item: ShellNavItem }) {
-  const Icon = NAV_ICONS[item.icon];
   const badge = badgeOf(item);
   return (
-    <span aria-hidden="true" className="relative shrink-0">
-      <Icon strokeWidth={ICON_STROKE} className="size-4.5" />
+    <span aria-hidden="true" className="relative flex shrink-0">
+      <CodecIcon name={NAV_ICONS[item.icon]} />
       {badge ? (
         // Held at its right, so that 99+ stays inside the 48px of the rail.
         <span className="absolute -top-2 -right-3 flex h-4 min-w-4 items-center justify-center rounded-control bg-status-urgent px-0.5 text-caption text-status-urgent-on">

@@ -1,12 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { FilmIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { FrameEdge, MediaGlyph } from "./media-glyph";
 import { Spinner } from "./spinner";
 import { formatTimecode } from "./timecode";
 import { VersionChip } from "./version-chip";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 export type ThumbnailState = "ready" | "processing" | "failed" | "missing";
 
@@ -107,7 +107,7 @@ export function ThumbnailFrame({
           {resolved === "processing" ? (
             <Spinner />
           ) : (
-            <FilmIcon aria-hidden="true" className="size-5" />
+            <CodecIcon name="video" />
           )}
           <span className="text-caption">{STATE_LABEL[resolved as Exclude<ThumbnailState, "ready">]}</span>
         </div>

@@ -23,6 +23,7 @@ import { authErrorMessage, invitationErrorMessage } from "@/lib/auth-errors";
 import { buildWorkspaceOrigin, resolveHostContext } from "@/lib/tenant";
 import { errorCopy, CopyError } from "@/lib/reason-copy";
 import { useFieldErrors } from "@/lib/use-field-errors";
+import { CodecArt } from "@/components/icons/codec-art";
 
 interface JoinedWorkspace {
   workspaceSlug: string;
@@ -503,6 +504,7 @@ function AcceptInviteContent({
 
   return (
     <div className="flex flex-col gap-4">
+      <CodecArt name="emblem-envelope" className="mx-auto" />
       <div className="flex flex-col gap-3 rounded-well bg-raised p-4">
         <p className="text-h3 break-words text-fg-strong">{invite.workspaceName}</p>
         <div className="flex flex-wrap items-center gap-1.5">

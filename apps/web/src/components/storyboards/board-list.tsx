@@ -20,6 +20,8 @@ import { errorCopy } from "@/lib/reason-copy";
 import { REVIEW_STATUS } from "@/lib/review-status";
 import { boardApi } from "@/lib/storyboard-api";
 import { fetchAll } from "@/lib/use-cursor-list";
+import { CodecArt } from "@/components/icons/codec-art";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export function BoardList() {
   const projectId = decodeURIComponent(useParams<{ projectId: string }>()?.projectId ?? "");
@@ -66,7 +68,7 @@ export function BoardList() {
           ) : !boards.data ? (
             <SkeletonRows />
           ) : boards.data.items.length === 0 ? (
-            <p className="text-body-sm text-fg-muted">{shown === "archived" ? "Nothing is archived." : "No storyboards yet."}</p>
+            <EmptyState flat icon={<CodecArt name={shown === "archived" ? "archived" : "empty-storyboards"} />} message={shown === "archived" ? "Nothing is archived." : "No storyboards yet."} />
           ) : (
             <RowList aria-label="Storyboards">
               {boards.data.items.map((board) => (

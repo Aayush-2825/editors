@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
-import { CircleCheckIcon } from "lucide-react";
 import { REVIEW_QUEUE_VIEWS, type ReviewQueueItem, type ReviewQueueResponse, type ReviewQueueView } from "@repo/shared";
 import { ROW_SHORTCUTS, ROWS_WHEN, ShortcutsButton } from "@/components/shell/shortcuts-button";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
@@ -27,13 +26,13 @@ import {
 import { api } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { dueText } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
 import { ago, isPast } from "@/lib/since";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useMinWidth } from "@/lib/use-min-width";
 import { useRowKeys } from "@/lib/use-row-keys";
 import { useStudioOnly } from "@/lib/use-studio-only";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const VIEWS: Record<ReviewQueueView, { label: string; empty: string }> = {
   needs_review: { label: "Needs review", empty: "Nothing is waiting for review." },
@@ -144,7 +143,7 @@ function ReviewQueue({ me }: { me: string | undefined }) {
   const empty = (
     <EmptyState
       flat
-      icon={<CircleCheckIcon strokeWidth={ICON_STROKE} />}
+      icon={<CodecArt name="empty-review" />}
       message={isFiltered ? "Nothing matches these filters." : VIEWS[view].empty}
       action={
         isFiltered ? (

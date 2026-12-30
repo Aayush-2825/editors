@@ -277,7 +277,7 @@ describe("ThumbnailFrame, flat", () => {
     ["missing", undefined, "No preview"],
     ["failed", "failed", "Failed"],
     ["processing", "processing", "Processing"],
-  ] as const)("shows the icon of film in a quiet frame when the picture is %s", (_name, state, word) => {
+  ] as const)("shows the icon of a video in a quiet frame when the picture is %s", (_name, state, word) => {
     const { container } = renderWithTooltips(<ThumbnailFrame flat src={null} state={state} version={2} />);
     expect(container.querySelector("svg[data-glyph=video]")).toBeTruthy();
     expect(screen.getByText(word)).toBeTruthy();

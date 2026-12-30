@@ -2,10 +2,9 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { EllipsisIcon } from "lucide-react";
+import { CodecIcon } from "@/components/icons/codec-icons";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu";
 import { cn } from "@/lib/cn";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import type { NewMenuEntry } from "@/lib/nav-registry";
 import { NavIcon, navLabel } from "./nav-icons";
 import type { ShellNavItem } from "./types";
@@ -13,7 +12,7 @@ import type { ShellNavItem } from "./types";
 /** One of equal cells, 44px wide at least. Its focus ring is drawn inside: the screen's edge would cut it off. */
 const cellClass = (active: boolean) =>
   cn(
-    "relative flex min-h-14 min-w-11 flex-1 flex-col items-center justify-center gap-1 text-caption -outline-offset-2",
+    "group/ic relative flex min-h-14 min-w-11 flex-1 flex-col items-center justify-center gap-1 text-caption -outline-offset-2",
     active ? "text-fg-strong" : "text-fg-secondary",
   );
 
@@ -60,7 +59,7 @@ export function BottomTabBar({
         <Menu>
           <MenuTrigger className={cellClass(moreActive)} aria-label="More">
             {moreActive ? <ActiveBar /> : null}
-            <EllipsisIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4.5" />
+            <CodecIcon name="more" lit={moreActive} />
             <Word>More</Word>
           </MenuTrigger>
           <MenuContent side="top" align="end">

@@ -2,22 +2,22 @@
 
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ClapperboardIcon, FileIcon, FilmIcon, FolderIcon, LayersIcon, Trash2Icon, type LucideIcon } from "lucide-react";
 import { Button, EmptyState, LoadMore, SkeletonRows, useToast } from "@/components/ui";
 import { LoadProblem } from "@/components/hierarchy/not-available";
 import { plural } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { since } from "@/lib/since";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { pageDeleted, restoreDeleted, restoreErrorCopy, type DeletedItem, type DeletedKind } from "./deleted-api";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon, type CodecIconName } from "@/components/icons/codec-icons";
 
-const KIND: Record<DeletedKind, { label: string; icon: LucideIcon }> = {
-  project: { label: "Project", icon: ClapperboardIcon },
-  project_container: { label: "Folder", icon: FolderIcon },
-  deliverable: { label: "Video", icon: FilmIcon },
-  version: { label: "Version", icon: LayersIcon },
-  project_file: { label: "Raw file", icon: FileIcon },
-  raw_folder: { label: "Raw folder", icon: FolderIcon },
+const KIND: Record<DeletedKind, { label: string; icon: CodecIconName }> = {
+  project: { label: "Project", icon: "folder-video" },
+  project_container: { label: "Folder", icon: "folder" },
+  deliverable: { label: "Video", icon: "video" },
+  version: { label: "Version", icon: "project-assets" },
+  project_file: { label: "Raw file", icon: "raw-clip" },
+  raw_folder: { label: "Raw folder", icon: "folder" },
 };
 const DAY = 86_400_000;
 const itemsOf = (page: { items: DeletedItem[] }) => page.items;
@@ -76,10 +76,10 @@ export function DeletedList({ projectId, readOnly, emptyMessage = "Nothing was d
       ) : list.items.length > 0 ? (
         <ul aria-label="Recently deleted" className="divide-y divide-subtle">
           {list.items.map((item) => {
-            const { label, icon: Icon } = KIND[item.kind];
+            const { label, icon } = KIND[item.kind];
             return (
               <li key={refOf(item)} className="flex items-center gap-3 px-2 py-2">
-                <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4 shrink-0 text-fg-secondary" />
+                <CodecIcon name={icon} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-body-sm text-fg-primary">{item.name}</p>
                   <p className="text-caption text-fg-muted">
@@ -109,7 +109,7 @@ export function DeletedList({ projectId, readOnly, emptyMessage = "Nothing was d
           })}
         </ul>
       ) : list.hasMore ? null : (
-        <EmptyState flat icon={<Trash2Icon strokeWidth={ICON_STROKE} />} message={emptyMessage} />
+        <EmptyState flat icon={<CodecArt name="empty-deleted" />} message={emptyMessage} />
       )}
       {list.hasMore ? <LoadMore flat loading={list.loadingMore} onClick={list.loadMore} /> : null}
     </section>

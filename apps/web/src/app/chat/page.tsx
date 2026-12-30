@@ -47,6 +47,7 @@ import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { Button as FlatButton } from "@/components/ui/button";
 import { useWorkspaceSession } from "@/components/providers";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
+import { CodecArt } from "@/components/icons/codec-art";
 
 type ChatChannel = Awaited<ReturnType<typeof api.listChannels>>["channels"][number];
 type ChatMessage = Awaited<
@@ -940,6 +941,7 @@ export default function ChatPage() {
               </p>
             ) : displayedMessages.length === 0 ? (
               <p className="py-12 text-center text-sm text-muted-foreground">
+                {!showPinnedOnly && !messageQuery ? <CodecArt name="empty-chat" className="mx-auto mb-3" /> : null}
                 {showPinnedOnly
                   ? "No pinned messages in this channel."
                   : messageQuery

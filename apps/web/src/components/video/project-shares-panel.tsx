@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FolderIcon, LinkIcon, VideoIcon } from "lucide-react";
 import { SHARE_LINK_LABEL_LENGTH, type UpdateShareLinkInput } from "@repo/shared";
 import { useWorkspaceSession } from "@/components/providers";
 import { LinkDialog, useCopyLink } from "@/components/share/link-dialog";
@@ -27,13 +26,14 @@ import {
 } from "@/components/ui";
 import { api, type Perm, type ShareLinkRow } from "@/lib/api-client";
 import { endOfDay, plural } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { CopyError, errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { locked, offers } from "@/lib/perm";
 import { since } from "@/lib/since";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useFieldErrors } from "@/lib/use-field-errors";
 import { useViewPreference } from "@/lib/use-view-preference";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const linksOf = (page: { shareLinks: ShareLinkRow[] }) => page.shareLinks;
 
@@ -151,7 +151,7 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
         </div>
       ) : null}
       {links.length === 0 ? (
-        <EmptyState flat icon={<LinkIcon strokeWidth={ICON_STROKE} />} message="No share links yet." />
+        <EmptyState flat icon={<CodecArt name="emblem-guest-link" />} message="No share links yet." />
       ) : (
         <>
           <CheckField checked={hasDetails} onChange={(showDetails) => save({ showDetails })}>
@@ -159,11 +159,11 @@ export function ProjectSharesPanel({ projectId, forGroup }: ProjectSharesPanelPr
           </CheckField>
           <ul aria-label="Share links" className="divide-y divide-subtle">
             {links.map((link) => {
-              const Icon = link.target.type === "deliverable" ? VideoIcon : FolderIcon;
+              const icon = link.target.type === "deliverable" ? "video" : "folder-full";
               const menu = menuOf(link);
               return (
                 <li key={link.id} className="flex items-start gap-3 py-2">
-                  <Icon aria-hidden="true" strokeWidth={ICON_STROKE} className="mt-1 size-4 shrink-0 text-fg-secondary" />
+                  <CodecIcon name={icon} className="mt-0.5 shrink-0" />
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5 text-caption text-fg-secondary">
                     <p className="truncate text-body-sm text-fg-primary">{nameOf(link)}</p>
                     <StatusLabel status={STATUS[link.status].tone} label={STATUS[link.status].label} />

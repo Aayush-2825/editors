@@ -220,7 +220,7 @@ export const TreeRow = React.forwardRef<HTMLElement, TreeRowProps>(function Tree
         </span>
       )}
       {node.icon ? (
-        <span aria-hidden="true" className="mr-2 shrink-0 text-fg-secondary [&>svg]:size-4">
+        <span aria-hidden="true" className="mr-2 shrink-0 text-fg-secondary [&>.lucide]:size-4">
           {node.icon}
         </span>
       ) : null}

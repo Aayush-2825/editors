@@ -2,10 +2,8 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { PlusIcon, UploadIcon } from "lucide-react";
 import { parseAsStringLiteral, useQueryState } from "nuqs";
 import { Button, SkeletonRows } from "@/components/ui";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { readPicked } from "@/lib/folder-drop";
 import { offers } from "@/lib/perm";
 import { pickFiles } from "@/lib/pick-files";
@@ -17,6 +15,8 @@ import { ScriptBridgeProvider } from "./script-bridge";
 import { ScriptSection } from "./script-section";
 import { useEditedUrl } from "./use-edited";
 import { useVideoUpload } from "./use-video-upload";
+import { PlusIcon, UploadIcon } from "lucide-react";
+import { ICON_STROKE } from "@/lib/icon-stroke";
 
 /** With the board and its library, only for who opens it. */
 const ProjectCanvas = dynamic(() => import("@/components/project-canvas/project-canvas"), { loading: () => <SkeletonRows /> });

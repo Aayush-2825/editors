@@ -1,17 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { ClapperboardIcon } from "lucide-react";
 import type { ProjectStatus } from "@repo/shared";
 import { Button, EmptyState, FilterBar, InlineSelect, Input, LoadMore, Row, RowList, Section, SkeletonRows, StatusLabel, useToast } from "@/components/ui";
 import { api, type WorkspaceProjectRow } from "@/lib/api-client";
 import { crumbHref, dueText, plural, PROJECT_STATUS } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { locked, offers } from "@/lib/perm";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useHierarchy } from "./hierarchy-context";
 import { LoadFailure } from "./not-available";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const projectsOf = (page: { projects: WorkspaceProjectRow[] }) => page.projects;
 const STATUSES = Object.entries(PROJECT_STATUS).map(([value, { label }]) => ({ value: value as ProjectStatus, label }));
@@ -67,7 +67,7 @@ export function MyProjects() {
     return (
       <EmptyState
         flat
-        icon={<ClapperboardIcon strokeWidth={ICON_STROKE} />}
+        icon={<CodecArt name="empty-folder" />}
         message={
           first?._perm?.actions.includes("manage_projects")
             ? "No projects yet."
@@ -82,7 +82,7 @@ export function MyProjects() {
       key={project.id}
       title={project.name}
       href={crumbHref({ nodeType: "production", id: project.id })}
-      leading={<ClapperboardIcon strokeWidth={ICON_STROKE} />}
+      leading={<CodecIcon name="folder-video" />}
       meta={
         <span className="flex items-center gap-4">
           <span className="w-36 truncate max-lg:hidden">{project.clientCompany ?? project.clientName}</span>

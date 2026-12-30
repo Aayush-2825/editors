@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { Building2Icon } from "lucide-react";
 import type { WorkspaceStatus } from "@repo/shared";
 import { WORKSPACE_STATUS } from "@/components/platform/status";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
@@ -20,10 +19,10 @@ import {
 import { api } from "@/lib/api-client";
 import { openWorkspaceWithSession } from "@/lib/auth-handoff";
 import { plural } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
 import { roleLabel } from "@/lib/role-label";
 import { buildWorkspaceOrigin } from "@/lib/tenant";
+import { CodecArt } from "@/components/icons/codec-art";
 
 interface Studio {
   id: string;
@@ -78,7 +77,7 @@ export function StudioLauncher() {
           list.data.studios.length === 0 ? (
             <EmptyState
               flat
-              icon={<Building2Icon strokeWidth={ICON_STROKE} />}
+              icon={<CodecArt name="emblem-welcome" />}
               message={isPlatformAdmin ? "There is no studio yet." : "You are in no studio yet."}
               action={
                 isPlatformAdmin ? undefined : (

@@ -25,6 +25,8 @@ import {
 import { locked, offers } from "@/lib/perm";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { CodecArt } from "@/components/icons/codec-art";
+import { EmptyState } from "@/components/ui/empty-state";
 
 function formatCents(cents: number, currency = "USD"): string {
   return new Intl.NumberFormat("en-US", {
@@ -527,7 +529,7 @@ export function PayoutsWorkspaceClient() {
 
             <Section title="Payout Requests" divided>
               {summary.requests.length === 0 ? (
-                <p className="text-body-sm text-fg-muted">No payout requests submitted yet.</p>
+                <EmptyState flat icon={<CodecArt name="empty-invoices" />} message="No payout requests submitted yet." />
               ) : (
                 <ul aria-label="Payout Requests" className="divide-y divide-subtle">
                   {summary.requests.map((req) => (
@@ -594,7 +596,7 @@ export function PayoutsWorkspaceClient() {
 
             <Section title="Ledger History" divided>
               {summary.ledgerEntries.length === 0 ? (
-                <p className="text-body-sm text-fg-muted">No earnings or tips recorded yet.</p>
+                <EmptyState flat icon={<CodecArt name="empty-invoices" />} message="No earnings or tips recorded yet." />
               ) : (
                 <ul aria-label="Ledger History" className="divide-y divide-subtle">
                   {summary.ledgerEntries.map((entry) => (

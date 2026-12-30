@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { BriefcaseIcon } from "lucide-react";
 import { parseAsStringLiteral, useQueryStates } from "nuqs";
 import { NO_CLIENT_ROOT } from "@repo/shared";
 import { AccessRequestsPanel } from "@/components/projects/access-requests-panel";
@@ -22,7 +21,6 @@ import {
 } from "@/components/ui";
 import { api, type HierarchyClientRow } from "@/lib/api-client";
 import { crumbHref, HIERARCHY_KEY, plural } from "@/lib/hierarchy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { readOnlyReason } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
@@ -33,6 +31,8 @@ import { NewProjectDialog } from "./new-project-dialog";
 import { NodeCollection, type NodeItem } from "./node-collection";
 import { LoadFailure } from "./not-available";
 import { useLayoutMode } from "./use-layout-mode";
+import { CodecArt } from "@/components/icons/codec-art";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const clientsOf = (page: { clients: HierarchyClientRow[] }) => page.clients;
 /** `new=1` is the "+ New" of the rail. */
@@ -87,7 +87,7 @@ export function ClientsPage() {
     key: id,
     title: name,
     href: crumbHref({ nodeType: "client", id }),
-    icon: <BriefcaseIcon strokeWidth={ICON_STROKE} />,
+    icon: <CodecIcon name="client" />,
     shape: "client",
     inside: counts.projects === 0 ? "No projects" : plural(counts.projects, "project"),
   }));
@@ -128,7 +128,7 @@ export function ClientsPage() {
           ) : items.length === 0 && words === "" ? (
             <EmptyState
               flat
-              icon={<BriefcaseIcon strokeWidth={ICON_STROKE} />}
+              icon={<CodecArt name="empty-team" />}
               message="No clients yet."
               action={
                 canCreateClient ? (

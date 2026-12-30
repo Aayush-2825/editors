@@ -3,7 +3,6 @@
 /** The audit log (B8), newest first. The server decides which rows and which names a person gets. */
 import * as React from "react";
 import Link from "next/link";
-import { HistoryIcon } from "lucide-react";
 import type { AuditLogEntry } from "@repo/shared";
 import { LoadMore } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -11,9 +10,9 @@ import { ErrorState } from "@/components/ui/error-state";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { auditActor, auditDetail, auditDid, auditHref, auditTargetName, standsAlone } from "@/lib/audit-copy";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { errorCopy } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const entriesOf = (page: { auditLogs: AuditLogEntry[] }) => page.auditLogs;
 const when = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
@@ -29,7 +28,7 @@ export function AuditList() {
   }
   if (list.loading) return <SkeletonRows />;
   if (list.items.length === 0) {
-    return <EmptyState flat icon={<HistoryIcon strokeWidth={ICON_STROKE} />} message="Nothing has happened yet." />;
+    return <EmptyState flat icon={<CodecArt name="doc" />} message="Nothing has happened yet." />;
   }
   return (
     <div className="flex flex-col gap-3">

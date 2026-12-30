@@ -27,6 +27,7 @@ import type { Board, BoardTask, Lane } from "./board-api";
 import { findCard, ownSlot, placeOf, slotAbove, slotAtEnd, slotUnder, step, type Place, type Slot } from "./board-places";
 import { isReopening, refusalOf } from "./board-rules";
 import { PRIORITIES } from "./new-task-dialog";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 /** A press that moves less than this is a click. */
 const MOVED = { activationConstraint: { distance: 6 } };
@@ -281,7 +282,12 @@ function Videos({ count, latest }: NonNullable<BoardTask["deliverables"]>) {
       <span className="tabular-nums">{count === 1 ? "1 video" : `${count} videos`}</span>
       {latest ? <span className="font-mono">v{latest.versionNumber}</span> : null}
       {status ? <StatusLabel status={status.tone} label={status.label} className="text-caption" /> : null}
-      {latest?.isClientVisible ? <span>Client can see</span> : null}
+      {latest?.isClientVisible ? (
+        <span className="flex items-center gap-1">
+          <CodecIcon name="client-visible" className="size-4.5" />
+          Client can see
+        </span>
+      ) : null}
     </span>
   );
 }

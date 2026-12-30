@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { BookOpenIcon, CheckCircle2Icon, PlusIcon } from "lucide-react";
+import { CheckCircle2Icon, PlusIcon } from "lucide-react";
 import {
   Badge,
   Button,
@@ -19,6 +19,7 @@ import { Button as ReasonButton } from "@/components/ui/button";
 import { api, type Perm } from "@/lib/api-client";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
+import { CodecArt } from "@/components/icons/codec-art";
 
 type GuideRow = Awaited<ReturnType<typeof api.listStudioGuides>>["guides"][number];
 
@@ -180,7 +181,7 @@ export default function GuidesPage() {
             <Skeleton className="h-72 w-full rounded-xl" />
           ) : !activeGuide ? (
             <div className="py-16 text-center">
-              <BookOpenIcon className="mx-auto mb-3 size-9 text-muted-foreground" />
+              <CodecArt name="doc" className="mx-auto mb-3" />
               <p className="text-sm font-medium text-foreground">No studio guides yet</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 Publish editing SOPs, style rules, and compliance checklists for your editors.

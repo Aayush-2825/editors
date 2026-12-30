@@ -5,7 +5,6 @@ import * as React from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseAsBoolean, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
-import { FileTextIcon } from "lucide-react";
 import { SCRIPT_PRODUCTION_STATUSES, type ScriptProductionStatus } from "@repo/shared";
 import { useWorkspaceSession } from "@/components/providers";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
@@ -20,12 +19,12 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { locked, offers } from "@/lib/perm";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import type { ScriptRow } from "@/lib/script-wire";
 import { fetchAll, useCursorList } from "@/lib/use-cursor-list";
 import { NewScriptDialog, SCRIPT_STATUS_LABEL } from "./script-dialogs";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const VIEWS = [
   { value: "list", label: "List" },
@@ -108,7 +107,7 @@ export function ScriptsPage() {
         ) : list.items.length === 0 ? (
           <EmptyState
             flat
-            icon={<FileTextIcon strokeWidth={ICON_STROKE} />}
+            icon={<CodecArt name="empty-scripts" />}
             message={words ? "No script matches." : archived ? "No archived scripts." : "No scripts yet."}
           />
         ) : (

@@ -1,11 +1,10 @@
 "use client";
 
-import { DownloadIcon } from "lucide-react";
 import { ActionButton } from "@/components/ui/action-button";
 import { useToast } from "@/components/ui/toast";
 import type { Perm } from "@/lib/api-client";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { useCopy } from "@/lib/use-copy";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 export interface DownloadButtonProps {
   /** The version's `_perm`, which decides whether it is there. */
@@ -35,7 +34,7 @@ export function DownloadButton({ perm, downloadUrl, label }: DownloadButtonProps
         }
       }}
     >
-      <DownloadIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-3.5" />
+      <CodecIcon name="download" className="size-4.5" />
       Download
     </ActionButton>
   );

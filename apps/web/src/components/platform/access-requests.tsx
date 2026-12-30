@@ -11,6 +11,7 @@ import { api } from "@/lib/api-client";
 import { errorCopy } from "@/lib/reason-copy";
 import { day } from "./status";
 import { PLATFORM, useCommand } from "./use-command";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 const DECISIONS: { status: AccessRequestStatus; label: string }[] = [
   { status: "approved", label: "Approve" },
@@ -24,7 +25,7 @@ export function AccessRequests() {
   const requests = useQuery({ queryKey: [...PLATFORM, "access-requests"], queryFn: () => api.listAccessRequests(), staleTime: 0 });
   const rows = requests.data?.accessRequests;
   return (
-    <Section title="Access requests" count={rows?.filter(({ status }) => status === "pending").length} divided>
+    <Section title="Access requests" icon={<CodecIcon name="access-requests" />} count={rows?.filter(({ status }) => status === "pending").length} divided>
       {requests.error ? (
         <ErrorState flat message={errorCopy(requests.error, "The requests could not be loaded.")} onRetry={() => void requests.refetch()} />
       ) : !rows ? (

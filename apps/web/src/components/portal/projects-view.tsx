@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ChevronRightIcon, ClapperboardIcon, FolderIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui/section";
 import type { PortalContainerRow, PortalHierarchyResponse, PortalProjectRow } from "@/lib/api-client";
@@ -9,6 +9,7 @@ import { dueText, insideOf } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { isApproved, type PortalVideo } from "@/lib/portal";
 import { VideoRow } from "./video-row";
+import { CodecIcon } from "@/components/icons/codec-icons";
 
 export interface PortalPlace {
   folder: string | null;
@@ -65,14 +66,14 @@ export function ProjectsView({ tree, videos, place, onOpen }: ProjectsViewProps)
     ) : (
       <ul aria-label={folder ? folder.name : "Your projects"} className="divide-y divide-subtle">
         {folders.map((row) => (
-          <Row key={row.id} icon={<FolderIcon strokeWidth={ICON_STROKE} />} name={row.name} onPress={() => onOpen({ folder: row.id, project: null })}>
+          <Row key={row.id} icon={<CodecIcon name="folder-full" />} name={row.name} onPress={() => onOpen({ folder: row.id, project: null })}>
             <span className="text-body text-fg-secondary">{insideOf(row.counts)}</span>
           </Row>
         ))}
         {projects.map((row) => (
           <Row
             key={row.id}
-            icon={<ClapperboardIcon strokeWidth={ICON_STROKE} />}
+            icon={<CodecIcon name="folder-video" />}
             name={row.name}
             onPress={() => onOpen({ folder: null, project: row.id })}
           >

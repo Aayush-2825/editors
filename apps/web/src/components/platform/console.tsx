@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { BuildingIcon } from "lucide-react";
 import { WORKSPACE_STATUSES, type WorkspaceStatus } from "@repo/shared";
 import { LinkDialog } from "@/components/share/link-dialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
@@ -14,7 +13,6 @@ import { Select } from "@/components/ui/select";
 import { SidePanel } from "@/components/ui/side-panel";
 import { StatusLabel } from "@/components/ui/status-label";
 import { api, type PlatformBillingRow } from "@/lib/api-client";
-import { ICON_STROKE } from "@/lib/icon-stroke";
 import { money, storageUsed } from "@/lib/money";
 import { errorCopy } from "@/lib/reason-copy";
 import { useCursorList } from "@/lib/use-cursor-list";
@@ -24,6 +22,7 @@ import { NewWorkspaceDialog } from "./new-workspace-dialog";
 import { day, SETUP_FEE, WORKSPACE_STATUS } from "./status";
 import { PLATFORM } from "./use-command";
 import { WorkspacePanel } from "./workspace-panel";
+import { CodecArt } from "@/components/icons/codec-art";
 
 const rowsOf = (page: { workspaces: PlatformBillingRow[] }) => page.workspaces;
 
@@ -109,7 +108,7 @@ export function PlatformConsole() {
               ? { message: errorCopy(list.error, "The workspaces could not be loaded."), onRetry: () => void list.reload() }
               : undefined
           }
-          empty={<EmptyState flat icon={<BuildingIcon strokeWidth={ICON_STROKE} />} message="No workspaces match." />}
+          empty={<EmptyState flat icon={<CodecArt name="empty-search" />} message="No workspaces match." />}
           hasMore={list.hasMore}
           loadingMore={list.loadingMore}
           onLoadMore={list.loadMore}
