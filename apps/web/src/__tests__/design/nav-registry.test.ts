@@ -86,10 +86,18 @@ describe("nav registry", () => {
     expect(placeholderFields(base)).toEqual([]);
   });
 
-  it("leaves Chat and Scripts out until they are built", () => {
-    const ids = NAV_REGISTRY.map((e) => e.id);
-    expect(ids).not.toContain("chat");
+  it.each(["agency_owner", "project_manager", "editor", "scriptwriter"] as const)(
+    "offers Scripts and Chat to %s, whose pages serve them",
+    (role) => {
+      const ids = visibleNavEntries(role, { actions: null, flags: { ...NAV_FLAGS } }).map((e) => e.id);
+      expect(ids).toEqual(expect.arrayContaining(["scripts", "chat"]));
+    },
+  );
+
+  it.each(["client_reviewer", "platform_admin"] as const)("offers %s neither", (role) => {
+    const ids = visibleNavEntries(role, { actions: null, flags: { ...NAV_FLAGS } }).map((e) => e.id);
     expect(ids).not.toContain("scripts");
+    expect(ids).not.toContain("chat");
   });
 
   it("hides Payouts from scriptwriters and platform admins", () => {

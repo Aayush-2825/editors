@@ -37,9 +37,9 @@ describe("FilterBar", () => {
     expect(classes(select.parentElement!)).toEqual(expect.arrayContaining([...EDGE, "rounded-control", "pointer-coarse:min-h-11"]));
     // The select covers the edge too, so that all 44px answer to a finger.
     expect(classes(select)).toContain("cover-edge");
-    expect(classes(screen.getByRole("radio", { name: "B" }))).toEqual(expect.arrayContaining([...EDGE, "pointer-coarse:min-h-11"]));
+    expect(classes(screen.getByRole("radio", { name: "B" }))).toEqual(expect.arrayContaining(["border", "border-frame", "bg-inset", "h-control-flat", "pointer-coarse:min-h-11"]));
     expect(classes(screen.getByRole("button", { name: "List" }))).toEqual(
-      expect.arrayContaining(["border", "border-control", "bg-inset", "size-control-flat", "pointer-coarse:min-h-11"]),
+      expect.arrayContaining(["border", "border-frame", "bg-inset", "size-control-flat", "pointer-coarse:min-h-11"]),
     );
   });
 
@@ -52,7 +52,7 @@ describe("FilterBar", () => {
 describe("button hierarchy", () => {
   it("gives a secondary button the fill of controls and a hairline, and only the primary one the accent", () => {
     const secondary = flatButtonVariants({ variant: "secondary" }).split(/\s+/);
-    expect(secondary).toEqual(expect.arrayContaining(["border", "border-control", "bg-raised"]));
+    expect(secondary).toEqual(expect.arrayContaining(["border", "border-frame", "bg-raised"]));
     for (const variant of ["secondary", "ghost", "destructive"] as const) {
       expect(flatButtonVariants({ variant })).not.toContain("accent-bg");
     }
@@ -60,10 +60,10 @@ describe("button hierarchy", () => {
 
   it("draws the command of a section, and Cancel in a dialog, as secondary", () => {
     renderWithTooltips(<SectionHeader title="Raw" action={{ label: "Upload", onClick: vi.fn() }} />);
-    expect(classes(screen.getByRole("button", { name: "Upload" }))).toEqual(expect.arrayContaining(["border-control", "bg-raised"]));
+    expect(classes(screen.getByRole("button", { name: "Upload" }))).toEqual(expect.arrayContaining(["border-frame", "bg-raised"]));
     cleanup();
     renderWithTooltips(<FormDialog title="New folder" submitLabel="Create" onSubmit={vi.fn()} onClose={vi.fn()} />);
-    expect(classes(screen.getByRole("button", { name: "Cancel" }))).toEqual(expect.arrayContaining(["border-control", "bg-raised"]));
+    expect(classes(screen.getByRole("button", { name: "Cancel" }))).toEqual(expect.arrayContaining(["border-frame", "bg-raised"]));
     expect(classes(screen.getByRole("button", { name: "Create" }))).toContain("bg-accent-bg");
   });
 });

@@ -1,6 +1,6 @@
-# UI/UX design spec (OV0, not yet approved)
+# UI/UX design spec (OV0, approved 2026-12-30, PR #128)
 
-Base: `origin/main` `3da2b82` (audit screenshots are from `061c6f7`, before #126, #127, #129). Read with `audit/AUDIT.md` (what is wrong), `audit/RESEARCH.md` (what others do), `OV-API-SPEC.md` (server), `DESIGN_SYSTEM_PROPOSED_CHANGES.md` (tokens and rules) and `mockups/`. `DESIGN_SYSTEM.md` still rules until a change is approved. Stitch references (`C:\dev\stitch-refs`, 21 screens) are used for panel hierarchy, spacing and density only; no image, field or merged route is taken from them.
+Base: `origin/main` `3da2b82` (audit screenshots are from `061c6f7`, before #126, #127, #129). Read with `audit/AUDIT.md` (what is wrong), `audit/RESEARCH.md` (what others do), `OV-API-SPEC.md` (server), `DESIGN_SYSTEM_PROPOSED_CHANGES.md` (tokens and rules) and `mockups/`. The approved changes are copied into `DESIGN_SYSTEM.md`, which rules. Stitch references (`C:\dev\stitch-refs`, 21 screens) are used for panel hierarchy, spacing and density only; no image, field or merged route is taken from them.
 
 ## 0. References, precedence, icons
 
@@ -62,7 +62,7 @@ At 390: row 1 is title, `New video`, `⋯` (Share, Members, Details inside); row
 
 `Storyboards` uses the existing `/projects/[id]/storyboards`. `Scripts` lists `GET /scripts?projectId=` (the filter exists); it needs a web route, no endpoint. `OV1` checks that the new-video dialog takes files and adds a file field if it does not.
 
-Raw folders: compact horizontal cards, 240px minimum. Edited: Grid / List toggle.
+Raw folders in Grid: large drawn folders (`DESIGN_SYSTEM.md` §12.10), 240px minimum and two to a line on a phone; List is unchanged. `/projects` draws its folders the same way in Grid. Approved by user on 2026-12-30. Edited: Grid / List toggle.
 
 ## 2. `PageFrame`: four archetypes, two header rows
 

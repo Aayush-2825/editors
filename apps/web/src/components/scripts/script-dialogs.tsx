@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api-client";
 import type { ScriptDetail } from "@/lib/script-wire";
-import { fetchAll } from "@/lib/use-cursor-list";
+import { SCRIPT_TEMPLATES } from "@/lib/script-templates";
+import { fetchAll, fetchAllProjects, PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { useFieldErrors } from "@/lib/use-field-errors";
 import { useIntent } from "@/lib/use-intent";
 
@@ -198,6 +199,56 @@ export function ConvertDialog({
           ))}
         </ul>
       ) : null}
+    </FormDialog>
+  );
+}
+
+/** A new script; from a project's page it starts in that project. */
+export function NewScriptDialog({ onClose, initialProjectId = "" }: { onClose: () => void; initialProjectId?: string }) {
+  const router = useRouter();
+  const [title, setTitle] = React.useState("");
+  const [projectId, setProjectId] = React.useState(initialProjectId);
+  const [template, setTemplate] = React.useState("");
+  const projects = useQuery({ queryKey: ["projects", "all"], queryFn: () => fetchAllProjects() });
+
+  return (
+    <FormDialog
+      title="New script"
+      submitLabel="Create script"
+      ready={title.trim().length > 0}
+      failure="The script could not be created."
+      onClose={onClose}
+      onSubmit={async () => {
+        const { script } = await api.createScript({ title: title.trim(), ...(projectId ? { projectId, visibility: "project" } : {}) });
+        router.push(`/scripts/${encodeURIComponent(script.id)}${template ? `?template=${template}` : ""}`);
+      }}
+    >
+      <Field label="Title">{(id) => <Input flat id={id} maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} />}</Field>
+      <Field label="Start from">
+        {(id) => (
+          <select id={id} className={SELECT} value={template} onChange={(event) => setTemplate(event.target.value)}>
+            <option value="">A blank page</option>
+            {SCRIPT_TEMPLATES.map((row) => (
+              <option key={row.id} value={row.id}>
+                {row.label}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <Field label="Project (optional)">
+        {(id) => (
+          <select id={id} className={SELECT} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+            <option value="">No project</option>
+            {projects.data?.items.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      {projects.data?.truncated ? <p className="text-caption text-fg-muted">{PROJECTS_CUT}</p> : null}
     </FormDialog>
   );
 }

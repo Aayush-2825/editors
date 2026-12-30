@@ -33,7 +33,7 @@ export function ViewToggle({ value, onChange }: ViewToggleProps) {
               if (!active) onChange(view);
             }}
             className={cn(
-              "border border-control last:-ml-px focus-visible:z-10",
+              "border border-frame last:-ml-px focus-visible:z-10",
               active
                 ? "bg-selected text-fg-strong hover:bg-selected after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-accent-text"
                 : "bg-inset hover:bg-selected",

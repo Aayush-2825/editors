@@ -19,7 +19,7 @@ const rule = (selector: string) => {
 const inRule = (selector: string, name: string) => rule(selector).match(new RegExp(`${name}:\\s*([^;]+);`))?.[1];
 
 /** Every surface that a flat control, a row or a focus ring can sit on. */
-const ALL_SURFACES = ["--bg-chrome", "--bg-canvas", "--bg-inset", "--bg-surface", "--bg-raised", "--bg-selected", "--bg-floating"];
+const ALL_SURFACES = ["--bg-chrome", "--bg-canvas", "--bg-inset", "--bg-surface", "--bg-object", "--bg-raised", "--bg-selected", "--bg-floating"];
 
 describe("flat tokens: contrast on every surface (DESIGN_SYSTEM 8 and 12.2)", () => {
   it.each(ALL_SURFACES)("--border-control on %s is at least 3:1", (bg) => {
@@ -43,8 +43,8 @@ describe("the two layers that stand on an upper step (DESIGN_SYSTEM 2.1)", () =>
     hex(rule(`@utility ${name}`).match(new RegExp(`(?:^|[;\\s])${token}:\\s*var\\((--[\\w-]+)\\);`))?.[1] ?? "");
 
   it.each([
-    ["layer-floating", "--surface-3", "--bg-selected", "--surface-1"],
-    ["layer-drawer", "--surface-2", "--bg-raised", "--surface-3"],
+    ["layer-floating", "--surface-3", "--bg-selected", "--surface-2"],
+    ["layer-floating", "--surface-3", "--bg-raised", "--surface-2"],
   ])("%s stands on %s, and moves %s to %s so that it still shows", (name, ground, token, moved) => {
     expect(set(name, "background-color")).toEqual(hex(ground));
     expect(set(name, token)).toEqual(hex(moved));
@@ -53,7 +53,7 @@ describe("the two layers that stand on an upper step (DESIGN_SYSTEM 2.1)", () =>
 
   it.each([
     ["layer-floating", "--bg-selected"],
-    ["layer-drawer", "--bg-raised"],
+    ["layer-floating", "--bg-raised"],
   ])("%s: words and control edges can be read on its %s", (name, token) => {
     for (const fg of ["--fg-strong", "--fg-primary", "--fg-secondary", "--fg-muted"]) {
       expect(contrast(hex(fg), set(name, token)), fg).toBeGreaterThanOrEqual(4.5);

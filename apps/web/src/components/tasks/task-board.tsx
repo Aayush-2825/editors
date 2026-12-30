@@ -163,7 +163,7 @@ export function TaskBoard({ board, movingId, awayId, onMove, ...shown }: TaskBoa
       {/* No flight back: the card has not left its place. */}
       <DragOverlay dropAnimation={null}>
         {held ? (
-          <p className="truncate rounded-control border border-control layer-floating px-2 py-3 text-body-sm font-semibold text-fg-strong">
+          <p className="truncate rounded-control border border-frame layer-floating px-2 py-3 text-body-sm font-semibold text-fg-strong">
             {held.title}
           </p>
         ) : null}

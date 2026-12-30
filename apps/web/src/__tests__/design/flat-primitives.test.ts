@@ -52,12 +52,16 @@ const utilities = (name: string) =>
 const SPACING_SCALE = new Set(["0", "1", "2", "3", "4", "5", "6", "8", "12", "gutter"]);
 
 it.each([...FLAT_FILES, "button", "input", "empty-state"])("%s never removes the focus ring", (name) => {
-  expect(source(name)).not.toMatch(/outline-(none|hidden|0|transparent)\b/);
+  // The one exception: a tonal card's link hands its ring to the card, which must then draw it.
+  const handed = name === "media-grid" ? /focus-visible:outline-none/g : null;
+  if (handed) expect(source(name)).toContain("has-[[data-media-target]:focus-visible]:outline-2");
+  expect(handed ? source(name).replace(handed, "") : source(name)).not.toMatch(/outline-(none|hidden|0|transparent)\b/);
 });
 
 describe.each(FLAT_FILES)("flat primitive %s", (name) => {
   it("has no radius but the 2px of controls and floating layers", () => {
-    const allowed = AVATARS.has(name) ? ["rounded-control", "rounded-full"] : ["rounded-control"];
+    // A tonal card (12.8) has the panel's 4px, and the picture at its head follows that corner.
+    const allowed = ["rounded-control", ...(AVATARS.has(name) ? ["rounded-full"] : []), ...(name === "media-grid" ? ["rounded-t-panel"] : [])];
     expect(utilities(name).filter((u) => /^rounded/.test(u) && !allowed.includes(u))).toEqual([]);
   });
 

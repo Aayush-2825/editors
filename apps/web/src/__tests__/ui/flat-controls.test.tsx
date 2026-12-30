@@ -34,7 +34,7 @@ describe("Button, flat", () => {
     (variant) => {
       renderWithTooltips(<Button flat variant={variant}>Save</Button>);
       const names = classes(screen.getByRole("button", { name: "Save" }));
-      expect(names).toEqual(expect.arrayContaining(["rounded-control", "h-control-flat", "pointer-coarse:min-h-11"]));
+      expect(names).toEqual(expect.arrayContaining(["rounded-control", variant === "primary" ? "h-control-cta" : "h-control-flat", "pointer-coarse:min-h-11"]));
       expect(names).not.toContain("rounded-full");
     },
   );
@@ -42,7 +42,7 @@ describe("Button, flat", () => {
   it("says it is under the pointer by its edge as well as its fill, which in a drawer is the same", () => {
     renderWithTooltips(<Button flat>Save</Button>);
     expect(classes(screen.getByRole("button"))).toEqual(
-      expect.arrayContaining(["border-control", "bg-raised", "hover:bg-selected", "hover:border-fg-secondary"]),
+      expect.arrayContaining(["border-frame", "bg-raised", "hover:bg-selected", "hover:border-fg-secondary"]),
     );
   });
 

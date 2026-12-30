@@ -36,7 +36,7 @@ export interface NodeItem {
 export function NodeCollection({ label, mode, items }: { label: string; mode: ViewMode; items: readonly NodeItem[] }) {
   if (mode === "grid") {
     return (
-      <MediaGrid aria-label={label}>
+      <MediaGrid aria-label={label} pairs>
         {items.map(({ key, title, href, shape, inside, status, due, menu, dragProps }) => (
           <MediaItem
             key={key}
