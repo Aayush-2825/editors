@@ -13,6 +13,7 @@
 import {
   and,
   asc,
+  textId,
   deliverables,
   desc,
   editorLedgerEntries,
@@ -36,6 +37,7 @@ import {
   storyboardImages,
   storyboards,
   canvases,
+  canvasShapes,
   versions,
   writeAuditLog,
   type ScopedRepository,
@@ -271,6 +273,19 @@ async function dueExport(tx: ScopedRepository, id: string, now: Date): Promise<D
  */
 const CLOCK_GRACE_MS = 60 * 60_000;
 
+/** How long a removed drawing is kept for undo (OV-API-SPEC §3). */
+const DELETED_SHAPE_MS = 30 * 24 * 60 * 60_000;
+
+/** Holds the canvas, then the rows in ascending id (MASTER §5), so that a restore comes wholly before or after. */
+async function purgeShapes(tx: ScopedRepository, canvasId: string, before: Date): Promise<boolean> {
+  await tx.select({ id: canvases.id }).from(canvases).where(eq(canvases.id, canvasId)).for("share");
+  const old = and(eq(canvasShapes.canvasId, canvasId), lte(canvasShapes.deletedAt, before));
+  const rows = await tx.select({ id: canvasShapes.id }).from(canvasShapes).where(old).orderBy(asc(textId(canvasShapes.id))).for("update");
+  if (rows.length === 0) return false;
+  await tx.delete(canvasShapes).where(old);
+  return true;
+}
+
 /** Everything of this workspace that is due. One failure is counted and the rest goes on. */
 export async function purgeWorkspace(repo: ScopedRepository, deleteMedia: DeleteMedia, now = new Date()): Promise<PurgeResult> {
   const result: PurgeResult = { purged: 0, failed: 0 };
@@ -332,6 +347,12 @@ export async function purgeWorkspace(repo: ScopedRepository, deleteMedia: Delete
 
   const expired = await repo.select({ id: storyboardExports.id }).from(storyboardExports).where(lte(storyboardExports.expiresAt, now));
   for (const { id } of expired) await unlocked(`storyboard export ${id}`, (tx) => dueExport(tx, id, now));
+
+  const oldShapes = await repo
+    .selectDistinct({ canvasId: canvasShapes.canvasId })
+    .from(canvasShapes)
+    .where(lte(canvasShapes.deletedAt, new Date(due.getTime() - DELETED_SHAPE_MS)));
+  for (const { canvasId } of oldShapes) await run(`drawings of canvas ${canvasId}`, () => repo.transaction((tx) => purgeShapes(tx, canvasId, new Date(due.getTime() - DELETED_SHAPE_MS))));
 
   const oldContainers = await repo
     .select({ id: projectContainers.id })

@@ -6,7 +6,7 @@
  *
  * Lock order (MASTER §5): projects → project_files → scripts → storyboards → canvases →
  * deliverables → script_versions → storyboard_versions → versions → storyboard_frames →
- * canvas_items → canvas_edges → tasks → comments.
+ * canvas_items → canvas_edges → canvas_shapes → tasks → comments.
  */
 import { authorize, loadPolicyContext, type Actor, type PolicyContext, type ResourceAction, type ResourceRef } from "@repo/authz";
 import {
@@ -74,7 +74,7 @@ export const cardChanged = () => new ApiHttpError(409, "CANVAS_CARD_CHANGED", "T
 const arrowGone = () => new ApiHttpError(404, "CANVAS_EDGE_NOT_FOUND", "Arrow not found.");
 /** One answer whatever is wrong with a target, so that naming one tells nothing about it. */
 const targetGone = () => new ApiHttpError(404, "CANVAS_TARGET_NOT_FOUND", "Something you are adding is not available.");
-const canvasFull = () => new ApiHttpError(409, "CANVAS_LIMIT", "This canvas is full. Remove something first.");
+export const canvasFull = () => new ApiHttpError(409, "CANVAS_LIMIT", "This canvas is full. Remove something first.");
 const publicationsFull = () => new ApiHttpError(409, "CANVAS_PUBLICATION_LIMIT", `A canvas is published at most ${CANVAS_PUBLICATION_LIMIT} times.`);
 const nothingVisible = () =>
   new ApiHttpError(422, "CANVAS_NOTHING_VISIBLE", "Nothing here can be shown to the client yet. Share a video, script or storyboard first.");
@@ -89,12 +89,12 @@ export function assertCanvasAllowed(policy: PolicyContext, projectId: string, ac
 
 const canvasOfProject = (projectId: string) => eq(canvases.projectId, projectId);
 
-async function judge(tx: ScopedRepository, { actor }: CanvasCaller, projectId: string, action: ResourceAction<"canvas">) {
+export async function judge(tx: ScopedRepository, { actor }: CanvasCaller, projectId: string, action: ResourceAction<"canvas">) {
   assertCanvasAllowed(await loadPolicyContext(tx, actor, { canvasIds: [projectId] }), projectId, action);
 }
 
 /** The project, then its canvas, judged as they are under the lock. */
-async function lockCanvas(tx: ScopedRepository, caller: CanvasCaller, projectId: string, action: ResourceAction<"canvas">, mode: "share" | "no key update"): Promise<CanvasRow> {
+export async function lockCanvas(tx: ScopedRepository, caller: CanvasCaller, projectId: string, action: ResourceAction<"canvas">, mode: "share" | "no key update"): Promise<CanvasRow> {
   if ((await lockProjectsOf(tx, { projectId })).length === 0) throw canvasGone();
   const [row] = await tx.select().from(canvases).where(canvasOfProject(projectId)).for(mode);
   await judge(tx, caller, projectId, action);
@@ -102,7 +102,18 @@ async function lockCanvas(tx: ScopedRepository, caller: CanvasCaller, projectId:
   return row;
 }
 
-const changed = (tx: ScopedRepository, { audit }: CanvasCaller, canvas: Pick<CanvasRow, "id" | "projectId">) =>
+/** The project's canvas held for a count, made by whoever first puts something on it. The project is held already. */
+export async function holdOrMakeCanvas(tx: ScopedRepository, caller: CanvasCaller, projectId: string): Promise<CanvasRow> {
+  const held = () => tx.select().from(canvases).where(canvasOfProject(projectId)).for("no key update");
+  const [found] = await held();
+  if (found) return found;
+  await judge(tx, caller, projectId, "update");
+  await tx.insert(canvases).values({ id: generateId(), workspaceId: tx.workspaceId, projectId, createdById: caller.audit.actorUserId }).onConflictDoNothing();
+  const [made] = await held();
+  return made!;
+}
+
+export const changed = (tx: ScopedRepository, { audit }: CanvasCaller, canvas: Pick<CanvasRow, "id" | "projectId">) =>
   appendEvent(tx, { type: "canvas.changed", aggregate: { id: canvas.projectId, seq: 0 }, actor: eventActorOf(audit), payload: { projectId: canvas.projectId, canvasId: canvas.id } });
 
 const unique = (ids: ReadonlyArray<string | null | undefined>) => [...new Set(ids.filter((id): id is string => Boolean(id)))].sort();
@@ -237,15 +248,7 @@ export const canvasCommands = {
   addItems: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, items: readonly NewCanvasItem[], complete: (tx: ScopedRepository, rows: CanvasItemRow[]) => Promise<void>): Promise<CanvasItemRow[]> =>
     repo.transaction(async (tx) => {
       if ((await lockProjectsOf(tx, { projectId })).length === 0) throw canvasGone();
-      const { canvas, columns } = await lockTargets(tx, caller, projectId, items, async () => {
-        const held = () => tx.select().from(canvases).where(canvasOfProject(projectId)).for("no key update");
-        const [found] = await held();
-        if (found) return found;
-        await judge(tx, caller, projectId, "update");
-        await tx.insert(canvases).values({ id: generateId(), workspaceId: tx.workspaceId, projectId, createdById: caller.audit.actorUserId }).onConflictDoNothing();
-        const [made] = await held();
-        return made!;
-      });
+      const { canvas, columns } = await lockTargets(tx, caller, projectId, items, () => holdOrMakeCanvas(tx, caller, projectId));
       const [held] = await tx.select({ total: count() }).from(canvasItems).where(eq(canvasItems.canvasId, canvas.id));
       if (held!.total + items.length > CANVAS_ITEM_LIMIT) throw canvasFull();
       const [top] = await tx.select({ stackKey: canvasItems.stackKey }).from(canvasItems).where(eq(canvasItems.canvasId, canvas.id)).orderBy(desc(canvasItems.stackKey)).limit(1);

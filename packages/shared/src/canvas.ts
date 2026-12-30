@@ -14,7 +14,7 @@ import {
   type CanvasItemKind,
   type CanvasTone,
 } from "./canvas-limits.js";
-import { DRAWING_KINDS } from "./drawing.js";
+import { DRAWING_COLORS, DRAWING_KINDS, DRAWING_WIDTHS, newBoardShapeSchema, type DrawingColor, type DrawingGeometry, type DrawingKind, type DrawingWidth } from "./drawing.js";
 import { id, text } from "./input.js";
 import { commentVisibilitySchema, createVideoCommentSchema } from "./videos.js";
 import { SCRIPT_BLOCK_ID_LENGTH } from "./script-limits.js";
@@ -81,6 +81,45 @@ export const addCanvasEdgeSchema = z
 export const updateCanvasEdgeSchema = z.strictObject({ expectedRowVersion: rowVersion, label: label.optional(), style: z.enum(CANVAS_EDGE_STYLES).optional() });
 export const canvasRowVersionQuerySchema = z.strictObject({ expectedRowVersion: z.coerce.number().int().min(0) });
 
+export const CANVAS_SHAPE_PAGE_SIZE = 1000;
+export const listCanvasShapesQuerySchema = z.strictObject({
+  cursor: z.string().max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(CANVAS_SHAPE_PAGE_SIZE).default(CANVAS_SHAPE_PAGE_SIZE),
+});
+export const addCanvasShapesSchema = z.strictObject({
+  shapes: z
+    .array(newBoardShapeSchema)
+    .min(1)
+    .max(CANVAS_ADD_LIMIT)
+    .refine((shapes) => unique(shapes.flatMap((shape) => (shape.id === undefined ? [] : [shape.id]))), "Each drawing once."),
+});
+/** `id` as the database holds it, so that one written in capitals is the same drawing. */
+const shapeRef = { id: z.uuid().toLowerCase(), expectedRowVersion: rowVersion };
+export const updateCanvasShapesSchema = z.strictObject({
+  shapes: z
+    .array(
+      z.strictObject({
+        ...shapeRef,
+        /** The fields of the drawing's kind, judged against that kind once it is read. */
+        geometry: z.record(z.string(), z.unknown()).optional(),
+        color: z.enum(DRAWING_COLORS).optional(),
+        width: z.enum(DRAWING_WIDTHS).optional(),
+        z: z.number().int().min(-2_147_483_648).max(2_147_483_647).optional(),
+      }),
+    )
+    .min(1)
+    .max(CANVAS_BATCH_LIMIT)
+    .refine((shapes) => unique(shapes.map((shape) => shape.id)), "Each drawing once."),
+});
+/** Which drawings to remove, or to bring back. */
+export const pickCanvasShapesSchema = z.strictObject({
+  shapes: z
+    .array(z.strictObject(shapeRef))
+    .min(1)
+    .max(CANVAS_BATCH_LIMIT)
+    .refine((shapes) => unique(shapes.map((shape) => shape.id)), "Each drawing once."),
+});
+
 const onItsCard = (at: number) => at >= 0 && at <= 1;
 /** A pin on a card is a fraction of the card; one on the board is a place on it. */
 const pin = z
@@ -114,6 +153,20 @@ export type UpdateCanvasItemsInput = z.infer<typeof updateCanvasItemsSchema>;
 export type AddCanvasEdgeInput = z.infer<typeof addCanvasEdgeSchema>;
 export type UpdateCanvasEdgeInput = z.infer<typeof updateCanvasEdgeSchema>;
 export type CanvasPinInput = z.infer<typeof pin>;
+export type NewCanvasShape = z.output<typeof newBoardShapeSchema>;
+export type UpdateCanvasShapesInput = z.output<typeof updateCanvasShapesSchema>;
+export type PickCanvasShapesInput = z.output<typeof pickCanvasShapesSchema>;
+
+/** A drawing on the live board, as the team reads it. `z` is its place among the drawings. */
+export interface CanvasShapeWire {
+  readonly id: string;
+  readonly kind: DrawingKind;
+  readonly color: DrawingColor;
+  readonly width: DrawingWidth;
+  readonly geometry: DrawingGeometry;
+  readonly z: number;
+  readonly rowVersion: number;
+}
 
 export interface CanvasItemWire {
   readonly id: string;
@@ -173,6 +226,8 @@ export const canvasChangeSchema = z.object({
   canvasId: id,
   itemIds: z.array(id).max(CANVAS_BATCH_LIMIT),
   removedIds: z.array(id).max(CANVAS_BATCH_LIMIT),
+  shapeIds: z.array(id).max(CANVAS_BATCH_LIMIT).default([]),
+  removedShapeIds: z.array(id).max(CANVAS_BATCH_LIMIT).default([]),
 });
 export const canvasChangeMessageSchema = canvasChangeSchema.extend({ workspaceId: id });
 export type CanvasChange = z.infer<typeof canvasChangeSchema>;

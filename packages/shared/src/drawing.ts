@@ -32,7 +32,7 @@ const BOUNDS: Record<DrawingSpace, { min: number; max: number; span: number }> =
   frame: { min: FRAME_COORDINATE_MIN, max: FRAME_COORDINATE_MAX, span: FRAME_COORDINATE_MAX - FRAME_COORDINATE_MIN },
 };
 
-function shapesOf(space: DrawingSpace) {
+function shapesOf<Extra extends z.ZodRawShape>(space: DrawingSpace, extra: Extra) {
   const { min, max, span } = BOUNDS[space];
   const scale = 10 ** DECIMALS[space];
   // `|| 0` so that a rounded -0 is stored as 0.
@@ -40,7 +40,7 @@ function shapesOf(space: DrawingSpace) {
   const coordinate = z.number().finite().min(min).max(max).transform(round);
   const extent = z.number().finite().max(span).transform(round).refine((value) => value > 0, "A shape has a size.");
   const point = z.tuple([coordinate, coordinate]);
-  const base = { color: z.enum(DRAWING_COLORS), width: z.enum(DRAWING_WIDTHS) };
+  const base = { ...extra, color: z.enum(DRAWING_COLORS), width: z.enum(DRAWING_WIDTHS) };
   return z.discriminatedUnion("kind", [
     z.strictObject({ ...base, kind: z.literal("stroke"), points: z.array(point).min(2).max(DRAWING_POINTS_MAX) }),
     z.strictObject({ ...base, kind: z.literal("line"), from: point, to: point }),
@@ -51,12 +51,15 @@ function shapesOf(space: DrawingSpace) {
   ]);
 }
 
-const SCHEMAS = { board: shapesOf("board"), frame: shapesOf("frame") };
+const SCHEMAS = { board: shapesOf("board", {}), frame: shapesOf("frame", {}) };
 export const drawingShapeSchema = (space: DrawingSpace) => SCHEMAS[space];
 export type DrawingShape = z.output<ReturnType<typeof drawingShapeSchema>>;
 
 /** A shape without what every shape has: the fields of its kind. */
 export type DrawingGeometry = DrawingShape extends infer Shape ? (Shape extends DrawingShape ? Omit<Shape, "kind" | "color" | "width"> : never) : never;
+
+/** A shape to be put on a board; the maker may propose its id, so that adding it again adds nothing. */
+export const newBoardShapeSchema = shapesOf("board", { id: z.uuid().optional() });
 
 /** The drawing of one comment on one frame. */
 export const frameDrawingSchema = z.array(drawingShapeSchema("frame")).min(1).max(FRAME_DRAWING_ELEMENTS_MAX);
