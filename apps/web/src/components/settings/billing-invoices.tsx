@@ -141,13 +141,15 @@ export function AmountDue({ invoice, providers, canPay, returning, onRefused }: 
 
 export interface InvoiceRowItemProps {
   invoice: BillingInvoiceRow;
+  /** Whether rows keep a place for a button at all: true for someone who can pay online. */
+  hasActions: boolean;
   /** Set when this person may pay this invoice online. */
   provider: OnlineProvider | null;
   isConfirming: boolean;
   onRefused: () => void;
 }
 
-export function InvoiceRowItem({ invoice, provider, isConfirming, onRefused }: InvoiceRowItemProps) {
+export function InvoiceRowItem({ invoice, hasActions, provider, isConfirming, onRefused }: InvoiceRowItemProps) {
   const { pay, busy, alert } = usePay(invoice.id, onRefused);
   const payWords = isConfirming ? "Confirming…" : "Pay";
   const [isOpen, setOpen] = React.useState(false);
@@ -169,21 +171,28 @@ export function InvoiceRowItem({ invoice, provider, isConfirming, onRefused }: I
         </span>
         <span className="flex items-center gap-4">
           <span className="text-body-sm text-fg-strong tabular-nums">{money(invoice.amountCents, invoice.currency)}</span>
-          {status ? <StatusLabel {...status} /> : invoice.status}
+          <span data-slot="invoice-status" className="flex shrink-0 sm:w-24">
+            {status ? <StatusLabel {...status} /> : invoice.status}
+          </span>
         </span>
       </button>
-      {provider ? (
-        <Button
-          flat
-          variant="secondary"
-          className="shrink-0 pointer-coarse:min-h-11"
-          aria-label={`${payWords} ${invoice.number ?? invoiceTitle(invoice)}`}
-          loading={busy}
-          inert={isConfirming}
-          onClick={() => void pay(provider)}
-        >
-          {payWords}
-        </Button>
+      {hasActions ? (
+        // One width on every row, so the amounts and statuses before it stay in line.
+        <div data-slot="invoice-action" className="flex shrink-0 justify-end sm:w-32">
+          {provider ? (
+            <Button
+              flat
+              variant="secondary"
+              className="pointer-coarse:min-h-11"
+              aria-label={`${payWords} ${invoice.number ?? invoiceTitle(invoice)}`}
+              loading={busy}
+              inert={isConfirming}
+              onClick={() => void pay(provider)}
+            >
+              {payWords}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       </div>
       {alert}

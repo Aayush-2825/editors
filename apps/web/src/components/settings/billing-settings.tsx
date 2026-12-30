@@ -218,6 +218,7 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
                 <InvoiceRowItem
                   key={invoice.id}
                   invoice={invoice}
+                  hasActions={rowProvider !== null}
                   provider={isUnpaid(invoice) ? rowProvider : null}
                   isConfirming={invoice.isConfirming === true || (invoice.id === returned && isAwaited && !isSlow)}
                   onRefused={reread}

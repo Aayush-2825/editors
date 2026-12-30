@@ -286,6 +286,23 @@ describe("billing pane", () => {
     expect(await screen.findByText("We are confirming your payment for INV-000001. If this stays, contact support and quote INV-000001.")).toBeDefined();
   });
 
+  it("gives every row the same fixed place for its button, filled or not, so amounts line up", async () => {
+    await billingWith({ providers: ["stripe"] });
+    listed(
+      invoice({ isConfirming: true }),
+      invoice({ id: "i2", number: "INV-000002" }),
+      invoice({ id: "i0", number: "INV-000000", status: "paid", paidAt: "2027-01-01T00:00:00.000Z" }),
+    );
+    renderWithTooltips(<BillingSettings />);
+    await screen.findByRole("button", { name: "Pay INV-000002" });
+    const slots = [...document.querySelectorAll('[data-slot="invoice-action"]')];
+    expect(slots.map((slot) => slot.textContent)).toEqual(["Confirming…", "Pay", ""]);
+    expect(slots.every((slot) => slot.classList.contains("sm:w-32") && slot.classList.contains("shrink-0"))).toBe(true);
+    // The status before it has one width too: its words differ in length.
+    const statuses = [...document.querySelectorAll('[data-slot="invoice-status"]')];
+    expect(statuses.map((status) => status.classList.contains("sm:w-24"))).toEqual([true, true, true]);
+  });
+
   it("keeps a lone invoice being confirmed on the card, with what to quote", async () => {
     await billingWith({ providers: ["stripe"] });
     detail({ lastPayment: "confirming" });
