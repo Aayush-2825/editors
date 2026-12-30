@@ -18,7 +18,7 @@ export const buttonVariants = cva(
       variant: {
         primary: "bg-accent-bg text-accent-fg hover:bg-accent-bg-hover",
         secondary:
-          "border border-control bg-raised text-fg-primary hover:bg-selected",
+          "border border-frame bg-raised text-fg-primary hover:border-fg-secondary hover:bg-selected",
         ghost: "text-fg-secondary hover:bg-raised hover:text-fg-primary",
         destructive:
           "border border-status-urgent bg-transparent text-status-urgent-fg hover:bg-status-urgent-tint",
@@ -48,16 +48,21 @@ export const flatButtonVariants = cva(
     variants: {
       variant: {
         primary: "bg-accent-bg text-accent-fg hover:bg-accent-bg-hover",
-        secondary: "border border-control bg-raised text-fg-primary hover:border-fg-secondary hover:bg-selected hover:text-fg-strong",
+        secondary: "border border-frame bg-raised text-fg-primary hover:border-fg-secondary hover:bg-selected hover:text-fg-strong",
         ghost: "text-fg-secondary hover:bg-raised hover:text-fg-strong",
         destructive: "border border-status-urgent text-status-urgent-fg hover:bg-status-urgent-tint",
       },
       size: {
-        sm: "h-control-flat px-2",
-        md: "h-control-flat px-3",
+        sm: "px-2",
+        md: "px-3",
         icon: "size-control-flat",
       },
     },
+    // Heights stand here, so that the primary's is not fought over by two classes.
+    compoundVariants: [
+      { variant: ["secondary", "ghost", "destructive"], size: ["sm", "md"], className: "h-control-flat" },
+      { variant: "primary", size: ["sm", "md"], className: "h-control-cta max-md:min-h-11" },
+    ],
     defaultVariants: { variant: "secondary", size: "md" },
   },
 );

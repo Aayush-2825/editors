@@ -165,7 +165,7 @@ export const MentionTextarea = React.forwardRef<HTMLTextAreaElement, MentionText
         onKeyDown={keys}
       />
       {options.length ? (
-        <ul id={listId} role="listbox" aria-label="People to mention" className="max-h-56 overflow-y-auto rounded-control border border-control layer-floating py-1">
+        <ul id={listId} role="listbox" aria-label="People to mention" className="max-h-56 overflow-y-auto rounded-control border border-frame layer-floating py-1">
           {options.map((person, index) => (
             <li
               key={person.userId}
