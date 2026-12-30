@@ -16,6 +16,8 @@ export interface OwnerStackProps {
   from?: string;
   /** Makes it a button, for someone who may change the owners. */
   onPress?: () => void;
+  /** What the button is for, before the names. */
+  pressLabel?: string;
 }
 
 /**
@@ -23,7 +25,7 @@ export interface OwnerStackProps {
  * focus. It is a tab stop of its own, so it stands beside the link of a row
  * or an item and never inside it.
  */
-export function OwnerStack({ owners, othersCount = 0, from, onPress }: OwnerStackProps) {
+export function OwnerStack({ owners, othersCount = 0, from, onPress, pressLabel = "Change owners" }: OwnerStackProps) {
   if (owners.length === 0 && othersCount === 0) return null;
   const shown = owners.slice(0, AVATAR_STACK_MAX);
   const more = owners.length - shown.length + othersCount;
@@ -48,7 +50,7 @@ export function OwnerStack({ owners, othersCount = 0, from, onPress }: OwnerStac
       {onPress ? (
         <button
           type="button"
-          aria-label={`Change owners: ${names}`}
+          aria-label={`${pressLabel}: ${names}`}
           onClick={onPress}
           className={cn(
             className,

@@ -126,6 +126,12 @@ const task = (id: string, status: number, extra = {}) => ({
   _perm: { actions: ["view", "update"] },
   ...extra,
 });
+/** The header's "more" menu, and the names in it. */
+async function more() {
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for this project" }), { key: "Enter" });
+  return screen.findAllByRole("menuitem");
+}
+const openMembers = async () => fireEvent.click((await more()).find((item) => item.textContent === "Members")!);
 const studio = (actions: string[]) => ({
   workspace: { id: "w", name: "Starship", status: "active" },
   actor: { name: "A", email: "a@x.test", role: "x" },
@@ -198,25 +204,48 @@ describe("the header", () => {
     expect(crumbs()).toBe("Clients / Acme / Spring launch / Brand film");
     expect(screen.getByRole("link", { name: "Acme" }).getAttribute("href")).toBe("/projects/clients/acme");
     expect(screen.getByText(/^Due 4 Jan/)).toBeTruthy();
-    expect(screen.getByRole("img", { name: "Priya, Editor; 2 others" })).toBeTruthy();
-    expect(await screen.findByText("Two minutes, warm.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Members: Priya, Editor; 2 others" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Tasks" }).getAttribute("href")).toBe("/tasks?project=p1");
-    expect(screen.getByRole("link", { name: "Recently deleted" }).getAttribute("href")).toBe("/projects/p1/deleted");
+    const items = await more();
+    expect(items.find((item) => item.textContent === "Recently deleted")?.getAttribute("href")).toBe("/projects/p1/deleted");
   });
 
-  it("has one primary button and no strip of tabs, and no word of a canvas", async () => {
+  it("says how many tasks the project has", async () => {
+    mocks.api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null, totalCount: 7 });
+    view();
+    expect(await screen.findByRole("link", { name: "Tasks 7" })).toBeTruthy();
+  });
+
+  it("keeps the description behind Details", async () => {
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+    const panel = await screen.findByRole("complementary", { name: "Details" });
+    expect(await within(panel).findByText("Two minutes, warm.")).toBeTruthy();
+    expect(within(panel).getByText("Acme")).toBeTruthy();
+  });
+
+  it("has one primary button, the project's tabs, and no word of a canvas", async () => {
+    const errors = vi.spyOn(console, "error");
     view();
     expect(await screen.findAllByRole("button", { name: "New video" })).toHaveLength(1);
-    expect(screen.queryByRole("tablist")).toBeNull();
+    const tabs = within(screen.getByRole("navigation", { name: "Project views" })).getAllByRole("link");
+    expect(tabs.map((tab) => [tab.textContent, tab.getAttribute("href"), tab.getAttribute("aria-current")])).toEqual([
+      ["Normal", "/projects/p1", "page"],
+      ["Storyboards", "/projects/p1/storyboards", null],
+      ["Scripts", "/projects/p1/scripts", null],
+    ]);
     expect(document.body.textContent).not.toMatch(/canvas/i);
+    await screen.findByRole("list", { name: "Edited videos" });
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 
   it("has a Canvas view when the server names it, kept in the address", async () => {
     mocks.api.getProjectWorkspace.mockResolvedValue(header({ tabs: ["normal", "canvas"] }));
     const onUrlUpdate = view();
-    const tab = await screen.findByRole("tab", { name: "Canvas" });
+    const tab = await screen.findByRole("link", { name: "Canvas" });
     expect(screen.queryByTestId("canvas")).toBeNull();
-    fireEvent.mouseDown(tab, { button: 0 });
+    fireEvent.click(tab);
     expect((await screen.findByTestId("canvas")).textContent).toBe("p1");
     await waitFor(() => expect(onUrlUpdate).toHaveBeenCalledWith(expect.objectContaining({ queryString: "?tab=canvas" })));
   });
@@ -242,7 +271,7 @@ describe("the header", () => {
     mocks.api.getProjectWorkspace.mockResolvedValue(header({ sections: ["edited", "raw"] }));
     mocks.api.updateProjectMemberAssignment.mockResolvedValue({});
     view();
-    fireEvent.click(await screen.findByRole("button", { name: "Members" }));
+    await openMembers();
     const add = await screen.findByRole("button", { name: "Add Priya" });
     await screen.findByText(/^Nothing here yet/);
     mocks.api.listRaw.mockClear();
@@ -264,7 +293,7 @@ describe("the header", () => {
       header({ project: { ...header().project, _perm: { actions: ["view", "view_members"] } } }),
     );
     view();
-    fireEvent.click(await screen.findByRole("button", { name: "Members" }));
+    await openMembers();
     const list = await screen.findByRole("list", { name: "Members" });
     expect(list.textContent).toContain("Priya");
     expect(list.textContent).not.toMatch(/Ben|Sofia/);
@@ -272,9 +301,9 @@ describe("the header", () => {
 
   it("opens Members and Shares beside the page, one at a time", async () => {
     view();
-    fireEvent.click(await screen.findByRole("button", { name: "Members" }));
+    await openMembers();
     expect(await screen.findByRole("complementary", { name: "Members" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Shares" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share" }));
     expect(await screen.findByRole("complementary", { name: "Shares" })).toBeTruthy();
     expect(screen.queryByRole("complementary", { name: "Members" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Edited" })).toBeTruthy();
@@ -408,7 +437,12 @@ describe("someone here only through a task", () => {
     expect(crumbs()).toBe("Brand film");
     expect(screen.queryByRole("tree")).toBeNull();
     expect(screen.queryByRole("link", { name: "Acme" })).toBeNull();
-    for (const name of ["Members", "Shares", "New video"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    for (const name of ["Share", "New video"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Members/ })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Project views" })).toBeNull();
+    // They may add a file, so that is the one button.
+    expect(screen.getByRole("button", { name: "Upload" })).toBeTruthy();
+    expect((await more()).map((item) => item.textContent)).not.toContain("Members");
     expect(document.body.textContent).not.toContain("Spring launch");
     expect(mocks.api.listMembers).not.toHaveBeenCalled();
   });
@@ -495,6 +529,54 @@ describe("Edited", () => {
     await waitFor(() => expect(mocks.api.listEdited.mock.lastCall![1]).toMatchObject({ status: "in_review", assigneeId: "me" }));
     expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?status=in_review&editor=me");
     for (const [, query] of mocks.api.listEdited.mock.calls) expect(query).not.toHaveProperty("archived");
+  });
+
+  const openNewVideo = async () => {
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "New video" }));
+    return screen.getByRole("dialog");
+  };
+  const attach = (...names: string[]) => fireEvent.change(screen.getByLabelText("Video files (optional)"), { target: { files: names.map((name) => file(name)) } });
+
+  it("uploads one file with a name alone as that video", async () => {
+    mocks.uploadFile.mockResolvedValue({ kind: "version" });
+    await openNewVideo();
+    attach("Reel 4.mp4");
+    expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("Reel 4");
+    fireEvent.click(screen.getByRole("button", { name: "Create video" }));
+    await waitFor(() =>
+      expect(mocks.uploadFile.mock.lastCall![0].target).toEqual({ intent: "new_deliverable", projectId: "p1", newDeliverableName: "Reel 4", folderName: null }),
+    );
+    expect(mocks.api.planVideo).not.toHaveBeenCalled();
+  });
+
+  it("plans one file with a description, then uploads it as the first version", async () => {
+    mocks.uploadFile.mockResolvedValue({ kind: "version" });
+    mocks.api.planVideo.mockResolvedValue({ deliverableId: "d5", taskId: "t5" });
+    await openNewVideo();
+    attach("cut.mp4");
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Warm" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create video" }));
+    await waitFor(() => expect(mocks.uploadFile.mock.lastCall![0].target).toEqual({ intent: "new_version", projectId: "p1", targetDeliverableId: "d5" }));
+    expect(mocks.api.planVideo).toHaveBeenCalledWith("p1", expect.objectContaining({ name: "cut", description: "Warm" }), expect.any(String));
+  });
+
+  it("makes a video of each of several files, and asks only for their group", async () => {
+    mocks.uploadFile.mockResolvedValue({ kind: "version" });
+    const dialog = await openNewVideo();
+    attach("A.mp4", "B.mp4");
+    expect(within(dialog).queryByLabelText("Name")).toBeNull();
+    expect(within(dialog).queryByLabelText("Description")).toBeNull();
+    expect(dialog.textContent).toContain("Only the group applies to them.");
+    fireEvent.click(screen.getByRole("button", { name: "Upload 2 videos" }));
+    await waitFor(() => expect(mocks.uploadFile.mock.calls.map(([call]) => call.target.newDeliverableName).sort()).toEqual(["A", "B"]));
+    expect(mocks.api.planVideo).not.toHaveBeenCalled();
+  });
+
+  it("offers no file to someone who may plan a video and not upload one", async () => {
+    mocks.api.getProjectWorkspace.mockResolvedValue(header({ project: { ...header().project, _perm: { actions: ["view", "create_task"] } } }));
+    await openNewVideo();
+    expect(screen.queryByLabelText("Video files (optional)")).toBeNull();
   });
 
   it("plans a video with its editor, and leaves the clients out of the choice", async () => {
@@ -591,7 +673,7 @@ describe("Edited", () => {
     mocks.api.getProjectWorkspace.mockResolvedValue(header({ project: { ...header().project, _perm: { actions: ["view"] } } }));
     view();
     const section = await screen.findByRole("region", { name: "Edited" });
-    expect(within(section).queryByRole("button", { name: "Upload" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
     fireEvent.drop(section, { dataTransfer: fromDisk({ "a.mp4": file("a.mp4") }) });
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ message: "You cannot upload videos to this project." })));
     expect(mocks.uploadFile).not.toHaveBeenCalled();

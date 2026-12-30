@@ -34,8 +34,7 @@ import {
 import { api, type EditedVideo, type Perm } from "@/lib/api-client";
 import { dueText, taskHref } from "@/lib/hierarchy";
 import { ICON_STROKE } from "@/lib/icon-stroke";
-import { disabledCopy, errorCopy, readOnlyReason } from "@/lib/reason-copy";
-import { planDrop, readPicked, type Dropped } from "@/lib/folder-drop";
+import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { locked, offers } from "@/lib/perm";
 import { pickFiles } from "@/lib/pick-files";
 import { saveFiles } from "@/lib/save-files";
@@ -43,9 +42,10 @@ import { setMediaData, type ScriptMedia } from "@/lib/script-media";
 import { useCursorList } from "@/lib/use-cursor-list";
 import { useFileDrop } from "@/lib/use-file-drop";
 import { useLens } from "@/lib/use-view-preference";
-import type { ProjectPanel } from "./project-page";
+import type { ProjectPanel } from "./project-frame";
 import { useScriptBridge } from "./script-bridge";
 import { useEditedUrl, useVideoChange, useVideoGroups, useVideoStatus, VIDEO_STATUS, VIDEO_STATUSES } from "./use-edited";
+import { useVideoUpload } from "./use-video-upload";
 import { VersionsDialog } from "./versions-dialog";
 
 type Video = EditedVideo & { id: string };
@@ -89,29 +89,7 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
   const close = () => setOpen(null);
 
   const uploads = useUploadQueue();
-  /** Each file is a video of its own, in the group that is chosen. */
-  const upload = (dropped: Dropped) => {
-    const refusal = !offers(perm, "upload")
-      ? "You cannot upload videos to this project."
-      : locked(perm, "upload")
-        ? disabledCopy("upload", "read_only")
-        : null;
-    // The folders say nothing here, but the limits of one drop are the same.
-    const plan = refusal ? { refused: refusal } : planDrop({ folders: [], files: dropped.files.map(({ file }) => ({ path: [], file })) }, 0);
-    if ("refused" in plan) return push({ message: plan.refused, tone: "urgent" });
-    uploads?.add(
-      plan.files.map(({ file }) => ({
-        file,
-        place: group ? `Edited, ${group}` : "Edited",
-        target: () => ({
-          intent: "new_deliverable",
-          projectId,
-          newDeliverableName: file.name.replace(/\.[^.]+$/, "").slice(0, 200) || file.name,
-          folderName: group,
-        }),
-      })),
-    );
-  };
+  const upload = useVideoUpload(projectId, perm, group);
   const uploadVersion = (video: Video) =>
     pickFiles({ accept: "video/*" }, ([file]) =>
       uploads?.add([
@@ -233,15 +211,6 @@ export function EditedSection({ projectId, perm, canShare, onOpenPanel }: Edited
       divided
       {...drop.props}
       isDropTarget={drop.over}
-      action={
-        offers(perm, "upload")
-          ? {
-              label: "Upload",
-              onClick: () => pickFiles({ accept: "video/*", multiple: true }, (files) => upload(readPicked(files))),
-              disabledReason: locked(perm, "upload") ? readOnlyReason(isOwner) : undefined,
-            }
-          : undefined
-      }
     >
       <FilterBar>
         <InlineSelect
