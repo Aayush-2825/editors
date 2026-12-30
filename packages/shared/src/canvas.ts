@@ -14,6 +14,7 @@ import {
   type CanvasItemKind,
   type CanvasTone,
 } from "./canvas-limits.js";
+import { DRAWING_KINDS } from "./drawing.js";
 import { id, text } from "./input.js";
 import { commentVisibilitySchema, createVideoCommentSchema } from "./videos.js";
 import { SCRIPT_BLOCK_ID_LENGTH } from "./script-limits.js";
@@ -39,6 +40,10 @@ const newItemSchema = z
   .refine((item) => (item.kind === "note") === (item.noteText !== undefined), { path: ["noteText"], message: "Only a note has text." })
   .refine((item) => item.ref?.versionId === undefined || item.kind === "deliverable", { path: ["ref", "versionId"], message: "Only a video's card names a version." })
   .refine((item) => (item.kind === "script_block") === (item.ref?.blockId !== undefined), { path: ["ref", "blockId"], message: "A block card names one block." });
+
+/** What a publication holds of the annotation layer (OV-API-SPEC §3): drawings, sections and arrows' words. */
+export const CANVAS_PUBLICATION_SHAPE_KINDS = [...DRAWING_KINDS, "section", "edge_label"] as const;
+export type CanvasPublicationShapeKind = (typeof CANVAS_PUBLICATION_SHAPE_KINDS)[number];
 
 export const CANVAS_ADD_LIMIT = 100;
 export const CANVAS_BATCH_LIMIT = 200;

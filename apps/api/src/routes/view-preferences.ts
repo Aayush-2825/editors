@@ -5,7 +5,7 @@
 import type { AppAuth } from "@repo/auth";
 import { actorUserId } from "@repo/authz";
 import { and, eq, userViewPreferences, type Database } from "@repo/db";
-import { VIEW_PREFERENCE_SCOPES, viewPreferenceSchemas } from "@repo/shared";
+import { STORED_VIEW_PREFERENCE_SCOPES, viewPreferenceSchemas } from "@repo/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -20,7 +20,7 @@ export interface ViewPreferenceRoutesDeps {
 }
 
 const PATH = "/api/v1/workspace/me/view-preferences/:scope";
-const params = z.object({ scope: z.enum(VIEW_PREFERENCE_SCOPES) });
+const params = z.object({ scope: z.enum(STORED_VIEW_PREFERENCE_SCOPES) });
 
 export function createViewPreferenceRoutes(deps: ViewPreferenceRoutesDeps): FastifyPluginAsyncZod {
   /** Any member or client, about their own row. */

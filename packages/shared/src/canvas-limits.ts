@@ -7,6 +7,12 @@ export const CANVAS_SIZE_MIN = 40;
 export const CANVAS_SIZE_MAX = 4000;
 export const CANVAS_NOTE_LENGTH = 4000;
 export const CANVAS_EDGE_LABEL_LENGTH = 120;
+/** A section holds other cards by where they are, so it is drawn far larger than one. */
+export const CANVAS_SECTION_SIZE_MAX = 20_000;
+export const CANVAS_SECTION_TITLE_LENGTH = 120;
+/** Live drawings of one board, and its rows with the deleted ones kept for undo. */
+export const CANVAS_SHAPE_LIMIT = 5000;
+export const CANVAS_SHAPE_ROW_LIMIT = 10_000;
 export const CANVAS_ITEM_KINDS = ["deliverable", "project_file", "storyboard_frame", "script", "script_block", "task", "comment", "note"] as const;
 export type CanvasItemKind = (typeof CANVAS_ITEM_KINDS)[number];
 /** The kinds a client may ever be shown, each with a version they can see. */
