@@ -26,3 +26,5 @@ export type CanvasEdgeStyle = (typeof CANVAS_EDGE_STYLES)[number];
 /** `item`: 0..1 of the named card. `board`: board units. */
 export const CANVAS_PIN_SPACES = ["board", "item"] as const;
 export type CanvasPinSpace = (typeof CANVAS_PIN_SPACES)[number];
+/** How far a drawing may be put from the rest, leaving the column room for those added above it. */
+export const CANVAS_SHAPE_Z_MAX = 1_000_000_000;

@@ -1,7 +1,7 @@
 /** Drawings on a project's board (OV-API-SPEC §3 and §5): the routes, their limits and their locks. */
 import { randomUUID } from "node:crypto";
-import { asc, auditLogs, canvases, canvasShapes, clients, comments, eq, outboxEvents, projects, waitForLockWaits } from "@repo/db/testing";
-import { CANVAS_SHAPE_LIMIT, CANVAS_SHAPE_ROW_LIMIT } from "@repo/shared";
+import { and, asc, auditLogs, canvases, canvasShapes, clients, comments, eq, isNotNull, outboxEvents, projects, waitForLockWaits } from "@repo/db/testing";
+import { CANVAS_SHAPE_LIMIT, CANVAS_SHAPE_ROW_LIMIT, CANVAS_SHAPE_Z_MAX } from "@repo/shared";
 import { createRepository } from "@repo/db";
 import { purgeWorkspace } from "@repo/commands";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -94,6 +94,17 @@ describe("drawings on a board", () => {
     expect((await list()).shapes).toEqual([shape]);
   });
 
+  it("refuse half a character, and a place so high that the next drawing would have none", async () => {
+    await clear();
+    const text = { kind: "text", color: "ink", width: "thin", x: 0, y: 0, text: "a\ud800" };
+    expect(outcome(await add([text]))).toEqual([400, "VALIDATION_ERROR"]);
+    const [shape] = await added([{ ...text, text: "a \u{1F3AC}" }]);
+    expect(outcome(await patch([{ ...ref(shape!), geometry: { x: 0, y: 0, text: "\udc00" } }]))).toEqual([422, "CANVAS_SHAPE_INVALID"]);
+    expect(outcome(await patch([{ ...ref(shape!), z: 2_147_483_647 }]))).toEqual([400, "VALIDATION_ERROR"]);
+    ok(await patch([{ ...ref(shape!), z: CANVAS_SHAPE_Z_MAX }]));
+    expect((await added())[0]!.z).toBe(CANVAS_SHAPE_Z_MAX + 1);
+  });
+
   it("are changed each by its row version", async () => {
     await clear();
     const [a, b] = await added([line(), line()]);
@@ -179,6 +190,26 @@ describe("limits", () => {
     }
   }, 120_000);
 
+  it("holds them against two restores, and a restore against an add", async () => {
+    await filled(CANVAS_SHAPE_LIMIT + 1, 2);
+    const gone = await handle.db.select().from(canvasShapes).where(and(eq(canvasShapes.canvasId, (await board()).id), isNotNull(canvasShapes.deletedAt)));
+    const back = (at: number) => () => restore([{ id: gone[at]!.id, expectedRowVersion: gone[at]!.rowVersion }]);
+    const again = async (first: () => PromiseLike<Answer>, second: () => PromiseLike<Answer>) => {
+      const results = await inOrder({ table: "canvases", id: (await board()).id }, first, second);
+      expect(outcome(results[1]), results[1].body).toEqual([409, "CANVAS_LIMIT"]);
+      expect(results[0].statusCode, results[0].body).toBeLessThan(300);
+      return results[0];
+    };
+    await again(back(0), back(1));
+    // Room for one once more: the first is removed again.
+    ok(await remove([{ id: gone[0]!.id, expectedRowVersion: gone[0]!.rowVersion + 1 }]));
+    gone[0]!.rowVersion += 2;
+    const adding = () => add([line()]);
+    const added = json((await again(adding, back(0))) as never).shapes[0] as Shape;
+    ok(await remove([ref(added)]));
+    await again(back(0), adding);
+  }, 120_000);
+
   it("counts removed drawings against the rows, and a restore against the live ones", async () => {
     await filled(CANVAS_SHAPE_ROW_LIMIT, CANVAS_SHAPE_ROW_LIMIT - 1);
     expect(outcome(await add())).toEqual([409, "CANVAS_LIMIT"]);
@@ -209,22 +240,20 @@ describe("locks", () => {
         const [a] = await added();
         ok(await remove([ref(a!)]));
         const back = () => restore([ref(a!, 1)]);
-        const touch = () => other([{ ...ref(a!), ...(other === patch ? { z: 5 } : {}) }]);
+        // The version a restore leaves: after it the drawing is there to touch, before it gone.
+        const touch = () => other([{ ...ref(a!, 2), ...(other === patch ? { z: 5 } : {}) }]);
         const results = await inOrder({ table: "canvases", id: (await board()).id }, restoreLeads ? back : touch, restoreLeads ? touch : back);
-        expect(results.map((answer) => answer.statusCode)).toEqual([200, 200]);
+        expect(results.map((answer) => ok(answer).shapes[0]!.status)).toEqual(restoreLeads ? ["ok", "ok"] : ["gone", "ok"]);
       }
     }
   });
 
-  it("waits, to add a drawing, for cards being removed, and they for it", async () => {
-    for (const addLeads of ORDERS) {
-      await clear();
-      const card = ok(await as("pm", "POST", `${at}/items`, { items: [{ kind: "note", noteText: "n", x: 0, y: 0, width: 100, height: 100 }] }), 201).items[0] as { id: string };
-      const drawing = () => add();
-      const removal = () => as("editor", "DELETE", `${at}/items`, { ids: [card.id] });
-      const results = await inOrder({ table: "canvases", id: (await board()).id }, addLeads ? drawing : removal, addLeads ? removal : drawing);
-      expect(results.map((answer) => answer.statusCode)).toEqual(addLeads ? [201, 200] : [200, 201]);
-    }
+  it("makes an add wait for cards being removed", async () => {
+    await clear();
+    const card = ok(await as("pm", "POST", `${at}/items`, { items: [{ kind: "note", noteText: "n", x: 0, y: 0, width: 100, height: 100 }] }), 201).items[0] as { id: string };
+    // Only the card is held: the removal waits on it with the board in hand, and the add waits on the removal.
+    const results = await inOrder({ table: "canvas_items", id: card.id }, () => as("editor", "DELETE", `${at}/items`, { ids: [card.id] }), () => add());
+    expect(results.map((answer) => answer.statusCode)).toEqual([200, 201]);
   });
 
   it("lets a change of a drawing and a removal of a card pass one another, which share no row", async () => {
@@ -272,7 +301,9 @@ describe("locks", () => {
       const [a] = await added();
       const drawing = () => patch([{ ...ref(a!), z: 7 }]);
       const move = () => as("owner", "PATCH", `/projects/${PROJECT}`, { clientId: "client-a2" });
-      const results = await inOrder({ table: "projects", id: PROJECT }, drawingLeads ? drawing : move, drawingLeads ? move : drawing);
+      // With the drawing first only its own row is held, so that the move is seen to wait on the change.
+      const held = drawingLeads ? ({ table: "canvas_shapes", id: a!.id } as const) : ({ table: "projects", id: PROJECT } as const);
+      const results = await inOrder(held, drawingLeads ? drawing : move, drawingLeads ? move : drawing);
       expect(results.map((answer) => answer.statusCode), results.map((answer) => answer.body).join()).toEqual([200, 200]);
     }
     await handle.db.update(projects).set({ clientId: "client-a" }).where(eq(projects.id, PROJECT));

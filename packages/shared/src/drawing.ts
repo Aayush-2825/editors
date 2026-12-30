@@ -32,6 +32,9 @@ const BOUNDS: Record<DrawingSpace, { min: number; max: number; span: number }> =
   frame: { min: FRAME_COORDINATE_MIN, max: FRAME_COORDINATE_MAX, span: FRAME_COORDINATE_MAX - FRAME_COORDINATE_MIN },
 };
 
+/** Half a surrogate pair is no character, and `jsonb` refuses it. */
+const drawnText = text(DRAWING_TEXT_MAX).refine((value) => !/\p{Surrogate}/u.test(value), "Text holds half a character.");
+
 function shapesOf<Extra extends z.ZodRawShape>(space: DrawingSpace, extra: Extra) {
   const { min, max, span } = BOUNDS[space];
   const scale = 10 ** DECIMALS[space];
@@ -47,7 +50,7 @@ function shapesOf<Extra extends z.ZodRawShape>(space: DrawingSpace, extra: Extra
     z.strictObject({ ...base, kind: z.literal("arrow"), from: point, to: point }),
     z.strictObject({ ...base, kind: z.literal("rect"), x: coordinate, y: coordinate, w: extent, h: extent }),
     z.strictObject({ ...base, kind: z.literal("ellipse"), x: coordinate, y: coordinate, w: extent, h: extent }),
-    z.strictObject({ ...base, kind: z.literal("text"), x: coordinate, y: coordinate, text: text(DRAWING_TEXT_MAX) }),
+    z.strictObject({ ...base, kind: z.literal("text"), x: coordinate, y: coordinate, text: drawnText }),
   ]);
 }
 

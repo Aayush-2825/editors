@@ -7,6 +7,7 @@ import {
   CANVAS_ITEM_KINDS,
   CANVAS_NOTE_LENGTH,
   CANVAS_PIN_SPACES,
+  CANVAS_SHAPE_Z_MAX,
   CANVAS_SIZE_MAX,
   CANVAS_SIZE_MIN,
   CANVAS_TONES,
@@ -104,7 +105,7 @@ export const updateCanvasShapesSchema = z.strictObject({
         geometry: z.record(z.string(), z.unknown()).optional(),
         color: z.enum(DRAWING_COLORS).optional(),
         width: z.enum(DRAWING_WIDTHS).optional(),
-        z: z.number().int().min(-2_147_483_648).max(2_147_483_647).optional(),
+        z: z.number().int().min(-CANVAS_SHAPE_Z_MAX).max(CANVAS_SHAPE_Z_MAX).optional(),
       }),
     )
     .min(1)
