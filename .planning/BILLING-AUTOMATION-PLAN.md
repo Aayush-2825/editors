@@ -493,8 +493,8 @@ Emails link to the billing page. They contain no payment address, so a forwarded
 
 ## 11. Web
 
-- **Owner, Billing:** next invoice and its date; the open invoice with one **Pay** button; invoices with period and number; lines on opening one; Print receipt (a page made for printing; no PDF package); own details.
-- Coming back from the provider: "We are confirming your payment", read again for up to a minute, then "This can take a few minutes. You can leave this page." It never says "Paid" before the server does.
+- **Owner, Billing:** next invoice and its date; the most pressing payable invoice (plan invoices first) on top with its **Pay** button, and a **Pay** button on every unpaid row; invoices with period and number; lines on opening one; Print receipt (a page made for printing; no PDF package); own details.
+- Coming back from the provider: "We are confirming your payment", read again for up to a minute, then "Still confirming" with the invoice number to quote, and Pay works again unless the provider has said it was paid (checkout hands back the same page or refuses). It never says "Paid" before the server does.
 - **Console:** automation switch with the preview beside it; attempts; **Needs attention** on top of the billing list.
 - Read-only workspace: Pay works, everything else as today.
 
@@ -502,7 +502,7 @@ Emails link to the billing page. They contain no payment address, so a forwarded
 |---|---|
 | No price set | "Your plan has no price yet. We will contact you." No button |
 | No invoice yet | the date of the first one |
-| Payment being confirmed | the sentence above; Pay disabled with it |
+| Payment being confirmed (`provider_paid_seen_at`, no outcome, not resolved) | the sentence above; Pay disabled for that invoice only |
 | Last try failed | "The last payment didn't go through." and Pay |
 | Paid twice | §5.5 |
 | Provider not reachable | "Try again"; the invoice stays |

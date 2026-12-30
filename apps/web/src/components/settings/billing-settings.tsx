@@ -123,9 +123,12 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
   // The most pressing one has the page's one Pay button; the next takes it once this is paid.
   // A plan invoice can lock the workspace, so it comes before an optional one, whatever their dates.
   const optional = (invoice: { kind?: string }) => Number(invoice.kind !== "plan");
-  const due =
-    invoices.items.find((invoice) => invoice.id === returned && isUnpaid(invoice)) ??
-    invoices.items.filter(isUnpaid).sort((a, b) => optional(a) - optional(b) || a.dueAt.localeCompare(b.dueAt))[0];
+  // One being confirmed gives the card up while another can be paid.
+  const unpaid = invoices.items.filter(isUnpaid).sort((a, b) => optional(a) - optional(b) || a.dueAt.localeCompare(b.dueAt));
+  const payable = unpaid.filter((invoice) => !invoice.isConfirming);
+  const candidates = payable.length > 0 ? payable : unpaid;
+  const due = candidates.find((invoice) => invoice.id === returned) ?? candidates[0];
+  const rowProvider = can("billing_pay") ? (data.providers[0] ?? null) : null;
 
   /** A request: the space is added when support records the payment. */
   const orderStorage = async () => {
@@ -171,6 +174,7 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
               providers={data.providers}
               canPay={can("billing_pay")}
               returning={due.id === returned && isAwaited ? (isSlow ? "slow" : "waiting") : null}
+              onRefused={reread}
             />
           ) : planConfig.priceCents === undefined ? (
             <p className="text-body-sm text-fg-secondary">Your plan has no price yet. We will contact you.</p>
@@ -198,7 +202,13 @@ function BillingPane({ lockedBySupport }: { lockedBySupport: boolean }) {
           ) : (
             <ul>
               {invoices.items.map((invoice) => (
-                <InvoiceRowItem key={invoice.id} invoice={invoice} />
+                <InvoiceRowItem
+                  key={invoice.id}
+                  invoice={invoice}
+                  provider={isUnpaid(invoice) ? rowProvider : null}
+                  isConfirming={invoice.isConfirming === true || (invoice.id === returned && isAwaited && !isSlow)}
+                  onRefused={reread}
+                />
               ))}
             </ul>
           )}
