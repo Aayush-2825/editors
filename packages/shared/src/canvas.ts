@@ -135,6 +135,8 @@ const pin = z
   .strictObject({ x: coordinate, y: coordinate, space: z.enum(CANVAS_PIN_SPACES) })
   .refine(({ x, y, space }) => space !== "item" || (onItsCard(x) && onItsCard(y)), "A pin on a card lies within it.");
 export const publishCanvasSchema = z.strictObject({
+  /** Drawings, sections and arrows' words go out only when this is asked for. */
+  includeAnnotations: z.boolean().default(false),
   /** "Tell the client": their contacts hear of it in the Inbox and by mail. */
   tellClient: z.boolean().optional(),
 });
@@ -221,6 +223,18 @@ export interface CanvasExternalItem {
 export interface CanvasPortalItem extends CanvasExternalItem {
   readonly cardToken: string;
 }
+/**
+ * One piece of a publication's annotation layer. Cards are named by their place among those the
+ * reader is shown; there are no ids, authors or row versions.
+ */
+export type CanvasExternalAnnotation = { readonly ordinal: number; readonly color: string } & (
+  | { readonly kind: "stroke"; readonly width: DrawingWidth; readonly geometry: { readonly points: readonly (readonly [number, number])[] } }
+  | { readonly kind: "line" | "arrow"; readonly width: DrawingWidth; readonly geometry: { readonly from: readonly [number, number]; readonly to: readonly [number, number] } }
+  | { readonly kind: "rect" | "ellipse"; readonly width: DrawingWidth; readonly geometry: { readonly x: number; readonly y: number; readonly w: number; readonly h: number } }
+  | { readonly kind: "text"; readonly width: DrawingWidth; readonly geometry: { readonly x: number; readonly y: number }; readonly text: string }
+  | { readonly kind: "section"; readonly geometry: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }; readonly text: string }
+  | { readonly kind: "edge_label"; readonly geometry: { readonly from: number; readonly to: number }; readonly text: string | null }
+);
 export interface CanvasExternalEdge {
   readonly from: number;
   readonly to: number;

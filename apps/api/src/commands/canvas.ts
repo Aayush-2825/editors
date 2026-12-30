@@ -18,6 +18,8 @@ import {
   canvasPublicationEdges,
   canvasPublicationItems,
   canvasPublications,
+  canvasPublicationShapes,
+  canvasShapes,
   comments,
   count,
   deliverables,
@@ -53,6 +55,7 @@ import {
 } from "@repo/shared";
 import { appendEvent, eventActorOf } from "@repo/commands";
 import { generateKeyBetween, generateNKeysBetween } from "fractional-indexing";
+import { annotationsOf } from "../lib/canvas-annotations.js";
 import { shownOutside, type Shown } from "../lib/canvas-external.js";
 import { ApiHttpError } from "../lib/errors.js";
 import { assertAllowed } from "../middleware/authz.js";
@@ -395,7 +398,7 @@ export const canvasCommands = {
     }),
 
   /** Keeps only what a client can see now, with the arrows that still have both ends. */
-  publish: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, tellClient: boolean, complete: (tx: ScopedRepository, row: PublicationRow) => Promise<void>): Promise<PublicationRow> =>
+  publish: (repo: ScopedRepository, caller: CanvasCaller, projectId: string, { tellClient, includeAnnotations }: { tellClient: boolean; includeAnnotations: boolean }, complete: (tx: ScopedRepository, row: PublicationRow) => Promise<void>): Promise<PublicationRow> =>
     repo.transaction(async (tx) => {
       if ((await lockProjectsOf(tx, { projectId })).length === 0) throw canvasGone();
       const [found] = await tx.select({ id: canvases.id }).from(canvases).where(canvasOfProject(projectId));
@@ -415,7 +418,7 @@ export const canvasCommands = {
       const cards = await boardCards(tx, canvas.id);
       // What the cards might show, held in the lock order; then asked again as it is now.
       await lockShown(tx, (await shownOutside(tx, projectId, cards)).filter((shown) => shown !== null));
-      const { items, edges } = await publishable(tx, projectId, canvas.id, cards);
+      const { items, edges, annotations } = await publishable(tx, projectId, canvas.id, cards);
       if (items.length === 0) throw nothingVisible();
 
       const id = generateId();
@@ -424,7 +427,12 @@ export const canvasCommands = {
         .values({ id, workspaceId: tx.workspaceId, projectId, canvasId: canvas.id, number: (last?.number ?? 0) + 1, publishedById: caller.audit.actorUserId })
         .returning();
       await tx.insert(canvasPublicationItems).values(items.map(({ shown, ...place }) => ({ ...shown.refs, ...place, kind: shown.kind, workspaceId: tx.workspaceId, publicationId: id })));
-      if (edges.length > 0) await tx.insert(canvasPublicationEdges).values(edges.map((edge) => ({ ...edge, workspaceId: tx.workspaceId, publicationId: id })));
+      if (edges.length > 0) await tx.insert(canvasPublicationEdges).values(edges.map(({ fromOrdinal, toOrdinal, style }) => ({ fromOrdinal, toOrdinal, style, workspaceId: tx.workspaceId, publicationId: id })));
+      // In parts, so that a full board stays within what one statement may bind.
+      const layer = includeAnnotations ? annotations.rows : [];
+      for (let from = 0; from < layer.length; from += 1000) {
+        await tx.insert(canvasPublicationShapes).values(layer.slice(from, from + 1000).map((row) => ({ ...row, workspaceId: tx.workspaceId, publicationId: id })));
+      }
       await tx.update(canvases).set({ currentPublicationId: id, rowVersion: oneMore(canvases.rowVersion), updatedAt: new Date() }).where(eq(canvases.id, canvas.id));
       await writeAuditLog(tx, { ...caller.audit, workspaceId: tx.workspaceId, action: "canvas.published", targetType: "project", targetId: projectId, metadata: { publicationId: id, number: publication!.number, items: items.length } });
       await appendEvent(tx, { type: "canvas.published", aggregate: { id: projectId, seq: publication!.number }, actor: eventActorOf(caller.audit), payload: { projectId, canvasId: canvas.id, publicationId: id, number: publication!.number, ...(tellClient ? { tellClient } : {}) } });
@@ -490,6 +498,7 @@ async function lockShown(tx: ScopedRepository, shown: readonly Shown[]): Promise
 /** What would be published now: the cards a client can see, moved so that the first is at the origin. */
 export async function publishable(repo: ScopedRepository, projectId: string, canvasId: string, board: readonly CanvasItemRow[]) {
   // A section is part of the annotation layer, not a card: it is neither shown here nor counted as hidden.
+  const sections = board.filter((item) => item.kind === "section");
   const cards = board.filter((item) => item.kind !== "section");
   const shown = await shownOutside(repo, projectId, cards);
   const kept = cards.flatMap((card, at) => (shown[at] ? [{ card, shown: shown[at] }] : []));
@@ -501,8 +510,20 @@ export async function publishable(repo: ScopedRepository, projectId: string, can
   const edges = new Map(
     drawn.flatMap((edge) => {
       const [fromOrdinal, toOrdinal] = [ordinalOf.get(edge.fromItemId), ordinalOf.get(edge.toItemId)];
-      return fromOrdinal === undefined || toOrdinal === undefined ? [] : [[`${fromOrdinal}:${toOrdinal}`, { fromOrdinal, toOrdinal, style: edge.style }] as const];
+      return fromOrdinal === undefined || toOrdinal === undefined ? [] : [[`${fromOrdinal}:${toOrdinal}`, { fromOrdinal, toOrdinal, style: edge.style, label: edge.label, tone: edge.tone }] as const];
     }),
   );
-  return { items, edges: [...edges.values()], hidden: cards.length - kept.length };
+  const shapes =
+    kept.length === 0
+      ? []
+      : await repo
+          .select()
+          .from(canvasShapes)
+          .where(and(eq(canvasShapes.canvasId, canvasId), isNull(canvasShapes.deletedAt)))
+          .orderBy(asc(canvasShapes.z), asc(textId(canvasShapes.id)));
+  const annotations =
+    kept.length === 0
+      ? { rows: [], leftOut: 0 }
+      : annotationsOf({ kept: kept.map(({ card }) => card), dropped: cards.filter((card) => !ordinalOf.has(card.id)), origin: { left, top }, sections, edges: [...edges.values()], shapes });
+  return { items, edges: [...edges.values()], hidden: cards.length - kept.length, annotations };
 }

@@ -46,6 +46,7 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { assertCanvasAllowed, boardCards, canvasCommands, canvasGone, cardChanged, publicationGone, publishable, type CanvasCaller, type CanvasEdgeRow, type CanvasItemRow } from "../commands/canvas.js";
+import { annotationWire } from "../lib/canvas-annotations.js";
 import { canvasShapeCommands, toShapeWire, type ShapeResult } from "../commands/canvas-shapes.js";
 import { createComment } from "../commands/comments.js";
 import { countedAmong, currentPublication, readPublication, shownOfPublication } from "../lib/canvas-external.js";
@@ -306,12 +307,15 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const { projectId } = request.params;
       const { repo } = await forCanvas(request, projectId, "publish_version");
       const canvas = await canvasRow(repo, projectId);
-      if (!canvas) return { items: [], edges: [], hidden: 0 };
-      const { items, edges, hidden } = await publishable(repo, projectId, canvas.id, await boardCards(repo, canvas.id));
+      if (!canvas) return { items: [], edges: [], hidden: 0, annotations: [], annotationsLeftOut: 0 };
+      const { items, edges, hidden, annotations } = await publishable(repo, projectId, canvas.id, await boardCards(repo, canvas.id));
       return {
         items: await Promise.all(items.map(async ({ shown, ...place }) => ({ ...place, kind: shown.kind, view: await shown.view(deps.storage) }))),
         edges: edges.map(({ fromOrdinal, toOrdinal, style }) => ({ from: fromOrdinal, to: toOrdinal, style })),
         hidden,
+        // Every word that would go out with the layer, as the client would read it.
+        annotations: annotationWire(annotations.rows, new Map(items.map(({ ordinal }) => [ordinal, ordinal]))),
+        annotationsLeftOut: annotations.leftOut,
       };
     });
 
@@ -320,7 +324,7 @@ export function createCanvasRoutes(deps: CanvasRoutesDeps): FastifyPluginAsyncZo
       const { repo, caller } = await forCanvas(request, projectId, "publish_version");
       const wire = ({ id, number, createdAt }: typeof canvasPublications.$inferSelect) => ({ publication: { id, number, publishedAt: createdAt } });
       return idempotently(repo, request, reply, caller.audit.actorUserId, (complete) =>
-        canvasCommands.publish(repo, caller, projectId, request.body.tellClient === true, (tx, row) => complete(tx, wire(row))).then(wire),
+        canvasCommands.publish(repo, caller, projectId, { tellClient: request.body.tellClient === true, includeAnnotations: request.body.includeAnnotations }, (tx, row) => complete(tx, wire(row))).then(wire),
       );
     });
 
