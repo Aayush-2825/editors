@@ -503,6 +503,7 @@ export interface PlatformWorkspaceBilling {
     name: string;
     slug: string;
     status: WorkspaceStatus;
+    lockSource?: "admin" | "overdue" | null;
     rowVersion: number;
     setupFeeStatus: SetupFeeStatus;
     planConfig: WorkspacePlanConfig;

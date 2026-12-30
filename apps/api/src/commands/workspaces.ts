@@ -93,7 +93,7 @@ export async function setBillingStatus(
       from: row.status,
       to: input.to,
       actor: input.actor,
-      context: { reason: input.reason },
+      context: { reason: input.reason, lockSource: row.lockSource },
     });
     const updated = await apply(tx, {
       row,

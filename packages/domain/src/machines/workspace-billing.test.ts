@@ -80,9 +80,19 @@ describe("workspace billing", () => {
         }),
       ).toThrow(expect.objectContaining({ code: "INVALID_TRANSITION", reason: "actor_not_allowed" }));
     }
-    for (const from of ["past_due", "read_only", "suspended"] as const) {
+    for (const from of ["past_due", "suspended"] as const) {
       expect(workspaceBillingMachine.allowedCommands(from, admin)).not.toContain("admin_lock");
     }
+  });
+
+  it("admin_lock takes over an overdue lock, with a reason, and not a lock that is already the admin's", () => {
+    const lock = (context: { reason?: string; lockSource: "overdue" | "admin" }, actor: Actor = admin) => () =>
+      workspaceBillingMachine.transitionTo({ from: "read_only", to: "read_only", actor, context });
+
+    expect(lock({ reason: "Chargeback", lockSource: "overdue" })()).toMatchObject({ to: "read_only", command: "admin_lock", effects: ["audit"] });
+    expect(lock({ reason: " ", lockSource: "overdue" })).toThrow(expect.objectContaining({ reason: "reason_required" }));
+    expect(lock({ reason: "Chargeback", lockSource: "admin" })).toThrow(expect.objectContaining({ reason: "admin_locked" }));
+    expect(lock({ reason: "Chargeback", lockSource: "overdue" }, SYSTEM_ACTOR)).toThrow(expect.objectContaining({ reason: "actor_not_allowed" }));
   });
 
   it("the platform console reaches read_only from active in one step only through admin_lock", () => {
