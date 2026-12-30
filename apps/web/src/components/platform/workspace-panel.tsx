@@ -92,8 +92,11 @@ const MOVES: Record<WorkspaceStatus, readonly { to: WorkspaceStatus; label: stri
 
 function Status({ workspace, command }: { workspace: Billing; command: Command }) {
   const [reason, setReason] = React.useState("");
-  // Locking an active workspace by hand is the admin's own lock, and says why (§4.4).
-  const needsReason = workspace.status === "active";
+  // An overdue lock is lifted by a payment; support's own lock over it is not.
+  const canTakeOver = workspace.status === "read_only" && workspace.lockSource !== "admin";
+  const moves = canTakeOver ? [{ to: "read_only" as const, label: "Lock by support" }, ...MOVES.read_only] : MOVES[workspace.status];
+  // Locking a workspace by hand is the admin's own lock, and says why (§4.4).
+  const needsReason = workspace.status === "active" || canTakeOver;
   return (
     <Section title="Status" divided>
       {needsReason ? (
@@ -102,7 +105,7 @@ function Status({ workspace, command }: { workspace: Billing; command: Command }
         </Field>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {MOVES[workspace.status].map(({ to, label }) => {
+        {moves.map(({ to, label }) => {
           const why = to === "read_only" && needsReason ? reason.trim() : undefined;
           return (
             <ConfirmButton

@@ -144,6 +144,22 @@ describe("a workspace", () => {
     expect(api.updateWorkspaceStatus).toHaveBeenCalledExactlyOnceWith("w1", "read_only", 4, "Chargeback");
   });
 
+  it.each([
+    ["overdue", true],
+    ["admin", false],
+  ])("offers support's own lock over a lock that is %s: %s", async (lockSource, offered) => {
+    const data = await api.getPlatformWorkspaceBilling();
+    api.getPlatformWorkspaceBilling.mockResolvedValue({ ...data, workspace: { ...data.workspace, status: "read_only", lockSource } });
+    await open();
+    expect(screen.queryByRole("button", { name: "Lock by support" }) !== null).toBe(offered);
+    if (!offered) return;
+    expect(screen.getByRole("button", { name: "Lock by support" }).getAttribute("aria-disabled")).toBe("true");
+    type(/^Reason for a lock/, "Chargeback");
+    await press("Lock by support");
+    await press("Confirm: lock by support Acme Post");
+    expect(api.updateWorkspaceStatus).toHaveBeenCalledExactlyOnceWith("w1", "read_only", 4, "Chargeback");
+  });
+
   it("sends prices in hundredths and offers the owner's invitation while nobody has joined", async () => {
     await open();
     type("Price per period", "99.90");

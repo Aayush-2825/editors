@@ -97,6 +97,7 @@ export function createPlatformBillingRoutes(deps: PlatformBillingRoutesDeps): Fa
         name: workspaces.name,
         slug: workspaces.slug,
         status: workspaces.status,
+        lockSource: workspaces.lockSource,
         rowVersion: workspaces.rowVersion,
         setupFeeStatus: workspaces.setupFeeStatus,
         planConfig: workspaces.planConfig,

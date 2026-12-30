@@ -158,7 +158,7 @@ Kanban drop into a system-only column opens the corresponding flow (e.g. *Reques
 - **ShareLink:** `active → revoked | expired`.
 - **Notification:** `unread ↔ read`, `→ archived`.
 - **PayoutRequest:** `pending → approved → paid` · `pending → rejected | cancelled`.
-- **Workspace billing:** `active → past_due → read_only → active`; `suspended` (platform admin only). `past_due` stays writable; `pilot` is not a state.
+- **Workspace billing:** `active → past_due → read_only → active`; `suspended` (platform admin only). `past_due` stays writable; `pilot` is not a state. A platform admin may also turn an overdue lock into their own (`read_only → read_only`, `admin_lock`, with a reason), so that a payment does not lift it.
 
 ---
 

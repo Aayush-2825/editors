@@ -186,7 +186,23 @@ describe("billing pane", () => {
     await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalled());
     expect(mocks.checkoutInvoice).toHaveBeenCalledTimes(1);
     expect(mocks.checkoutInvoice).toHaveBeenCalledWith("i1", "stripe", expect.any(String));
-    expect(screen.getAllByRole("button", { name: /pay/i })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^pay with/i })).toHaveLength(1);
+  });
+
+  it("gives the Pay button to an invoice that can lock the workspace before an optional one due sooner", async () => {
+    await billingWith({ providers: ["stripe"] });
+    listed(
+      invoice({ id: "storage", kind: "storage", storageGb: 3, dueAt: "2027-01-01T00:00:00.000Z" }),
+      invoice({ id: "setup", kind: "setup", dueAt: "2027-01-02T00:00:00.000Z" }),
+      invoice({ id: "plan-late", number: "INV-000003", dueAt: "2027-03-01T00:00:00.000Z" }),
+      invoice({ id: "plan-soon", number: "INV-000002", dueAt: "2027-02-01T00:00:00.000Z" }),
+    );
+    mocks.checkoutInvoice.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<BillingSettings />);
+    const pay = await screen.findByRole("button", { name: "Pay with Stripe" });
+    act(() => pay.click());
+    await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalled());
+    expect(mocks.checkoutInvoice).toHaveBeenCalledWith("plan-soon", "stripe", expect.any(String));
   });
 
   it("says when the payment page could not be opened, and keeps the button", async () => {
@@ -211,8 +227,90 @@ describe("billing pane", () => {
     const reads = mocks.listBillingInvoices.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(61_000));
     expect(mocks.listBillingInvoices.mock.calls.length).toBeGreaterThan(reads);
-    expect(screen.getByText("This can take a few minutes. You can leave this page.")).toBeDefined();
+    expect(screen.getByText("Still confirming. Check back shortly, or contact support and quote INV-000001.")).toBeDefined();
     expect(screen.queryByText(/^Paid/)).toBeNull();
+  });
+
+  it("can be tried again when a minute passes and the server has seen no payment", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.history.replaceState(null, "", "/settings/billing?returned=i1");
+    await billingWith({ providers: ["stripe"] });
+    listed(invoice());
+    mocks.checkoutInvoice.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<BillingSettings />);
+    await screen.findByText("We are confirming your payment.");
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    fireEvent.click(screen.getByRole("button", { name: "Pay with Stripe" }));
+    await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalledWith("i1", "stripe", expect.any(String)));
+  });
+
+  it("an invoice being confirmed does not stop another being paid", async () => {
+    await billingWith({ providers: ["stripe"] });
+    listed(
+      invoice({ isConfirming: true }),
+      invoice({ id: "i2", number: "INV-000002", dueAt: "2027-03-01T00:00:00.000Z" }),
+      invoice({ id: "i3", number: "INV-000003", kind: "storage", storageGb: 3 }),
+    );
+    mocks.checkoutInvoice.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<BillingSettings />);
+    // The card goes to the next one that can be paid.
+    const top = await screen.findByRole("button", { name: "Pay with Stripe" });
+    expect(top.getAttribute("aria-disabled")).not.toBe("true");
+    const stuck = screen.getByRole("button", { name: "Confirming… INV-000001" });
+    expect(stuck.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(stuck);
+    expect(mocks.checkoutInvoice).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Pay INV-000002" }).getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Pay INV-000003" }));
+    await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalledWith("i3", "stripe", expect.any(String)));
+  });
+
+  it("back from paying one invoice, still says it is being confirmed while the card offers another", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.history.replaceState(null, "", "/settings/billing?returned=i1");
+    await billingWith({ providers: ["stripe"] });
+    listed(invoice({ isConfirming: true }), invoice({ id: "i2", number: "INV-000002", dueAt: "2027-03-01T00:00:00.000Z" }));
+    mocks.checkoutInvoice.mockReturnValue(new Promise(() => {}));
+    renderWithTooltips(<BillingSettings />);
+    expect(await screen.findByText("We are confirming your payment for INV-000001.")).toBeDefined();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(screen.getByText("Still confirming. Check back shortly, or contact support and quote INV-000001.")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Pay with Stripe" }));
+    await waitFor(() => expect(mocks.checkoutInvoice).toHaveBeenCalledWith("i2", "stripe", expect.any(String)));
+  });
+
+  it("says which invoice is being confirmed when the card has moved past it", async () => {
+    await billingWith({ providers: ["stripe"] });
+    listed(invoice({ isConfirming: true }), invoice({ id: "i2", number: "INV-000002", dueAt: "2027-03-01T00:00:00.000Z" }));
+    renderWithTooltips(<BillingSettings />);
+    expect(await screen.findByText("We are confirming your payment for INV-000001. If this stays, contact support and quote INV-000001.")).toBeDefined();
+  });
+
+  it("gives every row the same fixed place for its button, filled or not, so amounts line up", async () => {
+    await billingWith({ providers: ["stripe"] });
+    listed(
+      invoice({ isConfirming: true }),
+      invoice({ id: "i2", number: "INV-000002" }),
+      invoice({ id: "i0", number: "INV-000000", status: "paid", paidAt: "2027-01-01T00:00:00.000Z" }),
+    );
+    renderWithTooltips(<BillingSettings />);
+    await screen.findByRole("button", { name: "Pay INV-000002" });
+    const slots = [...document.querySelectorAll('[data-slot="invoice-action"]')];
+    expect(slots.map((slot) => slot.textContent)).toEqual(["Confirming…", "Pay", ""]);
+    expect(slots.every((slot) => slot.classList.contains("sm:w-32") && slot.classList.contains("shrink-0"))).toBe(true);
+    // The status before it has one width too: its words differ in length.
+    const statuses = [...document.querySelectorAll('[data-slot="invoice-status"]')];
+    expect(statuses.map((status) => status.classList.contains("sm:w-24"))).toEqual([true, true, true]);
+  });
+
+  it("keeps a lone invoice being confirmed on the card, with what to quote", async () => {
+    await billingWith({ providers: ["stripe"] });
+    detail({ lastPayment: "confirming" });
+    listed(invoice({ isConfirming: true }), invoice({ id: "i0", number: "INV-000000", status: "paid", paidAt: "2027-01-01T00:00:00.000Z" }));
+    renderWithTooltips(<BillingSettings />);
+    expect(await screen.findByText("We are confirming your payment. If this stays, contact support and quote INV-000001.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Pay with Stripe" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("button", { name: /INV-000000$/ })).toBeNull();
   });
 
   it.each([
