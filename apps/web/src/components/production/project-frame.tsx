@@ -233,12 +233,15 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
                   )
                 ) : null}
                 {due ? <span>{due}</span> : null}
-                <OwnerStack
-                  owners={people}
-                  othersCount={peopleCount - people.length}
-                  onPress={mayMembers ? () => toggle("members") : undefined}
-                  pressLabel="Members"
-                />
+                {/* On a phone the people are under More, so that they take no row of their own. */}
+                <span className="max-sm:hidden">
+                  <OwnerStack
+                    owners={people}
+                    othersCount={peopleCount - people.length}
+                    onPress={mayMembers ? () => toggle("members") : undefined}
+                    pressLabel="Members"
+                  />
+                </span>
               </div>
               {actions}
             </div>
