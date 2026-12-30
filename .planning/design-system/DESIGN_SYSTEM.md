@@ -47,6 +47,12 @@ All values below are the **dark theme**. Components use semantic names only, nev
 | `--border-frame` | `#44444F` | the resting edge of a picture, a secondary button, a segmented control and a floating layer |
 | `--border-control` | `#767686` | fields, selects, checkboxes and toggles only (3:1 on all four steps) |
 | `--overlay-scrim` | `rgba(0,0,0,0.6)` | dialog backdrop |
+| `--folder-back` | `#3C3489` | the drawn folder (12.10): back face |
+| `--folder-front` | `#7F77DD` | the drawn folder: front face |
+| `--folder-clip` | `#5DCAA5` | the drawn folder: the clip that peeks out |
+| `--folder-photo` | `#F0997B` | the drawn folder: the photo that peeks out |
+| `--folder-page` | `#FAC775` | the drawn folder: the page that peeks out |
+| `--folder-ink` | `--bg-surface` | the drawn folder: the marks on what peeks out |
 
 The largest step from the page is 1.38 (canvas to raised). Canvas to panel is only 1.08, so a panel that meets the page always carries the hairline: tone alone is never the separator. Hover and selection share step 3, so what is selected also has a bar or a check (12.2).
 
@@ -209,9 +215,9 @@ Build these once in `apps/web/src/components/ui/`. Screens compose them; screens
 "My queue", dense list, thumbnail 56px wide: sections **Revisions to do** (top, urgent tint), **In progress**, **Waiting on review**. Each row: title, project, due, open-note count, one row action (`Upload version` on revisions). A small own-earnings section. No team dashboards, no heatmap.Scriptwriters share this queue layout with their next assigned task as the hero and no earnings section.
 
 ### 6.3 Projects, the Production Project and Tasks
-- **Above a project**: `/projects` lists clients; a client and a folder show folders, then Production Projects. Grid or List. Folders carry a name and a count, nothing else.
+- **Above a project**: `/projects` lists clients; a client and a folder show folders, then Production Projects. Grid or List. Folders carry a name and a count, nothing else; in Grid a folder is the drawn folder of 12.10.
 - **Production Project**: one header row with title, status, client, due date, people (opens Members), `Details`, `Share` (opens the Shares panel), one primary `New video` and `⋯` (Members, Recently deleted). **Tabs `Normal`, `Canvas`, `Storyboards`, `Scripts`**, with `Tasks n →` at the right of the row.
-- **`Normal`** is one scrolling page with a hairline and 48px of space between sections: (1) **Edited**: Grid or List; a grid card is a tonal panel with the picture to its edges, title, due, two lines of description, then a hairline and status (left) and editor (right), aligned across the grid. There is no `Upload` button: `New video` takes files (where a role may upload but not create, that primary reads `Upload`), and dropping on the section stays. (2) **Raw videos and assets**: folders as compact horizontal cards (icon, name, what it holds, owner, `⋯`), files, owners. (3) **Script**: the document itself, at reading width, without a frame. The client and project tree is a toggle in the top bar, a 240px drawer.
+- **`Normal`** is one scrolling page with a hairline and 48px of space between sections: (1) **Edited**: Grid or List; a grid card is a tonal panel with the picture to its edges, title, due, two lines of description, then a hairline and status (left) and editor (right), aligned across the grid. There is no `Upload` button: `New video` takes files (where a role may upload but not create, that primary reads `Upload`), and dropping on the section stays. (2) **Raw videos and assets**: Grid or List; in Grid, folders are large drawn folders (12.10) with the name, what it holds, the owner and `⋯` below, two to a line on a phone, then files; List is unchanged. (3) **Script**: the document itself, at reading width, without a frame. The client and project tree is a toggle in the top bar, a 240px drawer.
 - **`Canvas`**: `CANVAS-MODE-PLAN.md`.
 - The board and list of tasks are the page `/tasks`, filtered by project. Lens: Board, List. Lanes are columns divided by hairlines, not boxes; the rules for the board below apply there.
 - **Board**: lanes Editing, In Review, Revisions, Approved; Delivered is a collapsed lane. Lane min width 256, horizontal scroll beyond the viewport. Items are flat rows with a hairline, default **compact** (about 64px: 64x36 thumbnail, title on one line, one state line, assignee, due, version chip). A "Large view" toggle shows 16:9 pictures, persisted per user.
@@ -396,7 +402,7 @@ Fill `--bg-surface` on the page, or `--bg-object` for an item standing on a pane
 - Portal cards
 - Comment items
 - Canvas board objects (cards, notes), Storyboard frames and filmstrip thumbnails
-- Raw folder cards and Edited video cards on the Project Hub
+- Raw folder cards (the drawn folders of 12.10, in Grid) and Edited video cards on the Project Hub
 
 **One level deep.** A tonal panel never holds another. Inside one, things are rows with hairlines or plain text. A comment item is a panel only when it stands on a rail or the page.
 
@@ -412,5 +418,5 @@ A **floating dock**, bottom centre of the board: one row of 32px (44px touch) bu
 
 ### 12.10 The drawn folder
 
-Approved 2026-12-30. A folder in a grid is not a `lucide` icon (12.5's `MediaGlyph` keeps that for everything else) but a flat drawing of one, in the same 16:9 frame: two faces and, when the folder holds something, three cards peeking out of it, which rise on hover and focus (120ms ease-out, none under `prefers-reduced-motion`). The cards are decoration, not previews of the files. Its colours are the `--folder-*` tokens and are used by nothing else. No gradient and no shadow. In rows and menus a folder stays the 16px `lucide` icon.
+Approved by user on 2026-12-30. A folder in a grid (`/projects` and the Raw folders of a project) is not a `lucide` icon (12.5's `MediaGlyph` keeps that for everything else) but a flat drawing of one, in the same 16:9 frame: two faces and, when the folder holds something, three cards peeking out of it, which rise on hover and focus (120ms ease-out, none under `prefers-reduced-motion`). The cards are decoration, not previews of the files. Its colours are the `--folder-*` tokens and are used by nothing else. No gradient and no shadow. In rows and menus a folder stays the 16px `lucide` icon.
 
