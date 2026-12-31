@@ -97,7 +97,8 @@ const ICONS = {
     <>
       <path d={TAB_BACK} className={BACK} />
       <g className={UP}>
-        <Box x={6} y={7.5} w={12} h={8} r={1} className={PAGE} />
+        {/* Tall enough to show over the flap at rest: the lit sheet is how this one says it is current. */}
+        <Box x={6} y={5} w={12} h={10} r={1} className={PAGE} />
       </g>
       <path d={TAB_FRONT} className={cn(FRONT, TILT)} />
     </>
