@@ -8,6 +8,7 @@ import {
   eq,
   inArray,
   isNull,
+  or,
   projects,
   shareLinks,
   type ScopedRepository,
@@ -45,6 +46,7 @@ export async function loadCanvases(
       currentId: canvases.currentPublicationId,
       publicationId: canvasPublications.id,
       withdrawnAt: canvasPublications.withdrawnAt,
+      publicationClientId: canvasPublications.clientId,
       ...commentColumns,
       ...linkColumns,
     })
@@ -72,6 +74,9 @@ export async function loadCanvases(
       : await repo
           .select({ publicationId: canvasPublicationItems.publicationId, deliverableId: canvasPublicationItems.deliverableId, versionId: canvasPublicationItems.versionId })
           .from(canvasPublicationItems)
+          // A link opens nothing of a publication that was withdrawn, or made for another company.
+          .innerJoin(canvasPublications, and(eq(canvasPublications.id, canvasPublicationItems.publicationId), isNull(canvasPublications.withdrawnAt)))
+          .innerJoin(projects, and(eq(projects.id, canvasPublications.projectId), or(eq(canvasPublications.clientId, projects.clientId), and(isNull(canvasPublications.clientId), isNull(projects.clientId)))))
           .where(inArray(canvasPublicationItems.publicationId, linked));
 
   for (const row of rows) {
@@ -86,6 +91,7 @@ export async function loadCanvases(
       id: row.publicationId,
       projectId: row.projectId,
       isCurrent: row.publicationId === row.currentId && row.withdrawnAt === null,
+      clientId: row.publicationClientId,
     });
   }
   return facts;

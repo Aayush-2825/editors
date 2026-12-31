@@ -28,6 +28,7 @@ import {
   generateId,
   inArray,
   isNull,
+  projects,
   oneMore,
   or,
   projectFiles,
@@ -422,9 +423,10 @@ export const canvasCommands = {
       if (items.length === 0) throw nothingVisible();
 
       const id = generateId();
+      const [company] = await tx.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, projectId));
       const [publication] = await tx
         .insert(canvasPublications)
-        .values({ id, workspaceId: tx.workspaceId, projectId, canvasId: canvas.id, number: (last?.number ?? 0) + 1, publishedById: caller.audit.actorUserId })
+        .values({ id, workspaceId: tx.workspaceId, projectId, clientId: company!.clientId, canvasId: canvas.id, number: (last?.number ?? 0) + 1, publishedById: caller.audit.actorUserId })
         .returning();
       await tx.insert(canvasPublicationItems).values(items.map(({ shown, ...place }) => ({ ...shown.refs, ...place, kind: shown.kind, workspaceId: tx.workspaceId, publicationId: id })));
       if (edges.length > 0) await tx.insert(canvasPublicationEdges).values(edges.map(({ fromOrdinal, toOrdinal, style }) => ({ fromOrdinal, toOrdinal, style, workspaceId: tx.workspaceId, publicationId: id })));

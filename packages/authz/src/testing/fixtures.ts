@@ -220,7 +220,7 @@ export function world(): World {
     storyboardVersions: [
       { id: "bv-1", storyboardId: "b-1", publishedById: IDS.editor, reviewStatus: "in_review", isClientVisible: true, clientDownloadEnabled: false },
     ],
-    canvasPublications: [{ id: "cp-1", projectId: "p-1", isCurrent: true }],
+    canvasPublications: [{ id: "cp-1", projectId: "p-1", isCurrent: true, clientId: "c-1" }],
     channels: [{ id: "ch-1", kind: "project", projectId: "p-1", clientId: null, isArchived: false, projectArchived: false, isMember: false }],
     messages: [{ id: "msg-1", channelId: "ch-1", authorUserId: IDS.editor, deleted: false }],
     scriptVersions: [

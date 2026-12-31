@@ -1911,6 +1911,7 @@ exports[`what a review command writes for a video > request, client, shown to th
   {
     "insert into review_requests": [
       {
+        "client_id": "client-a",
         "deliverable_id": "deliverable",
         "due_at": null,
         "id": "id-1",
@@ -2086,6 +2087,7 @@ exports[`what a review command writes for a video > request, internal 1`] = `
   {
     "insert into review_requests": [
       {
+        "client_id": "client-a",
         "deliverable_id": "deliverable",
         "due_at": null,
         "id": "id-1",

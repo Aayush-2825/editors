@@ -190,6 +190,7 @@ export async function seedDatabase(label: string): Promise<TestDatabase> {
     await repo.insert(reviewRequests).values({
       id: request.id,
       projectId: "p-1",
+      clientId: "c-1",
       ...(request.versionId !== null
         ? { deliverableId: "d-1", versionId: request.versionId }
         : request.scriptVersionId

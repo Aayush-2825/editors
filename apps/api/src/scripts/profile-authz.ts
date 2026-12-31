@@ -401,6 +401,7 @@ async function addVideos(
     await repo.insert(reviewRequests).values({
       id: requestId,
       projectId,
+      clientId: (await repo.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, projectId)))[0]!.clientId,
       deliverableId: film.id,
       versionId,
       stage,

@@ -1589,6 +1589,8 @@ export const canvasPublications = pgTable(
     publishedById: text("published_by_id")
       .notNull()
       .references(() => users.id),
+    /** The company it was published for. Outside the team it is read by that company alone. */
+    clientId: text("client_id"),
     withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1597,6 +1599,11 @@ export const canvasPublications = pgTable(
     unique("canvas_publications_number_key").on(table.canvasId, table.number),
     unique("canvas_publications_ws_id_key").on(table.workspaceId, table.id),
     unique("canvas_publications_ws_canvas_id_key").on(table.workspaceId, table.canvasId, table.id),
+    foreignKey({
+      name: "canvas_publications_ws_client_fk",
+      columns: [table.workspaceId, table.clientId],
+      foreignColumns: [clients.workspaceId, clients.id],
+    }),
     foreignKey({
       name: "canvas_publications_ws_canvas_fk",
       columns: [table.workspaceId, table.projectId, table.canvasId],
@@ -3332,6 +3339,8 @@ export const reviewRequests = pgTable(
       .notNull()
       .references(() => users.id),
     message: text("message"),
+    /** The company the project was of when it was asked: who, outside the team, reads the request. */
+    clientId: text("client_id"),
     dueAt: timestamp("due_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     closedAt: timestamp("closed_at", { withTimezone: true }),
@@ -3343,6 +3352,11 @@ export const reviewRequests = pgTable(
     uuidCheck("review_requests_id_uuid_check", table.id),
     check("review_requests_message_length_check", sql`char_length(${table.message}) <= 2000`),
     unique("rr_ws_id").on(table.workspaceId, table.id),
+    foreignKey({
+      name: "rr_ws_client_fk",
+      columns: [table.workspaceId, table.clientId],
+      foreignColumns: [clients.workspaceId, clients.id],
+    }),
     // The version belongs to the deliverable, and the deliverable to the project.
     foreignKey({
       name: "rr_version_consistent",

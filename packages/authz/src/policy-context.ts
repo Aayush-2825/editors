@@ -202,6 +202,8 @@ export interface CanvasPublicationFacts {
   readonly projectId: string;
   /** The one the canvas shows now: neither replaced nor withdrawn. */
   readonly isCurrent: boolean;
+  /** The company it was published for. */
+  readonly clientId: string | null;
 }
 
 export interface ChannelFacts {

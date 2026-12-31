@@ -191,7 +191,7 @@ function clientVisibility(ctx: PolicyContext, actor: ClientActor, target: Target
     const { project } = target;
     const granted = project !== undefined && (ctx.memberProjectIds?.has(project.id) ?? false);
     if (!granted || (project.clientId !== null && project.clientId !== actor.clientId)) return deny("not_found");
-    return outsideCanvasVisibility(target);
+    return outsideCanvasVisibility(target, actor.clientId);
   }
   if (target.storyboard) {
     const { project } = target;
@@ -227,7 +227,7 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
   // A link has no company of its own: it reads the talk of the one the project is of now.
   if (target.comment && !companyReads(target.comment.clientId, target.project?.clientId ?? null)) return deny("not_found");
   if (target.canvas) {
-    return link.scopeType === "canvas" && link.canvasProjectId === target.project?.id ? outsideCanvasVisibility(target) : deny("not_found");
+    return link.scopeType === "canvas" && link.canvasProjectId === target.project?.id ? outsideCanvasVisibility(target, target.project?.clientId ?? null) : deny("not_found");
   }
   if (target.script) {
     return link.scopeType === "script" && link.scriptId === target.script.id ? outsideScriptVisibility(target) : deny("not_found");
@@ -244,9 +244,13 @@ function guestVisibility(ctx: PolicyContext, actor: GuestActor, target: Target):
   return clientContentVisibility(target);
 }
 
-/** Outside the team there is only the publication the canvas shows now, and never the live board. */
-function outsideCanvasVisibility({ canvasPublication, comment }: Target): Decision {
-  const shown = canvasPublication?.isCurrent === true && (comment === undefined || comment.audience === "client");
+/**
+ * Outside the team there is only the publication the canvas shows now, and never the live board.
+ * `company` is the reader's: a publication made for another one is not there, whatever else holds.
+ */
+function outsideCanvasVisibility({ canvasPublication, comment }: Target, company: string | null): Decision {
+  const shown =
+    canvasPublication?.isCurrent === true && canvasPublication.clientId === company && (comment === undefined || comment.audience === "client");
   return shown ? ALLOW : deny("not_found");
 }
 

@@ -487,9 +487,12 @@ export async function requestReview<Kind extends SubjectKind, Held = void, Extra
       });
 
       const requestId = generateId();
+      // The project is held, so it cannot move before this commits.
+      const [company] = await tx.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, projectId));
       await tx.insert(reviewRequests).values({
         id: requestId,
         ...subject.columns(chain),
+        clientId: company!.clientId,
         stage: body.stage,
         rule,
         isFinal,

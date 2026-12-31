@@ -20,11 +20,12 @@ const ok = async (who: Who, method: "GET" | "POST" | "PUT" | "PATCH", url: strin
 const refusal = (response: { statusCode: number; body: string }) => [response.statusCode, (JSON.parse(response.body) as { code?: string }).code];
 
 const PROJECT = "project-a";
-// A move withdraws what was published (canvas-company-move). Here the question is whose notes are
-// read, so the publication is put back on show: the company on the notes has to answer by itself.
+// A move withdraws what was published, and a publication is read by its own company alone
+// (canvas-company-move). Here the question is whose notes are read, so the publication is put on
+// show as the new company's, the old notes still on it: their company has to answer by itself.
 const move = async (clientId: string | null) => {
   await ok("owner", "PATCH", `/projects/${PROJECT}`, { clientId });
-  await handle.db.update(canvasPublications).set({ withdrawnAt: null });
+  await handle.db.update(canvasPublications).set({ withdrawnAt: null, clientId }).where(eq(canvasPublications.projectId, PROJECT));
 };
 const moveToB = async () => {
   await move("client-beta");

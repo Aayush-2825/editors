@@ -36,10 +36,20 @@ function requestBody(data: ViewData, request: RequestRow, versionId: string): Om
 }
 
 /**
+ * A request is read by the company it was asked of, and by no other the project moves to
+ * afterwards. A guest has no company of their own: theirs is the one the project is of now.
+ */
+function ofViewersCompany(ctx: PolicyContext, request: RequestRow): boolean {
+  const viewer = ctx.actor.kind === "client" ? ctx.actor.clientId : (ctx.projects.get(request.projectId)?.clientId ?? null);
+  return (request.clientId ?? null) === viewer;
+}
+
+/**
  * Only the client stage is visible outside: what an internal review is doing,
  * including changes it asked for, reads as `in_preparation`.
  */
 function clientStatus(
+  ctx: PolicyContext,
   data: ViewData,
   version: Pick<NonNullable<ReturnType<ViewData["versions"]["get"]>>, "id" | "reviewStatus">,
   delivered: boolean,
@@ -47,7 +57,7 @@ function clientStatus(
   if (version.reviewStatus === "approved") return delivered ? "delivered" : "approved";
   const atClientStage = (status: "open" | "changes_requested") =>
     [...data.requests.values()].some(
-      (r) => (r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId) === version.id && r.stage === "client" && r.status === status,
+      (r) => (r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId) === version.id && r.stage === "client" && r.status === status && ofViewersCompany(ctx, r),
     );
   if (version.reviewStatus === "in_review" && atClientStage("open")) return "awaiting_review";
   if (version.reviewStatus === "changes_requested" && atClientStage("changes_requested")) {
@@ -57,8 +67,8 @@ function clientStatus(
 }
 
 /** Internal-stage requests are invisible to clients and guests (§5.6). `id` is a version of a video or of a script. */
-function openRequestOf(data: ViewData, id: string): ClientScriptVersionView["openRequest"] {
-  const open = [...data.requests.values()].find((r) => (r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId) === id && r.status === "open" && r.stage === "client");
+function openRequestOf(ctx: PolicyContext, data: ViewData, id: string): ClientScriptVersionView["openRequest"] {
+  const open = [...data.requests.values()].find((r) => (r.versionId ?? r.scriptVersionId ?? r.storyboardVersionId) === id && r.status === "open" && r.stage === "client" && ofViewersCompany(ctx, r));
   return open ? requestBody(data, open, id) : null;
 }
 
@@ -101,7 +111,7 @@ function externalViews(audience: "client" | "guest") {
       const current = shown
         .filter((v) => v.processingStatus === "ready")
         .sort((a, b) => b.versionNumber - a.versionNumber)[0];
-      const status = current ? clientStatus(data, current, row.deliveredAt !== null) : null;
+      const status = current ? clientStatus(ctx, data, current, row.deliveredAt !== null) : null;
       return {
         id: row.id,
         projectId: row.projectId,
@@ -131,7 +141,7 @@ function externalViews(audience: "client" | "guest") {
         deliverableId: row.deliverableId,
         versionNumber: row.versionNumber,
         processingStatus: row.processingStatus,
-        reviewStatus: clientStatus(data, row, ctx.deliverables.get(row.deliverableId)!.delivered),
+        reviewStatus: clientStatus(ctx, data, row, ctx.deliverables.get(row.deliverableId)!.delivered),
         durationFrames: row.durationFrames,
         fpsNum: row.fpsNum,
         fpsDen: row.fpsDen,
@@ -139,7 +149,7 @@ function externalViews(audience: "client" | "guest") {
         height: row.height,
         createdAt: row.createdAt.toISOString(),
         posterUrl: posterUrls?.get(id) ?? null,
-        openRequest: openRequestOf(data, id),
+        openRequest: openRequestOf(ctx, data, id),
         _perm: perm(ctx, "version", id, row.rowVersion),
       };
     },
@@ -166,9 +176,9 @@ function externalViews(audience: "client" | "guest") {
         title: row.title,
         projectId: row.projectId,
         versionNumber: row.versionNumber,
-        reviewStatus: clientStatus(data, row, false),
+        reviewStatus: clientStatus(ctx, data, row, false),
         publishedAt: row.createdAt.toISOString(),
-        openRequest: openRequestOf(data, id),
+        openRequest: openRequestOf(ctx, data, id),
         _perm: perm(ctx, "script_version", id, row.rowVersion),
       };
     },
@@ -204,10 +214,10 @@ function externalViews(audience: "client" | "guest") {
         aspectRatio: row.aspectRatio,
         projectId: row.projectId,
         versionNumber: row.versionNumber,
-        reviewStatus: clientStatus(data, row, false),
+        reviewStatus: clientStatus(ctx, data, row, false),
         downloadEnabled: row.clientDownloadEnabled,
         publishedAt: row.createdAt.toISOString(),
-        openRequest: openRequestOf(data, id),
+        openRequest: openRequestOf(ctx, data, id),
         _perm: perm(ctx, "storyboard_version", id, row.rowVersion),
       };
     },
@@ -250,7 +260,7 @@ function externalViews(audience: "client" | "guest") {
     reviewRequest(ctx: PolicyContext, data: ViewData, id: string): ClientReviewRequestView | null {
       const row = visible(ctx, audience, "review_request", id, data.requests.get(id));
       // A video's request; a script's gets a view of its own (W5, W6).
-      if (!row?.versionId || row.stage !== "client") return null;
+      if (!row?.versionId || row.stage !== "client" || !ofViewersCompany(ctx, row)) return null;
       return { ...requestBody(data, row, row.versionId), _perm: perm(ctx, "review_request", id, row.rowVersion) };
     },
   };

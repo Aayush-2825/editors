@@ -19,6 +19,7 @@ import {
   guestSessions,
   reviewDecisions,
   reviewRequestReviewers,
+  projects,
   reviewRequests,
   shareLinks,
   versions,
@@ -107,10 +108,12 @@ async function closedRequest(
     actor: SYSTEM_ACTOR,
   });
 
+  const [company] = await tx.select({ clientId: projects.clientId }).from(projects).where(eq(projects.id, input.projectId));
   await tx.insert(reviewRequests).values({
     id: requestId,
     workspaceId,
     projectId: input.projectId,
+    clientId: company!.clientId,
     deliverableId: input.deliverableId,
     versionId: request.versionId,
     stage: request.stage,
