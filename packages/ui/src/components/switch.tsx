@@ -12,7 +12,7 @@ export function Switch({
     <SwitchPrimitive.Root
       data-slot="switch"
       className={cn(
-        "peer relative after:absolute after:-inset-1 pointer-coarse:after:-inset-3.5 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input inline-flex h-[1.15rem] w-8 shrink-0 items-center rounded-full border border-transparent shadow-xs transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
+        "peer relative after:absolute after:-inset-1 pointer-coarse:after:-inset-3.5 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-transparent px-px shadow-xs transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
         className,
       )}
       {...props}
@@ -20,7 +20,7 @@ export function Switch({
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
         className={cn(
-          "bg-background pointer-events-none block size-4 rounded-full ring-0 transition-transform duration-150 ease-[var(--ease-studio-out)] data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0",
+          "bg-background pointer-events-none block size-4 rounded-full ring-0 transition-transform duration-150 ease-[var(--ease-studio-out)] data-[state=checked]:translate-x-4 data-[state=unchecked]:translate-x-0",
         )}
       />
     </SwitchPrimitive.Root>
