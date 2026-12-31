@@ -20,13 +20,15 @@ export interface TooltipProps {
   side?: "top" | "right" | "bottom" | "left";
   /** Extra classes on the bubble, for example `xl:hidden` where the label is already visible. */
   contentClassName?: string;
+  /** The bubble closes as soon as the pointer leaves the trigger, not after a way to the bubble. */
+  disableHoverableContent?: boolean;
   children: React.ReactElement;
 }
 
 /** Needs the one TooltipProvider that the app, portal, platform and guest shells mount. */
-export function Tooltip({ content, shortcut, side = "top", contentClassName, children }: TooltipProps) {
+export function Tooltip({ content, shortcut, side = "top", contentClassName, disableHoverableContent, children }: TooltipProps) {
   return (
-    <TooltipPrimitive.Root>
+    <TooltipPrimitive.Root disableHoverableContent={disableHoverableContent}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content

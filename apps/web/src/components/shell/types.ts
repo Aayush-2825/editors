@@ -9,7 +9,6 @@ export interface ShellNavItem {
   icon: NavIconName;
   active: boolean;
   section: "primary" | "utility";
-  shortcut?: string;
   /** Unread count; shown capped at 99+. */
   badge?: number;
   tab?: boolean;

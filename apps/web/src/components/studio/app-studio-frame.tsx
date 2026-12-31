@@ -178,7 +178,6 @@ export function AppStudioFrame({
           icon: entry.icon,
           active: isNavActive(entry, pathname),
           section: entry.section,
-          shortcut: entry.shortcut,
           tab: entry.tab,
           badge: entry.badge === "inbox" ? unreadCount : undefined,
         }));

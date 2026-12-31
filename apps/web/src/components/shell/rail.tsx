@@ -34,9 +34,18 @@ function Label({ pinned, children }: { pinned: boolean; children: string }) {
   return pinned ? <span className="hidden min-w-0 truncate xl:inline">{children}</span> : null;
 }
 
-function RailLink({ item, pinned }: { item: ShellNavItem; pinned: boolean }) {
+/**
+ * `first` is the entry level with the page's heading: a bubble beside it would lie over the
+ * heading, so its own opens below, and lets the pointer through to the entry it covers.
+ */
+function RailLink({ item, pinned, first }: { item: ShellNavItem; pinned: boolean; first: boolean }) {
   return (
-    <Tooltip content={item.label} shortcut={item.shortcut} side="right" contentClassName={tipClass(pinned)}>
+    <Tooltip
+      content={item.label}
+      side={first ? "bottom" : "right"}
+      disableHoverableContent={first}
+      contentClassName={cn(first && "pointer-events-none", tipClass(pinned))}
+    >
       <Link
         href={item.href}
         aria-label={navLabel(item)}
@@ -64,9 +73,9 @@ export function Rail({ items, newEntries, pinned, onPinnedChange, brand }: RailP
   const group = (section: ShellNavItem["section"]) =>
     items
       .filter((item) => item.section === section)
-      .map((item) => (
+      .map((item, index) => (
         <li key={item.id}>
-          <RailLink item={item} pinned={pinned} />
+          <RailLink item={item} pinned={pinned} first={section === "primary" && index === 0} />
         </li>
       ));
 
