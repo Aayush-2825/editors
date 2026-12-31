@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import TeamRoute from "@/app/team/page";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
+import { chooseValue, openList } from "./choose";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -187,17 +188,21 @@ describe("the workload tab", () => {
   it("filters by role, project and client, sorts, and exports exactly that", async () => {
     open("?tab=workload&alert=inactive");
     await screen.findByText("Priya");
-    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "scriptwriter" } });
+    chooseValue(screen.getByLabelText("Role"), "scriptwriter");
+    openList(screen.getByLabelText("Project"));
     await screen.findByRole("option", { name: "Brand film" });
-    fireEvent.change(screen.getByLabelText("Project"), { target: { value: "p1" } });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    chooseValue(screen.getByLabelText("Project"), "p1");
+    openList(screen.getByLabelText("Client"));
     await screen.findByRole("option", { name: "Acme" });
-    fireEvent.change(screen.getByLabelText("Client"), { target: { value: "acme" } });
-    fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "workload" } });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    chooseValue(screen.getByLabelText("Client"), "acme");
+    chooseValue(screen.getByLabelText("Sort by"), "workload");
     const filters = { role: "scriptwriter", projectId: "p1", clientId: "acme", alert: "inactive", sort: "workload", direction: "desc" };
     await waitFor(() => expect(lastAsked()).toEqual(filters));
     expect(csv().pathname).toBe("/api/v1/workspace/team-dashboard/export.csv");
     expect(Object.fromEntries(csv().searchParams)).toEqual(filters);
-    fireEvent.change(screen.getByLabelText("Order"), { target: { value: "asc" } });
+    chooseValue(screen.getByLabelText("Order"), "asc");
     await waitFor(() => expect(lastAsked()).toEqual({ ...filters, direction: "asc" }));
   });
 
