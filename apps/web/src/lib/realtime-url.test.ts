@@ -86,15 +86,18 @@ describe("getRealtimeWsOrigin", () => {
 /** In production the page's own host must hand both live connections to the realtime service. */
 describe("Caddyfile", () => {
   const caddyfile = readFileSync(path.resolve(import.meta.dirname, "../../../../Caddyfile"), "utf8");
-  // The two workspace sites are comments until one is chosen, so they count as well.
-  const sites = caddyfile
+  // The on-demand workspace site, imported when `CADDY_TENANT_TLS=on-demand`.
+  const onDemand = readFileSync(path.resolve(import.meta.dirname, "../../../../docker/caddy/on-demand.sites.caddy"), "utf8");
+  // The wildcard workspace site is a comment until it is chosen, so it counts as well.
+  const written = caddyfile
     .replace(/^#[ \t]*/gm, "")
     .split(/^(?=\S*\{\$[A-Z_]+:)/m)
     .slice(1)
     .filter((site) => site.includes("reverse_proxy web:3000"));
+  const sites = [...written, onDemand.slice(onDemand.indexOf("https://"))];
 
   it("has the app site and both workspace sites", () => {
-    expect(sites.map((site) => site.split(":")[0])).toEqual(["{$APP_DOMAIN", "*.{$ROOT_DOMAIN", "*.{$ROOT_DOMAIN"]);
+    expect(sites.map((site) => site.split(":")[0])).toEqual(["{$APP_DOMAIN", "*.{$ROOT_DOMAIN", "https"]);
   });
 
   it.each(["/socket.io*", "/yjs*"])("sends %s to the realtime service on every site that serves pages", (route) => {
