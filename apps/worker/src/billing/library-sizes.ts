@@ -1,6 +1,7 @@
 /**
  * The one-off correction of library sizes written before the server measured
  * them (BILLING-AUTOMATION-PLAN §2.3). Dry unless told to write; safe to run again.
+ * Everything is measured first, so what `beforeWrite` is given is what gets written.
  */
 import { createRepository, eq, workspaceResources, workspaces, type Database } from "@repo/db";
 import { listWorkspaceIds } from "@repo/db/lookups";
@@ -18,7 +19,19 @@ export interface LibrarySizeReport {
   readonly changed: { readonly id: string; readonly title: string; readonly fromBytes: number; readonly toBytes: number }[];
 }
 
-export async function backfillLibrarySizes(db: Database, storage: StorageClient, { apply }: { apply: boolean }) {
+export interface LibrarySizePlan {
+  readonly workspaces: readonly LibrarySizeReport[];
+  /** Workspaces that could not be measured, and why. */
+  readonly failed: readonly string[];
+}
+
+const reason = (workspaceId: string, error: unknown) => `${workspaceId}: ${error instanceof Error ? error.message : String(error)}`;
+
+export async function backfillLibrarySizes(
+  db: Database,
+  storage: StorageClient,
+  { apply, beforeWrite }: { apply: boolean; beforeWrite?: (plan: LibrarySizePlan) => void | Promise<void> },
+) {
   const repository = createRepository(db);
   const reports: LibrarySizeReport[] = [];
   const failed: string[] = [];
@@ -38,15 +51,22 @@ export async function backfillLibrarySizes(db: Database, storage: StorageClient,
       const levelAt = (bytes: number) => computeStorageQuotaState({ ...workspace!.planConfig, billedBytes: bytes }).level;
       const [before, after] = [levelAt(billedBytes), levelAt(afterBytes)];
       reports.push({ workspaceId, beforeBytes: billedBytes, afterBytes, levels: before === after ? null : { before, after }, changed });
-      if (apply) {
-        await repo.transaction(async (tx) => {
-          for (const row of changed) await tx.update(workspaceResources).set({ sizeBytes: row.toBytes }).where(eq(workspaceResources.id, row.id));
-        });
-      }
     } catch (error) {
       // Storage did not answer, say: this workspace is left as it was.
-      failed.push(`${workspaceId}: ${error instanceof Error ? error.message : String(error)}`);
+      failed.push(reason(workspaceId, error));
     }
   }
-  return { applied: apply, workspaces: reports, failed };
+  await beforeWrite?.({ workspaces: reports, failed: [...failed] });
+  const unwritten: string[] = [];
+  for (const { workspaceId, changed } of apply ? reports : []) {
+    try {
+      await repository.systemScope(workspaceId, "library size backfill").transaction(async (tx) => {
+        for (const row of changed) await tx.update(workspaceResources).set({ sizeBytes: row.toBytes }).where(eq(workspaceResources.id, row.id));
+      });
+    } catch (error) {
+      unwritten.push(workspaceId);
+      failed.push(reason(workspaceId, error));
+    }
+  }
+  return { applied: apply, workspaces: reports, failed, unwritten };
 }

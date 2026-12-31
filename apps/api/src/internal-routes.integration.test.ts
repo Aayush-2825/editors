@@ -104,7 +104,7 @@ describe("the proxy in front", () => {
 }`;
 
   it.each([
-    ["Caddyfile", 5],
+    ["Caddyfile", 4],
     [".planning/DEMO-RUNBOOK.md", 3],
   ])("%s: every site of ours turns /internal away before it passes anything on", (path, count) => {
     const text = read(path);
@@ -116,5 +116,38 @@ describe("the proxy in front", () => {
       // `handle` runs before `respond`, so one that catches everything would let it through.
       expect(body, address).not.toMatch(/^\thandle \{/m);
     }
+  });
+
+  const ON_DEMAND = "docker/caddy/on-demand.sites.caddy";
+  const directives = (path: string) => read(path).split("\n").filter((line) => line.trim() && !line.trim().startsWith("#"));
+
+  it("the on-demand site turns /internal away too", () => {
+    const text = read(ON_DEMAND);
+    expect(text).toMatch(/^https:\/\/ \{$/m);
+    expect(text).toMatch(/^\timport no_internal$/m);
+    expect(text).not.toMatch(/^\thandle \{/m);
+  });
+
+  it("sends payment webhooks straight to the API wherever the web app is served", () => {
+    const caddyfile = read("Caddyfile");
+    expect(caddyfile).toContain("(billing_webhooks) {\n\thandle /api/v1/webhooks/* {\n\t\treverse_proxy api:4000\n\t}\n}");
+    const serveTheWeb = [...sitesOf(caddyfile), { address: ON_DEMAND, body: read(ON_DEMAND) }].filter((site) => site.body.includes("web:3000"));
+    expect(serveTheWeb).toHaveLength(3);
+    for (const { address, body } of serveTheWeb) expect(body, address).toContain("import billing_webhooks\n");
+  });
+
+  it("issues certificates on demand only when told to, and then only after asking", () => {
+    const caddyfile = read("Caddyfile");
+    for (const part of ["global", "sites"]) {
+      expect(caddyfile).toContain(`import docker/caddy/{$CADDY_TENANT_TLS:off}.${part}.caddy`);
+      expect(directives(`docker/caddy/off.${part}.caddy`)).toEqual([]);
+    }
+    expect(directives("docker/caddy/on-demand.global.caddy")).toEqual([
+      "on_demand_tls {",
+      "\task {$CADDY_TLS_ASK_URL:http://api:4000/internal/tls-ask}",
+      "}",
+    ]);
+    expect(read(ON_DEMAND)).toMatch(/^\ttls \{\n\t\ton_demand\n\t\}$/m);
+    expect(read("docker-compose.prod.yml")).toContain("- ./docker/caddy:/etc/caddy/docker/caddy:ro");
   });
 });

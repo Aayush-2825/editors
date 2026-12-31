@@ -1,0 +1,1 @@
+# CADDY_TENANT_TLS=off (the default): main domain only. Nothing is added to the global options.

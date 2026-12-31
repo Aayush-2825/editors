@@ -51,7 +51,7 @@ So:
 
 - **A real domain is required.** `starship.localhost` resolves only on the machine itself, and session cookies are `Secure` in production, so HTTPS is required too.
 - **A wildcard DNS record (`*`) is convenient, not required.** One record for each hostname works as well.
-- **A wildcard certificate is not required.** Caddy gets an ordinary certificate for each hostname that its config names. For many workspaces, use "Option B" (on-demand certificates) in the comments of the `Caddyfile`.
+- **A wildcard certificate is not required.** Caddy gets an ordinary certificate for each hostname that its config names. For many workspaces, use "Option B" (on-demand certificates, `CADDY_TENANT_TLS=on-demand`), which is blocked on P7-A1s: see [section 11](#11-real-domain-dry-run).
 - **Use the domain itself as `ROOT_DOMAIN`** if you may use the fallback. Cloudflare's free certificate covers `example.com` and one level below it, not `starship.demo.example.com` [S1].
 
 ## 3. Hosting options compared
@@ -486,6 +486,28 @@ Do this when the demo ends. An idle demo still costs money and still has open ac
 - Whether R2 asks for a payment card before the free allowance can be used. Cloudflare's page only says that R2 must be purchased before a token can be made [S26].
 - Hetzner's real availability. Its page drew no prices in the browser either, so the "not available" marks may be a fault of the page.
 - Provider prices for your country, and tax.
+
+## 11. Real-domain dry run
+
+A rehearsal of the production Caddy setup on your own domain, before real users. It uses the repository's `Caddyfile` as it is, **not** `Caddyfile.demo`. **Nobody has run it yet.** Use a server and a database that hold nothing you care about. The order of the deploy itself is in the [checklist](DEPLOY-CHECKLIST.md#deploy-order).
+
+### Main domain only (works today)
+
+1. DNS only (grey cloud) `A` records for `app`, `api` and `ws`. In `.env.production` set `APP_DOMAIN`, `API_DOMAIN`, `REALTIME_DOMAIN` and `ROOT_DOMAIN`; leave `CADDY_TENANT_TLS` out.
+2. To spare Let's Encrypt's limits while DNS may still be wrong, add `acme_ca https://acme-staging-v02.api.letsencrypt.org/directory` to the global block on the server only (not committed). Browsers do not trust these certificates: use `curl -k`. Remove the line and recreate Caddy when everything else passes.
+3. Run `scripts/validate-caddy.sh`, then follow the checklist's deploy order and its smoke list.
+4. Check that no other name is served: `curl -sS https://starship.<root domain>` (with an `A` record for it) fails in the TLS handshake.
+
+### On demand, for workspace and custom domains: BLOCKED-ON P7-A1s
+
+Do not start this before the API serves `GET /internal/tls-ask?domain=` and `workspace_domains` exists. Until then Caddy is told no for every name, so nothing gets a certificate.
+
+1. Set `CADDY_TENANT_TLS=on-demand` in `.env.production`. `CADDY_TLS_ASK_URL` is needed only if the address differs from `http://api:4000/internal/tls-ask`.
+2. `dc stop caddy` (the one-off check needs its fixed address), validate on the server (checklist step 6), then `dc up -d caddy`.
+3. Ask the API from inside the network first: `dc exec caddy wget -S -O- 'http://api:4000/internal/tls-ask?domain=<name>'` answers `200` for an active workspace's name and a non-2xx for a made-up one.
+4. A workspace's name opens with a valid certificate; a made-up name fails in the handshake (`dc logs caddy` shows the refusal).
+5. A custom domain: add its DNS records, verify it in the app, then open it. An unverified one must fail in the handshake.
+6. To turn it off, remove `CADDY_TENANT_TLS` and run `dc up -d caddy`. Certificates already issued stay in the `caddy_data` volume and are no longer served.
 
 ## Sources
 
