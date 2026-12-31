@@ -2,7 +2,7 @@
  * Who reads what once a project with an open client request and a published canvas has moved
  * from company A to company B: every kind of reader, against the request and the publication.
  */
-import { canvasPublications, clientProjectAccess, clients, eq, generateId, shareLinks, users, versions, workspaceMembers } from "@repo/db/testing";
+import { canvasPublications, canvases, clientProjectAccess, clients, eq, generateId, shareLinks, users, versions, workspaceMembers } from "@repo/db/testing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { app, handle, inviteUser, PASSWORD } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
@@ -34,6 +34,19 @@ beforeAll(async () => {
   };
   const live = await guest();
   const revoked = await guest();
+  // A guest reads a publication through a link to the canvas, and there alone.
+  const [canvas] = await handle.db.select().from(canvases).where(eq(canvases.projectId, "project-a"));
+  const board = async () => {
+    const link = await makeLink({ scopeType: "canvas", deliverableId: null, projectId: null, canvasId: canvas!.id });
+    const browser = new Browser();
+    expect((await browser.enter(link.token, { name: "Bo", email: "bo@two.test" })).statusCode).toBe(200);
+    // The control: before the move the link shows the publication.
+    expect((await browser.view(link.token)).json().canvas).not.toBeNull();
+    return { link, browser };
+  };
+  const liveBoard = await board();
+  const revokedBoard = await board();
+  await handle.db.update(shareLinks).set({ revokedAt: new Date() }).where(eq(shareLinks.id, revokedBoard.link.id));
   await handle.db.update(shareLinks).set({ revokedAt: new Date() }).where(eq(shareLinks.id, revoked.link.id));
 
   const admin = await inviteUser({ email: "platform@starship.test", name: "platform", headers: HEADERS });
@@ -49,9 +62,14 @@ beforeAll(async () => {
     request: () => app.inject({ method: "GET", url: `/api/v1${version}`, headers }),
     publication: () => app.inject({ method: "GET", url: `/api/v1${notes}`, headers }),
   });
-  const visitor = ({ link, browser }: Awaited<ReturnType<typeof guest>>) => ({
-    request: () => browser.view(link.token),
-    publication: () => browser.send("GET", `/api/v1/share/${link.token}/canvas-publications/${publication!.id}/comments`),
+  /** A view with no publication in it reads as "not found". */
+  const shown = async ({ link, browser }: Awaited<ReturnType<typeof board>>) => {
+    const answer = await browser.view(link.token);
+    return { statusCode: answer.statusCode === 200 && !answer.json().canvas ? 404 : answer.statusCode, body: answer.body };
+  };
+  const visitor = (video: Awaited<ReturnType<typeof guest>>, onBoard: Awaited<ReturnType<typeof board>>) => ({
+    request: () => video.browser.view(video.link.token),
+    publication: () => shown(onBoard),
   });
   Object.assign(readers, {
     owner: member("owner"),
@@ -60,8 +78,8 @@ beforeAll(async () => {
     writer: member("writer"),
     "client of A": member("client"),
     "client of B": member("client2"),
-    "guest, live link": visitor(live),
-    "guest, revoked link": visitor(revoked),
+    "guest, live link": visitor(live, liveBoard),
+    "guest, revoked link": visitor(revoked, revokedBoard),
     "platform admin": stranger({ ...HEADERS, cookie }),
     "signed out": stranger(HEADERS),
   });
