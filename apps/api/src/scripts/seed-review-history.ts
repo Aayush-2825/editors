@@ -16,6 +16,7 @@ import {
   eq,
   generateId,
   guestIdentities,
+  guestSessions,
   reviewDecisions,
   reviewRequestReviewers,
   reviewRequests,
@@ -40,6 +41,7 @@ import type {
   ReviewStageValue,
 } from "@repo/shared";
 import { createComment } from "../commands/comments.js";
+import { guestIdentityFor } from "../commands/guests.js";
 import { SEED_REVIEW, type SeedUserKey } from "./seed-data.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -249,12 +251,25 @@ export async function seedReviewHistory(repo: ScopedRepository, input: SeedRevie
       createdById: userIds.pm,
       createdAt: after(v2.uploadedAt, 5),
     });
+    // A guest's note is written from a session: one that ends with the seed.
+    const identity = await guestIdentityFor(tx, workspaceId, { shareLinkId, ...SEED_REVIEW.guest });
+    const sessionId = generateId();
+    await tx.insert(guestSessions).values({
+      id: sessionId,
+      workspaceId,
+      shareLinkId,
+      guestIdentityId: identity.id,
+      displayName: SEED_REVIEW.guest.name,
+      tokenHash: createHash("sha256").update(randomBytes(24)).digest("hex"),
+      expiresAt: new Date(Date.now() + HOUR_MS),
+    });
     await say(
       v2.id,
-      { kind: "guest", shareLinkId, ...SEED_REVIEW.guest },
+      { kind: "guest", shareLinkId, sessionId, ...SEED_REVIEW.guest },
       SEED_REVIEW.comments.guest,
       after(v2.uploadedAt, 6),
     );
+    await tx.update(guestSessions).set({ revokedAt: new Date() }).where(eq(guestSessions.id, sessionId));
     await tx
       .update(guestIdentities)
       .set({

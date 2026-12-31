@@ -7,6 +7,7 @@
  * Lock order (MASTER §5): workspaces → projects → scripts → storyboards → deliverables →
  * review_requests → storyboard_versions → storyboard_frames → tasks.
  */
+import { lockGuestSession } from "./guests.js";
 import { authorize, loadPolicyContext, type Actor, type PolicyContext, type ResourceAction, type ResourceRef } from "@repo/authz";
 import {
   and,
@@ -514,9 +515,9 @@ export const storyboardCommands = {
       const { actorUserId } = caller.audit;
       const { guest } = caller;
       if (guest) {
-        // Before the board, as the lock order has it: the row below points at both.
-        await tx.select({ id: shareLinks.id }).from(shareLinks).where(eq(shareLinks.id, guest.shareLinkId)).for("key share");
-        await tx.select({ id: guestSessions.id }).from(guestSessions).where(eq(guestSessions.id, guest.sessionId)).for("key share");
+        // Before the board, as the lock order has it: the row below points at both. The route let
+        // the guest in before this, so the link is read again here.
+        await lockGuestSession(tx, guest, "share");
       }
       // One at a time per board, so two requests cannot both take the last place.
       await tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.id, storyboardId)).for("no key update");

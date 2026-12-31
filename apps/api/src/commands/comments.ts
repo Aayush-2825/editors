@@ -42,13 +42,14 @@ import {
   workspaceMembers,
   type ScopedRepository,
 } from "@repo/db";
-import { companyReads, type MentionAuthor, type MentionSubject } from "@repo/authz";
+import { companyReads, deny, linkPermits, type MentionAuthor, type MentionSubject } from "@repo/authz";
 import { appendEvent } from "@repo/commands";
 import type { CommentAudience, DrawingShape } from "@repo/shared";
 import { ApiHttpError } from "../lib/errors.js";
+import { AuthzDeniedError } from "../middleware/authz.js";
 import { canvasGone, cardGone, publicationGone } from "./canvas.js";
 import type { CanvasPinInput } from "@repo/shared";
-import { guestIdentityFor } from "./guests.js";
+import { lockGuestSession } from "./guests.js";
 import { mentionable, mentionDoc, mentionsForAudience } from "./mentions.js";
 import { versionGone as videoGone } from "./deliverables.js";
 import { scriptArchived, versionGone } from "./scripts.js";
@@ -58,7 +59,7 @@ import type { AuditSource } from "./support.js";
 export type CommentAuthor =
   | { kind: "staff"; userId: string; mayChooseAudience: boolean }
   | { kind: "client"; userId: string }
-  | { kind: "guest"; shareLinkId: string; email: string; name: string };
+  | { kind: "guest"; shareLinkId: string; sessionId: string; email: string; name: string };
 
 interface CommentText {
   readonly body: string;
@@ -296,10 +297,13 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
   const place = placeOf(input);
 
   return repo.transaction(async (tx) => {
-    // Locks (MASTER §5): guest identity → script, version or task → the parent, whose audience a manager may be changing.
-    const guest = author.kind === "guest" ? await guestIdentityFor(tx, tx.workspaceId, author) : null;
+    // Locks (MASTER §5): project → share link → guest session → script, version or task → the
+    // parent, whose audience a manager may be changing.
     let inherited: CommentAudience | undefined;
     const company = isPublished(subject) ? await holdCompany(tx, subject) : null;
+    // The route let the guest in before this: the link may be revoked or closed to notes by now.
+    const guest = author.kind === "guest" ? await lockGuestSession(tx, author, "share") : null;
+    if (guest && !linkPermits(guest.link, "comment")) throw new AuthzDeniedError(deny("link_permission"));
     // Whose notes this author reads and writes among: a client's their company's, a guest's the project's.
     let reader = company;
     if (author.kind === "client") {
@@ -388,7 +392,7 @@ export async function createComment(repo: ScopedRepository, input: CreateComment
         aboutCommentId: about ?? null,
         parentId: input.parentId ?? null,
         authorUserId,
-        guestIdentityId: guest?.id ?? null,
+        guestIdentityId: guest?.identity.id ?? null,
         guestName: author.kind === "guest" ? author.name : null,
         frame: note ? note.frame : place.frame,
         body: people.length > 0 ? mentionDoc(input.body, people) : toRichText(input.body),

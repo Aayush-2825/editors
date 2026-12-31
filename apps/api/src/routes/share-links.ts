@@ -930,7 +930,7 @@ export function createShareLinkRoutes(
 
         const { comment } = await createComment(repo, {
           subject: { kind: "version", id: version.id, durationFrames: version.durationFrames },
-          author: { kind: "guest", shareLinkId: link.id, email: guest.email, name: guest.name },
+          author: { kind: "guest", shareLinkId: link.id, sessionId: guest.sessionId, email: guest.email, name: guest.name },
           body: request.body.body,
           frame: request.body.frame,
           parentId: request.body.parentId,
@@ -963,7 +963,7 @@ export function createShareLinkRoutes(
         assertBlock(content, blockId);
         const { comment } = await createComment(repo, {
           subject: { ...ref, scriptId: policy.scriptVersions.get(ref.id)!.scriptId, blockId },
-          author: { kind: "guest", shareLinkId: link.id, email: guest.email, name: guest.name },
+          author: { kind: "guest", shareLinkId: link.id, sessionId: guest.sessionId, email: guest.email, name: guest.name },
           body,
           parentId,
         });
@@ -985,7 +985,7 @@ export function createShareLinkRoutes(
         const { body, parentId, frameId = null } = request.body;
         const { comment } = await createComment(repo, {
           subject: { ...ref, storyboardId: policy.storyboardVersions.get(ref.id)!.storyboardId, frameId },
-          author: { kind: "guest", shareLinkId: link.id, email: guest.email, name: guest.name },
+          author: { kind: "guest", shareLinkId: link.id, sessionId: guest.sessionId, email: guest.email, name: guest.name },
           body,
           parentId,
         });
@@ -1021,7 +1021,7 @@ export function createShareLinkRoutes(
           { audit: { actorUserId: null, ipAddress: getClientIp(request), userAgent: getUserAgent(request) }, guest: { shareLinkId: link.id, sessionId } },
           { storyboardId, versionId, layout: request.body.layout, audience: "client" },
         );
-        return reply.status(202).send({ export: await storyboardExportWire(made, deps.storage) });
+        return reply.status(202).send({ export: await storyboardExportWire(made, deps.storage, originalTtl(await shareAuthz(request, link, repo).then((a) => a.actor))) });
       },
     );
 
@@ -1044,7 +1044,9 @@ export function createShareLinkRoutes(
           );
         if (!row) throw new ApiHttpError(404, "EXPORT_NOT_FOUND", "Export not found.");
         await downloadableBoard(request, link, repo, row.storyboardVersionId);
-        return { export: await storyboardExportWire(row, deps.storage) };
+        // Outside the team an address is short-lived, as every download of theirs is (§5.8).
+        const { actor } = await shareAuthz(request, link, repo);
+        return { export: await storyboardExportWire(row, deps.storage, originalTtl(actor)) };
       },
     );
 
