@@ -84,7 +84,7 @@ export function NodesPage({ place }: { place: HierarchyPlace }) {
   );
 
   return (
-    <div className="flex flex-col gap-6 pt-4">
+    <div className="flex flex-col gap-6">
       <PageHeader
         flat
         title={path.at(-1)!.name}

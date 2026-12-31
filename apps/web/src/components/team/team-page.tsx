@@ -71,7 +71,7 @@ function Team({ workspace }: { workspace: WorkspaceCurrentResponse }) {
 
   return (
     <div className="flex min-w-0 gap-6">
-      <div className="flex min-w-0 flex-1 flex-col gap-6 pt-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-6">
         <PageHeader
           flat
           title="Team"

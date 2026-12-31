@@ -70,7 +70,7 @@ export function ClientsPage() {
   if (hasTree === undefined) return <SkeletonRows className="pt-4" />;
   if (!hasTree) {
     return (
-      <div className="flex flex-col gap-6 pt-4">
+      <div className="flex flex-col gap-6">
         <PageHeader flat title="My projects" />
         <MyProjects />
       </div>
@@ -93,7 +93,7 @@ export function ClientsPage() {
   }));
 
   return (
-    <div className="flex flex-col gap-6 pt-4">
+    <div className="flex flex-col gap-6">
       <PageHeader
         flat
         title="Projects"

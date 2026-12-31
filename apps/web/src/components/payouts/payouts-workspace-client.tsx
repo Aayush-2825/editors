@@ -307,7 +307,7 @@ export function PayoutsWorkspaceClient() {
           : undefined
       }
     >
-      <div data-density="comfortable" className="flex min-w-0 flex-col gap-6 pt-4">
+      <div data-density="comfortable" className="flex min-w-0 flex-col gap-6">
         <PageHeader
           flat
           title="Payouts & Tips"

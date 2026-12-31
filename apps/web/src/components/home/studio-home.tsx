@@ -62,7 +62,7 @@ export function StudioHome() {
   if (isKnown && !isStudio) return null;
   return (
     <AppStudioFrame mode="tenant" workspaceName="Studio" breadcrumbs={[{ label: "Home" }]} pageTitle="Home">
-      <div className="flex min-w-0 flex-col gap-6 pt-4">
+      <div className="flex min-w-0 flex-col gap-6">
         <PageHeader flat title="Home" />
         {workspace ? (
           <Widgets workspace={workspace} />
