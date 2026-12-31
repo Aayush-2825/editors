@@ -1,0 +1,23 @@
+# CADDY_TENANT_TLS=on-demand, sites. BLOCKED-ON P7-A1s (see on-demand.global.caddy).
+#
+# Every name without a site of its own: [slug].ROOT_DOMAIN and a workspace's own domain. Each gets an
+# ordinary HTTP-01 or TLS-ALPN certificate at its first handshake, if the ask address allows it.
+https:// {
+	import no_internal
+	import private
+	tls {
+		on_demand
+	}
+	encode zstd gzip
+	handle /socket.io* {
+		reverse_proxy realtime:4001
+	}
+	handle /yjs* {
+		reverse_proxy realtime:4001
+	}
+	import billing_webhooks
+	handle /api/v1* {
+		reverse_proxy api:4000
+	}
+	reverse_proxy web:3000
+}

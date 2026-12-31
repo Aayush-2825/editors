@@ -1,0 +1,10 @@
+# CADDY_TENANT_TLS=on-demand, global options.
+#
+# BLOCKED-ON P7-A1s: `GET /internal/tls-ask?domain=` and the `workspace_domains` table arrive with that
+# change. Until the API answers 200 there, Caddy gets no certificate for any name it is asked about.
+# Do not switch this on in production before then.
+#
+# Caddy adds `?domain=<name>` to the address and issues only on a 2xx.
+on_demand_tls {
+	ask {$CADDY_TLS_ASK_URL:http://api:4000/internal/tls-ask}
+}

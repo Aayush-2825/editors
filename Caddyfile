@@ -10,6 +10,8 @@
 			request>headers>Referer delete
 		}
 	}
+	# Workspace and custom-domain certificates: see the end of this file.
+	import docker/caddy/{$CADDY_TENANT_TLS:off}.global.caddy
 }
 
 # `/internal` on the API is for the containers beside it. Caddy's own question about a workspace's
@@ -25,6 +27,13 @@
 (private) {
 	header >X-Robots-Tag "noindex, nofollow"
 	header >Referrer-Policy no-referrer
+}
+
+# Payment providers sign the exact bytes they send: straight to the API, never through the web app.
+(billing_webhooks) {
+	handle /api/v1/webhooks/* {
+		reverse_proxy api:4000
+	}
 }
 
 # --- Control Plane & Tenant Portal (App Router) ---
@@ -44,6 +53,7 @@
 	handle /yjs* {
 		reverse_proxy realtime:4001
 	}
+	import billing_webhooks
 	# The web app would only pass these on, and hold each body in memory to do it.
 	handle /api/v1* {
 		reverse_proxy api:4000
@@ -83,37 +93,15 @@
 #   	handle /yjs* {
 #   		reverse_proxy realtime:4001
 #   	}
+#   	import billing_webhooks
 #   	handle /api/v1* {
 #   		reverse_proxy api:4000
 #   	}
 #   	reverse_proxy web:3000
 #   }
 #
-# Option B (Stock caddy:2 image without DNS plugin — On-Demand HTTP-01 TLS per active slug):
-#   Add this to the global options block `{ ... }` at the very top of this Caddyfile:
-#   {
-#   	on_demand_tls {
-#   		ask http://api:4000/internal/caddy/allow-domain
-#   	}
-#   }
-#   Note: Caddy 2.8+ recommends `permission http http://api:4000/internal/caddy/allow-domain`
-#   inside `on_demand_tls { ... }` as the non-deprecated directive equivalent to `ask`.
-#   And add this site block below:
-#   *.{$ROOT_DOMAIN:yourdomain.com} {
-#   	import no_internal
-#   	import private
-#   	tls {
-#   		on_demand
-#   	}
-#   	encode zstd gzip
-#   	handle /socket.io* {
-#   		reverse_proxy realtime:4001
-#   	}
-#   	handle /yjs* {
-#   		reverse_proxy realtime:4001
-#   	}
-#   	handle /api/v1* {
-#   		reverse_proxy api:4000
-#   	}
-#   	reverse_proxy web:3000
-#   }
+# Option B (Stock caddy:2 image without DNS plugin — on-demand certificate per name):
+#   set CADDY_TENANT_TLS=on-demand in .env.production. It reads docker/caddy/on-demand.*.caddy,
+#   imported at the top and bottom of this file. BLOCKED-ON P7-A1s. Unset (or `off`) serves the main
+#   domain only.
+import docker/caddy/{$CADDY_TENANT_TLS:off}.sites.caddy

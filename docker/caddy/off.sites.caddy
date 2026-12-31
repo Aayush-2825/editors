@@ -1,0 +1,1 @@
+# CADDY_TENANT_TLS=off (the default): main domain only. No workspace or custom-domain site is served.
