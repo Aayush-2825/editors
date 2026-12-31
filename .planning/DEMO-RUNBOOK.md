@@ -503,7 +503,7 @@ A rehearsal of the production Caddy setup on your own domain, before real users.
 Do not start this before the API serves `GET /internal/tls-ask?domain=` and `workspace_domains` exists. Until then Caddy is told no for every name, so nothing gets a certificate.
 
 1. Set `CADDY_TENANT_TLS=on-demand` in `.env.production`. `CADDY_TLS_ASK_URL` is needed only if the address differs from `http://api:4000/internal/tls-ask`.
-2. Validate on the server (checklist step 6), then `dc up -d caddy`.
+2. `dc stop caddy` (the one-off check needs its fixed address), validate on the server (checklist step 6), then `dc up -d caddy`.
 3. Ask the API from inside the network first: `dc exec caddy wget -S -O- 'http://api:4000/internal/tls-ask?domain=<name>'` answers `200` for an active workspace's name and a non-2xx for a made-up one.
 4. A workspace's name opens with a valid certificate; a made-up name fails in the handshake (`dc logs caddy` shows the refusal).
 5. A custom domain: add its DNS records, verify it in the app, then open it. An unverified one must fail in the handshake.

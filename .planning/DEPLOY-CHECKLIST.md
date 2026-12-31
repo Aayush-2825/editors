@@ -10,11 +10,12 @@ Do these in this order on staging, then on production. Stop at the first step th
 
 ```bash
 dc() { docker compose --env-file .env.production -f docker-compose.prod.yml "$@"; }   # add -f docker-compose.demo.yml on the demo
+set -o pipefail   # a failed backfill must not be hidden by `tee`
 pg() { dc exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; }
 ```
 
 1. **Stop writers and back up** (not needed on an empty database): `dc stop caddy web realtime api worker`, then `scripts/backup-postgres.sh`. Make the pre-migration checks under "Production configuration" below.
-2. **Currency preflight, before migrating** (skip on an empty database, where the table does not exist): `pg < scripts/currency-preflight.sql`. Every `STOP` row must be `0`, or migration 0033 fails. Record the counts.
+2. **Currency preflight, before migrating** (skip on an empty database, where the table does not exist): `pg < scripts/currency-preflight.sql`. Every `STOP` row must be `0`: a currency row above `0` makes migration 0033 fail, and a duplicate external id means two invoices claim one payment. Record the counts.
 3. **Migrate:**
    ```bash
    dc up -d --wait postgres redis
@@ -26,7 +27,7 @@ pg() { dc exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d
 6. **Caddy validate**, with the server's own settings, while Caddy is stopped: `dc run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`. In the repository, `scripts/validate-caddy.sh` checks both TLS modes. `CADDY_TENANT_TLS` stays unset (main domain only) until P7-A1s has shipped.
 7. **Start, worker first:** `dc up -d --wait worker`, then `api`, then `realtime web`, then `dc up -d caddy`. Caddy must be recreated, not only restarted, when `.env.production` or its volumes changed; `up -d` does that.
 8. **Smoke list** (`APP` is the app's hostname):
-   - [ ] `dc ps` shows every service healthy.
+   - [ ] `dc ps` shows every service healthy (`caddy` has no health check: `Up`).
    - [ ] `https://APP` has a valid certificate; sign in works.
    - [ ] `curl -s -o /dev/null -w '%{http_code}\n' https://APP/internal/caddy/allow-domain` prints `404`.
    - [ ] `curl -s -X POST https://APP/api/v1/webhooks/billing/stripe -H 'Content-Type: application/json' -H 'Stripe-Signature: t=1,v1=no' -d '{}'` answers `401 INVALID_SIGNATURE`; the same for `razorpay` with `X-Razorpay-Signature: no`.
@@ -44,6 +45,7 @@ Still open from P3-A1 (recorded again when P3-A2 started): migration 0025 needs 
 - [ ] **R2 CORS** (before A7a deploys): the bucket's CORS rule allows `PUT`, `POST`, `DELETE`, `GET` and `HEAD` from the app origins, allows the `Content-Type` header, and exposes `ETag`. Multipart create and abort are `POST` and `DELETE`; without them uploads fail at the preflight.
 - [ ] **Payment providers**: each of Stripe and Razorpay has all of its variables, the same on the API and the worker, or none (payments are then recorded by hand). The API refuses to start in production with half a set. Its webhook address is registered at the provider, and a delivery that is unsigned or badly signed answers `401`. `BILLING_WEBHOOK_SECRET` is not used in production.
 - [ ] **Migration 0033 preflight** (P7-A2): `scripts/currency-preflight.sql` on staging and production, before migrating (Deploy order, step 2); every `STOP` row must be 0. It includes the two counts of BILLING-AUTOMATION-PLAN §3.
+- [ ] **Migration 0034** (OV-API): `SELECT count(*) FROM video_annotations WHERE NOT (CASE WHEN jsonb_typeof(elements) = 'array' THEN jsonb_array_length(elements) <= 200 AND octet_length(elements::text) <= 262144 ELSE false END);` is 0 before it runs (the table must exist already). A row there fails the new check: stop and report.
 - [ ] **Library sizes** (P7-A2): dry run, have a person read the list, then `--apply` (Deploy order, step 5; `pnpm billing:library-sizes` on a development machine). Paid overage is not switched on for anyone before this has run (BILLING-AUTOMATION-PLAN §2.3).
 - [ ] **`SHARE_LINK_TOKEN_KEYS`** is set, the same for the API and the worker: `<id>:<secret of 32 or more characters>[,…]`, the current key first. Both refuse to start in production without it. A key that links were made with stays in the list (P2-A).
 - [ ] **`BETTER_AUTH_SECRET`** is at least 32 characters and differs from staging.
