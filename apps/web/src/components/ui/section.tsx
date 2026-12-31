@@ -9,6 +9,8 @@ export interface SectionProps extends Omit<SectionHeaderProps, "id">, DropHandle
   divided?: boolean;
   /** What is held above it now would be taken. */
   isDropTarget?: boolean;
+  /** On the section itself, for a link to it: a wrapper would make it a first child and lose its divider. */
+  id?: string;
   children: React.ReactNode;
 }
 
@@ -16,6 +18,7 @@ export interface SectionProps extends Omit<SectionHeaderProps, "id">, DropHandle
 export function Section({
   divided = false,
   isDropTarget = false,
+  id,
   onDragOver,
   onDragLeave,
   onDrop,
@@ -25,6 +28,7 @@ export function Section({
   const headingId = React.useId();
   return (
     <section
+      id={id}
       aria-labelledby={headingId}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
