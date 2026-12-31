@@ -19,3 +19,11 @@ describe("the chat page", () => {
     expect(source).toMatch(/<FlatButton[^>]*onClick=\{reconnect\}/);
   });
 });
+
+describe("the chat page on a phone", () => {
+  it("has conversation rows of 44px", () => {
+    const rows = source.split("\n").filter((line) => /flex w-full items-center gap-2 rounded-control px-2\.5 py-1\.5/.test(line));
+    expect(rows.length).toBe(3);
+    for (const row of rows) expect(row).toContain("max-md:min-h-11");
+  });
+});

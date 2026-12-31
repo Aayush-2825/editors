@@ -667,7 +667,7 @@ export default function ChatPage() {
                     key={c.id}
                     type="button"
                     onClick={() => selectChannel(c.id)}
-                    className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-sm transition-colors ${
+                    className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 max-md:min-h-11 text-left text-sm transition-colors ${
                       c.id === activeChannelId
                         ? "bg-secondary text-foreground"
                         : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
@@ -696,7 +696,7 @@ export default function ChatPage() {
                       key={c.id}
                       type="button"
                       onClick={() => selectChannel(c.id)}
-                      className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-sm transition-colors ${
+                      className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 max-md:min-h-11 text-left text-sm transition-colors ${
                         c.id === activeChannelId
                           ? "bg-secondary text-foreground"
                           : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
@@ -725,7 +725,7 @@ export default function ChatPage() {
                     key={c.id}
                     type="button"
                     onClick={() => selectChannel(c.id)}
-                    className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-sm transition-colors ${
+                    className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 max-md:min-h-11 text-left text-sm transition-colors ${
                       c.id === activeChannelId
                         ? "bg-secondary text-foreground"
                         : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
@@ -836,7 +836,7 @@ export default function ChatPage() {
                       : "Offline"}
               </Badge>
               <form
-                className="flex min-w-0 flex-1 gap-1 sm:flex-initial"
+                className="flex min-w-0 flex-1 gap-1 max-sm:basis-full sm:flex-initial"
                 onSubmit={handleMessageSearch}
               >
                 <Input flat
@@ -1184,7 +1184,7 @@ export default function ChatPage() {
                 onChange={(e) => handleDraftChange(e.target.value)}
                 placeholder={sendLocked ? "This workspace is read-only." : "Write a message… (use @ to mention teammates)"}
                 disabled={!activeChannelId || sending || sendLocked}
-                className="min-w-0 flex-1"
+                className="min-w-0 flex-1 max-md:order-first max-md:basis-full"
               />
               <FlatButton
                 flat

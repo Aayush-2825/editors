@@ -14,3 +14,16 @@ describe("a row of controls", () => {
     expect(source("ui/search-dialog.tsx")).toMatch(/<form className="controls-regular /);
   });
 });
+
+describe("on a phone", () => {
+  it("keeps the project's tabs on one row", () => {
+    const frame = source("production/project-frame.tsx");
+    expect(frame).toContain('cn(TAB_STRIP, "max-md:flex-nowrap")');
+  });
+
+  it("gives chat's message field a row of its own", () => {
+    const chat = readFileSync(path.resolve(import.meta.dirname, "../../app/chat/page.tsx"), "utf8");
+    expect(chat).toContain('className="min-w-0 flex-1 max-md:order-first max-md:basis-full"');
+    expect(chat).toContain('className="flex min-w-0 flex-1 gap-1 max-sm:basis-full sm:flex-initial"');
+  });
+});

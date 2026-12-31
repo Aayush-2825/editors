@@ -127,7 +127,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
   const tabList =
     tabs.length > 0 ? (
       <nav aria-label="Project views" className="min-w-0 overflow-x-auto">
-        <ul className={TAB_STRIP}>
+        <ul className={cn(TAB_STRIP, "max-md:flex-nowrap")}>
           {tabs.map(({ id, label, href }) => (
             <li key={id}>
               <Link
@@ -143,7 +143,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
                       }
                     : undefined
                 }
-                className={cn(TAB_LOOK, "-outline-offset-2", id === view && TAB_CHOSEN)}
+                className={cn(TAB_LOOK, "-outline-offset-2 max-md:px-2", id === view && TAB_CHOSEN)}
               >
                 {label}
               </Link>
