@@ -4,7 +4,7 @@
  * on a video, a script, a board or a canvas, and nobody adds to it.
  */
 import { randomUUID } from "node:crypto";
-import { clients, comments, eq, workspaceMembers } from "@repo/db/testing";
+import { canvasPublications, clients, comments, eq, workspaceMembers } from "@repo/db/testing";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { handle } from "../test/fixtures.js";
 import { Browser, makeLink } from "../test/guest-browser.js";
@@ -20,7 +20,12 @@ const ok = async (who: Who, method: "GET" | "POST" | "PUT" | "PATCH", url: strin
 const refusal = (response: { statusCode: number; body: string }) => [response.statusCode, (JSON.parse(response.body) as { code?: string }).code];
 
 const PROJECT = "project-a";
-const move = (clientId: string | null) => ok("owner", "PATCH", `/projects/${PROJECT}`, { clientId });
+// A move withdraws what was published (canvas-company-move). Here the question is whose notes are
+// read, so the publication is put back on show: the company on the notes has to answer by itself.
+const move = async (clientId: string | null) => {
+  await ok("owner", "PATCH", `/projects/${PROJECT}`, { clientId });
+  await handle.db.update(canvasPublications).set({ withdrawnAt: null });
+};
 const moveToB = async () => {
   await move("client-beta");
   await ok("owner", "PUT", `/projects/${PROJECT}/client-access`, { memberId: "m-client2", granted: true });

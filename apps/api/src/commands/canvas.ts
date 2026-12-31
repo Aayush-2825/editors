@@ -453,6 +453,34 @@ export const canvasCommands = {
 };
 
 /**
+ * Withdraws whatever of this project's canvas is published, in the move that gives the project
+ * to another company: what was published was published for the one before. The caller holds the
+ * project FOR UPDATE, so no publish, withdraw or card change runs meanwhile.
+ *
+ * Locks (MASTER §5): scripts → storyboards → canvas, ahead of the deliverables the caller
+ * goes on to take for the review seats.
+ */
+export async function withdrawOnMove(tx: ScopedRepository, caller: CanvasCaller, projectId: string): Promise<void> {
+  const [found] = await tx.select({ id: canvases.id }).from(canvases).where(canvasOfProject(projectId));
+  if (!found) return;
+  await tx.select({ id: scripts.id }).from(scripts).where(eq(scripts.projectId, projectId)).orderBy(asc(textId(scripts.id))).for("key share");
+  await tx.select({ id: storyboards.id }).from(storyboards).where(eq(storyboards.projectId, projectId)).orderBy(asc(textId(storyboards.id))).for("key share");
+  const [canvas] = await tx.select().from(canvases).where(canvasOfProject(projectId)).for("no key update");
+  const live = await tx
+    .select({ id: canvasPublications.id, number: canvasPublications.number })
+    .from(canvasPublications)
+    .where(and(eq(canvasPublications.canvasId, canvas!.id), isNull(canvasPublications.withdrawnAt)))
+    .orderBy(asc(textId(canvasPublications.id)))
+    .for("no key update");
+  if (live.length === 0) return;
+  await tx.update(canvasPublications).set({ withdrawnAt: new Date() }).where(inArray(canvasPublications.id, live.map((row) => row.id)));
+  for (const { id: publicationId, number } of live) {
+    await writeAuditLog(tx, { ...caller.audit, workspaceId: tx.workspaceId, action: "canvas.withdrawn", targetType: "project", targetId: projectId, metadata: { publicationId, number, cause: "company_changed" } });
+  }
+  await changed(tx, caller, canvas!);
+}
+
+/**
  * Deletes the matching cards and the arrows on them. The cards are locked first, in ascending id
  * order, then every arrow at either end of any of them, also in one ascending order, so that two
  * deletes and a move never wait on each other. The caller holds their canvases.

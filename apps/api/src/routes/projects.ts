@@ -31,6 +31,7 @@ import { z } from "zod";
 import type { DomainConfig } from "../lib/domain.js";
 import { toProjectWire } from "../lib/media-wire.js";
 import { AccessChanges, currentEpoch } from "../commands/access-changes.js";
+import { withdrawOnMove } from "../commands/canvas.js";
 import { assertPlaceFor, lockRoots } from "../commands/containers.js";
 import { bumpPermissionEpochs, lockMemberRows } from "../commands/member-locks.js";
 import { lockLinksOf } from "../commands/share-links.js";
@@ -485,6 +486,8 @@ export function createProjectRoutes(deps: ProjectRoutesDeps): FastifyPluginAsync
 
           // A project that moves to another client takes its open client-stage seats with it (§5.8).
           if ((row?.clientId ?? null) !== locked.clientId) {
+            // Before the seats: the canvas comes ahead of the videos in the lock order.
+            await withdrawOnMove(tx, { actor: authz.actor, audit: { ...audit, actorUserId: actorUserId(authz.actor)! } }, locked.id);
             await reviewSeats.reconcileProject(tx, { projectId: locked.id, audit });
             // The previous client's users keep their grants but no longer see the project.
             const holders = await tx
