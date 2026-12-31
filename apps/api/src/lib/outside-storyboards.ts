@@ -60,8 +60,8 @@ export async function outsideStoryboardComments(authz: RequestAuthz, commentIds:
 }
 
 /** An export as whoever asked for it sees it: never who that was. */
-export async function storyboardExportWire(row: typeof storyboardExports.$inferSelect, storage: StorageClient | undefined) {
+export async function storyboardExportWire(row: typeof storyboardExports.$inferSelect, storage: StorageClient | undefined, life?: number) {
   const { id, storyboardId, storyboardVersionId, audience, layout, status, objectKey, expiresAt } = row;
-  const url = status === "ready" && objectKey && storage ? await storage.presignGetObject(objectKey, getQuantizedPresignTtl()) : null;
+  const url = status === "ready" && objectKey && storage ? await storage.presignGetObject(objectKey, life ?? getQuantizedPresignTtl()) : null;
   return { id, storyboardId, versionId: storyboardVersionId, audience, layout, status, expiresAt, url };
 }
