@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircleIcon,
   CheckCircle2Icon,
   CopyIcon,
   DownloadIcon,
@@ -15,9 +14,6 @@ import {
 } from "lucide-react";
 import type { ConsentType } from "@repo/shared";
 import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -27,27 +23,22 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
   Field,
   FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
-  Input,
   InputOTP,
   Separator,
   Skeleton,
   Spinner,
-  StatusBadge,
   Switch,
   toast,
 } from "@repo/ui";
+import { Button, flatButtonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { StatusLabel } from "@/components/ui/status-label";
+import { TonalPanel } from "@/components/ui/tonal-panel";
 import { TotpQrCode } from "@/components/auth/totp-qr";
 import { ClientPortalShell } from "@/components/shell/client-portal-shell";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
@@ -354,25 +345,19 @@ export function SecuritySettingsClient({
 
   const bodyContent = loading ? (
     <div className="flex flex-col gap-5 max-w-4xl">
-      <Skeleton className="h-48 w-full rounded-xl" />
-      <Skeleton className="h-48 w-full rounded-xl" />
+      <Skeleton className="h-48 w-full rounded-panel" />
+      <Skeleton className="h-48 w-full rounded-panel" />
     </div>
   ) : errorMsg || !me ? (
-    <Card className="max-w-lg">
-      <CardHeader>
-        <CardTitle>Authentication required</CardTitle>
-        <CardDescription>{errorMsg}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Button asChild>
-          <Link href="/sign-in?redirect=/settings/security">
-            Sign in to manage security
-          </Link>
-        </Button>
-      </CardContent>
-    </Card>
+    <TonalPanel className="mt-4 flex max-w-lg flex-col items-start gap-3 p-4">
+      <h1 className="text-section text-fg-strong">Authentication required</h1>
+      <p className="text-body-sm text-fg-secondary">{errorMsg}</p>
+      <Link href="/sign-in?redirect=/settings/security" className={flatButtonVariants({ variant: "primary" })}>
+        Sign in to manage security
+      </Link>
+    </TonalPanel>
   ) : (
-    <div className="flex max-w-4xl flex-col gap-6">
+    <div className="flex max-w-4xl flex-col gap-4 pt-4">
       <div>
         <h1 className="text-h1 tracking-heading">
           Account Security &amp; Compliance
@@ -383,25 +368,26 @@ export function SecuritySettingsClient({
       </div>
 
       {/* 2FA TOTP Card */}
-      <Card>
-        <CardHeader>
+      <TonalPanel className="flex flex-col gap-3 p-4">
+        <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <CardTitle className="flex items-center gap-2">
+              <h2 className="flex items-center gap-2 text-section text-fg-strong">
                 <ShieldCheckIcon className="size-4 text-primary" />
                 Two-Factor Authentication (TOTP)
-              </CardTitle>
-              <CardDescription className="mt-1">
+              </h2>
+              <p className="text-body-sm text-fg-secondary">
                 Protect your studio credentials with an authenticator app and single-use backup codes.
-              </CardDescription>
+              </p>
             </div>
-            <StatusBadge
-              status={me.user.twoFactorEnabled ? "enabled" : "disabled"}
+            <StatusLabel
+              status={me.user.twoFactorEnabled ? "success" : "neutral"}
+              label={me.user.twoFactorEnabled ? "Enabled" : "Disabled"}
             />
           </div>
-        </CardHeader>
+        </div>
 
-        <CardContent className="flex flex-col gap-5">
+        <div className="flex flex-col gap-5">
           {!me.user.twoFactorEnabled && !totpUri ? (
             <form
               onSubmit={handleEnableTwoFactor}
@@ -412,7 +398,7 @@ export function SecuritySettingsClient({
                   <FieldLabel htmlFor="tfa-enable-password">
                     Confirm current password
                   </FieldLabel>
-                  <Input
+                  <Input flat
                     id="tfa-enable-password"
                     type="password"
                     required
@@ -424,18 +410,18 @@ export function SecuritySettingsClient({
                 </Field>
               </FieldGroup>
               <div>
-                <Button
+                <Button flat
                   type="submit"
-                  disabled={tfaPending || !setupPassword}
+                  inert={tfaPending || !setupPassword}
                 >
                   {tfaPending ? (
                     <>
-                      <Spinner data-icon="inline-start" />
+                      <Spinner className="size-4" />
                       Generating secret...
                     </>
                   ) : (
                     <>
-                      <KeyRoundIcon data-icon="inline-start" />
+                      <KeyRoundIcon className="size-4" />
                       Set up authenticator app
                     </>
                   )}
@@ -445,7 +431,7 @@ export function SecuritySettingsClient({
           ) : null}
 
           {totpUri ? (
-            <div className="flex flex-col gap-5 rounded-xl border border-border bg-background/60 p-4 sm:p-5">
+            <div className="flex flex-col gap-5 border-t border-subtle pt-4">
               <div className="flex flex-col gap-5 md:flex-row md:items-start">
                 <TotpQrCode uri={totpUri} />
                 <div className="flex min-w-0 flex-1 flex-col gap-4">
@@ -457,15 +443,15 @@ export function SecuritySettingsClient({
                       Or copy the provisioning URI manually:
                     </p>
                     <div className="mt-2 flex items-center gap-2">
-                      <Input
+                      <Input flat
                         readOnly
                         aria-label="Provisioning URI"
                         value={totpUri}
                         className="font-mono text-xs"
                       />
-                      <Button
+                      <Button flat
                         type="button"
-                        variant="outline"
+                        variant="secondary"
                         size="icon"
                         aria-label="Copy TOTP URI"
                         onClick={() => {
@@ -496,18 +482,18 @@ export function SecuritySettingsClient({
                       </Field>
                     </FieldGroup>
                     <div className="flex flex-wrap gap-2">
-                      <Button
+                      <Button flat
                         type="submit"
-                        disabled={tfaPending || verifyCode.length < 6}
+                        inert={tfaPending || verifyCode.length < 6}
                       >
                         {tfaPending ? (
-                          <Spinner data-icon="inline-start" />
+                          <Spinner className="size-4" />
                         ) : (
-                          <CheckCircle2Icon data-icon="inline-start" />
+                          <CheckCircle2Icon className="size-4" />
                         )}
                         Verify &amp; enable 2FA
                       </Button>
-                      <Button
+                      <Button flat
                         type="button"
                         variant="ghost"
                         onClick={() => {
@@ -525,7 +511,7 @@ export function SecuritySettingsClient({
           ) : null}
 
           {backupCodes.length > 0 ? (
-            <div className="flex flex-col gap-3 rounded-xl border border-studio-warning/40 bg-studio-warning/5 p-4">
+            <div className="flex flex-col gap-3 border-t border-subtle pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-semibold text-foreground">
@@ -535,9 +521,9 @@ export function SecuritySettingsClient({
                     Each code works once if you lose access to your authenticator device.
                   </p>
                 </div>
-                <Button
+                <Button flat
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="sm"
                   onClick={() => {
                     void navigator.clipboard.writeText(
@@ -546,7 +532,7 @@ export function SecuritySettingsClient({
                     toast.success("Copied all backup codes.");
                   }}
                 >
-                  <CopyIcon data-icon="inline-start" />
+                  <CopyIcon className="size-4" />
                   Copy all
                 </Button>
               </div>
@@ -554,7 +540,7 @@ export function SecuritySettingsClient({
                 {backupCodes.map((code) => (
                   <div
                     key={code}
-                    className="studio-tabular rounded-md border border-border bg-card px-3 py-1.5 text-center font-mono text-xs"
+                    className="py-1 font-mono text-mono text-fg-primary tabular-nums"
                   >
                     {code}
                   </div>
@@ -573,7 +559,7 @@ export function SecuritySettingsClient({
                   <FieldLabel htmlFor="tfa-manage-password">
                     Password (required to rotate backup codes or disable 2FA)
                   </FieldLabel>
-                  <Input
+                  <Input flat
                     id="tfa-manage-password"
                     type="password"
                     value={disablePassword}
@@ -584,38 +570,38 @@ export function SecuritySettingsClient({
                 </Field>
               </FieldGroup>
               <div className="flex flex-wrap gap-2">
-                <Button
+                <Button flat
                   type="button"
                   variant="secondary"
                   size="sm"
-                  disabled={tfaPending || !disablePassword}
+                  inert={tfaPending || !disablePassword}
                   onClick={handleRegenerateBackupCodes}
                 >
                   Regenerate backup codes
                 </Button>
-                <Button
+                <Button flat
                   type="submit"
                   variant="destructive"
                   size="sm"
-                  disabled={tfaPending || !disablePassword}
+                  inert={tfaPending || !disablePassword}
                 >
                   Disable 2FA
                 </Button>
               </div>
             </form>
           ) : null}
-        </CardContent>
-      </Card>
+        </div>
+      </TonalPanel>
 
       {/* GDPR / DPDP Consents */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Privacy &amp; Consent Preferences (GDPR / DPDP)</CardTitle>
-          <CardDescription>
+      <TonalPanel className="flex flex-col gap-3 p-4">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-section text-fg-strong">Privacy &amp; Consent Preferences (GDPR / DPDP)</h2>
+          <p className="text-body-sm text-fg-secondary">
             Every toggle appends an immutable, timestamped consent record to your compliance trail.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
+          </p>
+        </div>
+        <div className="flex flex-col gap-4">
           {CONSENT_ITEMS.map((item, idx) => {
             const granted = latestConsentState(item.type);
             return (
@@ -640,75 +626,70 @@ export function SecuritySettingsClient({
               </React.Fragment>
             );
           })}
-        </CardContent>
-      </Card>
+        </div>
+      </TonalPanel>
 
       {/* Data Export + Account Deletion */}
       <div className="grid gap-5 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+        <TonalPanel className="flex flex-col gap-3 p-4">
+          <div className="flex flex-col gap-1">
+            <h2 className="flex items-center gap-2 text-section text-fg-strong">
               <DownloadIcon className="size-4 text-primary" />
               Personal Data Export
-            </CardTitle>
-            <CardDescription>
+            </h2>
+            <p className="text-body-sm text-fg-secondary">
               Download a structured JSON bundle of your profile, workspace memberships, consents, and recent audit activity.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
+            </p>
+          </div>
+          <div>
             {lastExportSummary ? (
-              <Alert variant="success">
-                <CheckCircle2Icon />
-                <AlertTitle>Export complete</AlertTitle>
-                <AlertDescription>{lastExportSummary}</AlertDescription>
-              </Alert>
+              <p role="status" className="text-body-sm text-status-success-fg">
+                Export complete. {lastExportSummary}
+              </p>
             ) : null}
-          </CardContent>
-          <CardFooter>
-            <Button
-              variant="outline"
+          </div>
+          <div className="mt-auto">
+            <Button flat
+              variant="secondary"
               onClick={handleExportData}
-              disabled={exporting}
+              inert={exporting}
             >
               {exporting ? (
                 <>
-                  <Spinner data-icon="inline-start" />
+                  <Spinner className="size-4" />
                   Preparing JSON...
                 </>
               ) : (
                 <>
-                  <DownloadIcon data-icon="inline-start" />
+                  <DownloadIcon className="size-4" />
                   Export JSON archive
                 </>
               )}
             </Button>
-          </CardFooter>
-        </Card>
+          </div>
+        </TonalPanel>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-destructive">
+        <TonalPanel className="flex flex-col gap-3 p-4">
+          <div className="flex flex-col gap-1">
+            <h2 className="flex items-center gap-2 text-section text-status-urgent-fg">
               <ShieldAlertIcon className="size-4" />
               Delete &amp; Anonymize Account
-            </CardTitle>
-            <CardDescription>
+            </h2>
+            <p className="text-body-sm text-fg-secondary">
               Permanently strips your name, email, credentials, and 2FA secrets while preserving workspace audit integrity.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Alert variant="destructive">
-              <AlertCircleIcon />
-              <AlertTitle>Irreversible action</AlertTitle>
-              <AlertDescription>
-                Sole agency owners must transfer ownership to another member before anonymizing their account.
-              </AlertDescription>
-            </Alert>
-          </CardContent>
-          <CardFooter>
+            </p>
+          </div>
+          <div>
+            <p className="text-body-sm text-fg-secondary">
+              <span className="text-status-urgent-fg">Irreversible action.</span> Sole agency owners must transfer ownership to
+              another member before anonymizing their account.
+            </p>
+          </div>
+          <div className="mt-auto">
             <AlertDialog>
               <AlertDialogTrigger asChild>
-                <Button variant="destructive">
-                  <Trash2Icon data-icon="inline-start" />
+                <Button flat variant="destructive">
+                  <Trash2Icon className="size-4" />
                   Delete account
                 </Button>
               </AlertDialogTrigger>
@@ -730,7 +711,7 @@ export function SecuritySettingsClient({
                     <FieldLabel htmlFor="confirm-delete-input">
                       Confirmation
                     </FieldLabel>
-                    <Input
+                    <Input flat
                       id="confirm-delete-input"
                       placeholder="DELETE"
                       value={deleteConfirmText}
@@ -757,8 +738,8 @@ export function SecuritySettingsClient({
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
-          </CardFooter>
-        </Card>
+          </div>
+        </TonalPanel>
       </div>
     </div>
   );
