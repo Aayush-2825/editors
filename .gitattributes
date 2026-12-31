@@ -1,2 +1,4 @@
 # Shell hooks must keep LF endings, or sh fails on Windows checkouts.
 .githooks/* text eol=lf
+# Shell scripts run by bash too: a CRLF checkout on Windows breaks them.
+scripts/*.sh text eol=lf

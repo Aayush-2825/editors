@@ -3,21 +3,24 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const text = readFileSync(new URL("../../../Caddyfile", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-/** The two workspace sites are comments until one is chosen, so they count as well. */
+/** The wildcard workspace site (Option A) is a comment until it is chosen, so it counts as well. */
 const active = text.replaceAll(/^#[ \t]{0,3}(?=\t|\S*\{\$|\}|\*)/gm, "");
 const sites = [...active.matchAll(/^(\S*)\{\$(\w+)[^\n]* \{\n([\s\S]*?)^\}/gm)].map(([, wildcard, name, body]) => ({ name: `${wildcard}${name}`, body: body! }));
+/** The on-demand site (Option B), in the file that `CADDY_TENANT_TLS=on-demand` imports. */
+const onDemand = readFileSync(new URL("../../../docker/caddy/on-demand.sites.caddy", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+sites.push({ name: "https://", body: /^https:\/\/ \{\n([\s\S]*?)^\}/m.exec(onDemand)![1]! });
 const named = (name: string) => sites.filter((site) => site.name === name);
 const snippet = (name: string) => new RegExp(`^\\(${name}\\) \\{\\n([\\s\\S]*?)^\\}`, "m").exec(text)?.[1] ?? "";
 const flat = (body: string) => body.replace(/\s+/g, " ");
 
 it("has the app, the API, the realtime service and both ways to serve a workspace", () => {
-  expect(sites.map(({ name }) => name)).toEqual(["APP_DOMAIN", "API_DOMAIN", "REALTIME_DOMAIN", "*.ROOT_DOMAIN", "*.ROOT_DOMAIN"]);
+  expect(sites.map(({ name }) => name)).toEqual(["APP_DOMAIN", "API_DOMAIN", "REALTIME_DOMAIN", "*.ROOT_DOMAIN", "https://"]);
 });
 
 describe("search engines", () => {
   it("are kept out of the API, the realtime service and every workspace", () => {
     expect(snippet("private")).toMatch(/^\theader >X-Robots-Tag "noindex, nofollow"$/m);
-    for (const { name, body } of [...named("API_DOMAIN"), ...named("REALTIME_DOMAIN"), ...named("*.ROOT_DOMAIN")]) {
+    for (const { name, body } of [...named("API_DOMAIN"), ...named("REALTIME_DOMAIN"), ...named("*.ROOT_DOMAIN"), ...named("https://")]) {
       expect(body, name).toMatch(/^\timport private$/m);
     }
   });

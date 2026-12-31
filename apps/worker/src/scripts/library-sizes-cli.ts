@@ -1,11 +1,13 @@
 /**
  * `pnpm billing:library-sizes [--apply]` — measures every library item again
  * (BILLING-AUTOMATION-PLAN §2.3). Without `--apply` it only prints what it would
- * change; a person reads that before the real run.
+ * change; a person reads that before the real run. With it, the same is printed
+ * before the first write. In a production container:
+ * `node dist/scripts/library-sizes-cli.js [--apply]`.
  */
 import { createDb } from "@repo/db";
 import { createStorageClient } from "@repo/storage";
-import { backfillLibrarySizes } from "../billing/library-sizes.js";
+import { runLibrarySizes } from "../billing/library-sizes-run.js";
 
 async function main() {
   const { DATABASE_URL, S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY } = process.env;
@@ -16,8 +18,7 @@ async function main() {
   const database = createDb(DATABASE_URL);
   try {
     const storage = createStorageClient({ endpoint: S3_ENDPOINT, region: S3_REGION ?? "auto", bucket: S3_BUCKET, accessKeyId: S3_ACCESS_KEY_ID, secretAccessKey: S3_SECRET_ACCESS_KEY });
-    const report = await backfillLibrarySizes(database.db, storage, { apply: process.argv.includes("--apply") });
-    console.log(JSON.stringify(report, null, 2));
+    const report = await runLibrarySizes(process.argv.slice(2), database.db, storage, (line) => console.log(line));
     if (report.failed.length > 0) process.exitCode = 1;
   } finally {
     await database.close();
