@@ -1,24 +1,18 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePathname } from "next/navigation";
 import type { WorkspaceRole } from "@repo/shared";
 import { canManageBilling } from "@repo/shared";
 import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  Input,
   type StudioBreadcrumb,
   type StudioNotificationItem,
   type StudioStatusKind,
   type StudioUserInfo,
   toast,
 } from "@repo/ui";
+import { SearchDialog } from "@/components/ui/search-dialog";
 import { api, type MeResponse } from "@/lib/api-client";
 import { authClient, hasActiveSession } from "@/lib/auth-client";
 import { useWorkspaceSession } from "@/components/providers";
@@ -35,7 +29,6 @@ import {
   visibleNewEntries,
 } from "@/lib/nav-registry";
 import { openWorkspaceWithSession } from "@/lib/auth-handoff";
-import { taskHref } from "@/lib/hierarchy";
 import { buildControlPlaneOrigin, buildWorkspaceOrigin } from "@/lib/tenant";
 
 export interface AppStudioFrameMembership {
@@ -94,10 +87,6 @@ export function AppStudioFrame({
     MeResponse["memberships"]
   >([]);
   const [searchOpen, setSearchOpen] = React.useState(false);
-  const [searchQuery, setSearchQuery] = React.useState("");
-  const [searchResults, setSearchResults] = React.useState<Awaited<
-    ReturnType<typeof api.searchWorkspace>
-  > | null>(null);
   const { unreadCount } = useWorkspaceNotifications();
 
   const effectiveWorkspaceName =
@@ -275,93 +264,12 @@ export function AppStudioFrame({
       }
     >
       {children}
-      <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Search {workspaceName}</DialogTitle>
-          </DialogHeader>
-          <form
-            className="flex gap-2"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!searchQuery.trim()) return;
-              try {
-                const res = await api.searchWorkspace(searchQuery.trim());
-                setSearchResults(res);
-              } catch {
-                toast.error("Search failed.");
-              }
-            }}
-          >
-            <Input
-              aria-label={`Search ${workspaceName}`}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search projects, tasks, videos, messages..."
-            />
-            <Button type="submit" variant="brand">
-              Search
-            </Button>
-          </form>
-          {searchResults ? (
-            <div className="max-h-72 space-y-3 overflow-y-auto text-body-sm">
-              {searchResults.projects.length > 0 ? (
-                <div className="space-y-1">
-                  <p className="font-medium text-muted-foreground">Projects</p>
-                  {searchResults.projects.map((p) => (
-                    <Link
-                      key={p.id}
-                      href={`/projects/${encodeURIComponent(p.id)}`}
-                      onClick={() => setSearchOpen(false)}
-                      className="block rounded-tile bg-raised px-3 py-2 text-foreground hover:bg-muted"
-                    >
-                      {p.name}
-                    </Link>
-                  ))}
-                </div>
-              ) : null}
-              {searchResults.tasks.length > 0 ? (
-                <div className="space-y-1">
-                  <p className="font-medium text-muted-foreground">Tasks</p>
-                  {searchResults.tasks.map((t) => (
-                    <Link
-                      key={t.id}
-                      href={taskHref(t.projectId, t.id)}
-                      onClick={() => setSearchOpen(false)}
-                      className="block rounded-tile bg-raised px-3 py-2 text-foreground hover:bg-muted"
-                    >
-                      {t.title}
-                    </Link>
-                  ))}
-                </div>
-              ) : null}
-              {searchResults.messages.length > 0 ? (
-                <div className="space-y-1">
-                  <p className="font-medium text-muted-foreground">Messages</p>
-                  {searchResults.messages.map((m) => (
-                    <Link
-                      key={m.id}
-                      href={`/chat?channelId=${encodeURIComponent(m.channelId)}`}
-                      onClick={() => setSearchOpen(false)}
-                      className="block truncate rounded-tile bg-raised px-3 py-2 text-foreground hover:bg-muted"
-                    >
-                      {m.body}
-                    </Link>
-                  ))}
-                </div>
-              ) : null}
-              {searchResults.projects.length === 0 &&
-              searchResults.tasks.length === 0 &&
-              searchResults.videos.length === 0 &&
-              searchResults.messages.length === 0 ? (
-                <p className="py-4 text-center text-muted-foreground">
-                  No matching results found.
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      <SearchDialog
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        workspaceName={workspaceName}
+        jumpLinks={items.map(({ label, href }) => ({ label, href }))}
+      />
     </AppShell>
   );
 }
