@@ -45,8 +45,6 @@ export interface NavEntry {
    * floor for hiding obviously irrelevant items; the server decides.
    */
   action?: string;
-  /** Keyboard shortcut shown in the tooltip. */
-  shortcut?: string;
   /** Matches `pathname` starting with `href` unless `exact`. */
   exact?: boolean;
   /** Rail group: `primary` above the spacer, `utility` below it. */
@@ -72,7 +70,6 @@ export const NAV_REGISTRY: readonly NavEntry[] = [
     icon: "home",
     roles: STAFF,
     flag: "always",
-    shortcut: "G H",
     exact: true,
     section: "primary",
     tab: true,
@@ -85,7 +82,6 @@ export const NAV_REGISTRY: readonly NavEntry[] = [
     icon: "inbox",
     roles: STAFF,
     flag: "inbox",
-    shortcut: "G I",
     section: "primary",
     tab: true,
     badge: "inbox",
@@ -98,7 +94,6 @@ export const NAV_REGISTRY: readonly NavEntry[] = [
     icon: "projects",
     roles: STAFF,
     flag: "always",
-    shortcut: "G P",
     section: "primary",
     tab: true,
   },
@@ -110,7 +105,6 @@ export const NAV_REGISTRY: readonly NavEntry[] = [
     icon: "tasks",
     roles: STAFF,
     flag: "always",
-    shortcut: "G T",
     section: "primary",
   },
   {
@@ -121,7 +115,6 @@ export const NAV_REGISTRY: readonly NavEntry[] = [
     icon: "review",
     roles: STAFF,
     flag: "always",
-    shortcut: "G R",
     section: "primary",
     tab: true,
   },

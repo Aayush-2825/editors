@@ -195,7 +195,7 @@ function ReviewQueue({ me }: { me: string | undefined }) {
         ),
       }}
     >
-      <div ref={rows} className="flex min-w-0 flex-col gap-4 pt-4">
+      <div ref={rows} className="flex min-w-0 flex-col gap-4">
         <PageHeader flat title={VIEWS[view].label} tools={<ShortcutsButton shortcuts={ROW_SHORTCUTS} when={ROWS_WHEN} />} />
         <FilterBar className="flex-nowrap overflow-x-auto lg:hidden">
           <SegmentedControl

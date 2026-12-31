@@ -5,6 +5,7 @@ import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScriptSection } from "@/components/production/script-section";
 import { renderWithTooltips } from "./render";
+import { chooseValue } from "./choose";
 
 const mocks = vi.hoisted(() => ({
   api: { listScripts: vi.fn(), getScript: vi.fn(), updateScript: vi.fn(), createScript: vi.fn(), createScriptVersion: vi.fn() },
@@ -78,7 +79,7 @@ describe("the script of a project", () => {
     scrollNear();
     const picker = await screen.findByRole("combobox", { name: "Script" });
     await waitFor(() => expect(shown().scriptId).toBe("s2"));
-    fireEvent.change(picker, { target: { value: "s1" } });
+    chooseValue(picker, "s1");
     await waitFor(() => expect(shown().scriptId).toBe("s1"));
     expect(screen.getByRole("link", { name: "Open script page" }).getAttribute("href")).toBe("/scripts/s1");
   });

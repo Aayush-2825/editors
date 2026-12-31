@@ -753,16 +753,19 @@ pre {
   transform-box: fill-box;
 }
 
+/* A screen of fields and buttons side by side, such as chat: all 32px, and 44 on a phone. */
+@utility controls-regular {
+  --control-h-flat: var(--control-h);
+
+  @media (width < 48rem) {
+    --control-h-flat: 44px;
+    --control-h-cta: 44px;
+  }
+}
+
 /* The controls in it are all as high as each other: `FilterBar`. */
 @utility filter-bar {
   --control-h-flat: var(--toolbar-h);
-}
-
-/* A child that lies over its parent's 1px edge as well as inside it. */
-@utility cover-edge {
-  inset: -1px;
-  width: calc(100% + 2px);
-  height: calc(100% + 2px);
 }
 
 /* Beside the page, under the top bar, with a scroll of its own. */

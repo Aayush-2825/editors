@@ -13,6 +13,7 @@ import { ApiClientError } from "@/lib/api-client";
 import { file, fromDisk } from "./disk";
 import { renderWithTooltips } from "./render";
 import { holdView, serveViews, type SavedViews } from "./saved-views";
+import { chooseValue, optionsOf, valueOf } from "./choose";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -284,7 +285,7 @@ describe("the header", () => {
   it("changes the status in place", async () => {
     mocks.api.updateProject.mockResolvedValue({});
     view();
-    fireEvent.change(await screen.findByRole("combobox", { name: "Project status" }), { target: { value: "on_hold" } });
+    chooseValue(await screen.findByRole("combobox", { name: "Project status" }), "on_hold");
     await waitFor(() => expect(mocks.api.updateProject).toHaveBeenCalledWith("p1", { status: "on_hold" }));
   });
 
@@ -336,7 +337,7 @@ describe("the header", () => {
 });
 
 describe("the status and editor of a video", () => {
-  const pick = (name = "Teaser") => screen.findByRole<HTMLSelectElement>("combobox", { name: `Status of ${name}` });
+  const pick = (name = "Teaser") => screen.findByRole("combobox", { name: `Status of ${name}` });
 
   it("stand side by side at the foot of the card", async () => {
     mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
@@ -351,23 +352,23 @@ describe("the status and editor of a video", () => {
     let agree: (value: unknown) => void = () => {};
     mocks.api.updateTask.mockReturnValue(new Promise((resolve) => (agree = resolve)));
     view();
-    fireEvent.change(await pick(), { target: { value: "s2" } });
-    expect((await pick()).value).toBe("s2");
+    chooseValue(await pick(), "s2");
+    expect(valueOf(await pick())).toBe("s2");
     expect(mocks.api.updateTask).toHaveBeenCalledWith("t-d2", { statusId: "s2", expectedRowVersion: 4 });
     mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 1, { rowVersion: 5 })], nextCursor: null });
     mocks.api.listEdited.mockClear();
     agree({});
     await waitFor(() => expect(mocks.api.listEdited).toHaveBeenCalled());
-    expect((await pick()).value).toBe("s2");
+    expect(valueOf(await pick())).toBe("s2");
   });
 
   it("puts it back and says why when the server refuses", async () => {
     mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
     mocks.api.updateTask.mockRejectedValue(new ApiClientError(409, "STALE_RESOURCE", "Changed."));
     view();
-    fireEvent.change(await pick(), { target: { value: "s2" } });
+    chooseValue(await pick(), "s2");
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ tone: "urgent", message: expect.stringContaining("Someone else") })));
-    await waitFor(async () => expect((await pick()).value).toBe("s1"));
+    await waitFor(async () => expect(valueOf(await pick())).toBe("s1"));
   });
 
   it.each([
@@ -378,9 +379,9 @@ describe("the status and editor of a video", () => {
     const perm = { actions: ["view", "update", ...(status === 3 ? ["deliver"] : [])] };
     mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", status, { _perm: perm })], nextCursor: null });
     view();
-    const options = [...(await pick()).options];
-    expect(options.filter((option) => !option.disabled).map((option) => option.textContent)).toEqual(open);
-    for (const option of options.filter((each) => each.disabled)) expect(option.textContent).toMatch(/ \(.+\)$/);
+    const options = optionsOf(await pick());
+    expect(options.filter((option) => !option.disabled).map((option) => option.text)).toEqual(open);
+    for (const option of options.filter((each) => each.disabled)) expect(option.text).toMatch(/ \(.+\)$/);
     expect(options.map((option) => option.value)).not.toContain("s6");
   });
 
@@ -390,11 +391,11 @@ describe("the status and editor of a video", () => {
     const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries").mockRejectedValue(new Error("offline"));
     try {
       view();
-      fireEvent.change(await pick(), { target: { value: "s2" } });
+      chooseValue(await pick(), "s2");
       await waitFor(() => expect(invalidate).toHaveBeenCalled());
       // What the server last said, not the choice for ever.
-      await waitFor(async () => expect((await pick()).value).toBe("s1"));
-      fireEvent.change(await pick(), { target: { value: "s2" } });
+      await waitFor(async () => expect(valueOf(await pick())).toBe("s1"));
+      chooseValue(await pick(), "s2");
       await waitFor(() => expect(mocks.api.updateTask).toHaveBeenCalledTimes(2));
     } finally {
       invalidate.mockRestore();
@@ -542,17 +543,17 @@ describe("Edited", () => {
     view();
     const grid = await screen.findByRole("list", { name: "Edited videos" });
     expect(within(grid).getByText("Ready to send")).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox", { name: "Status" }), { target: { value: "ready_to_send" } });
+    chooseValue(screen.getByRole("combobox", { name: "Status" }), "ready_to_send");
     await waitFor(() => expect(mocks.api.listEdited.mock.lastCall![1]).toMatchObject({ status: "ready_to_send" }));
   });
 
   it("asks the server for a filter, keeps it in the address and has none for archived ones", async () => {
     const onUrlUpdate = view();
-    const status = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Status" });
-    expect([...status.options].map((option) => option.value)).not.toContain("archived");
-    fireEvent.change(status, { target: { value: "in_review" } });
+    const status = await screen.findByRole("combobox", { name: "Status" });
+    expect(optionsOf(status).map((option) => option.value)).not.toContain("archived");
+    chooseValue(status, "in_review");
     await waitFor(() => expect(mocks.api.listEdited.mock.lastCall![1]).toMatchObject({ status: "in_review" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Editor" }), { target: { value: "me" } });
+    chooseValue(screen.getByRole("combobox", { name: "Editor" }), "me");
     await waitFor(() => expect(mocks.api.listEdited.mock.lastCall![1]).toMatchObject({ status: "in_review", assigneeId: "me" }));
     expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?status=in_review&editor=me");
     for (const [, query] of mocks.api.listEdited.mock.calls) expect(query).not.toHaveProperty("archived");
@@ -628,7 +629,7 @@ describe("Edited", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New video" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Reel 4" } });
     const editor = screen.getByLabelText<HTMLSelectElement>("Editor", { selector: "[role=dialog] select" });
-    await waitFor(() => expect([...editor.options].map((option) => option.textContent)).toEqual(["Nobody yet", "Priya"]));
+    await waitFor(() => expect([...editor.options].map((option) => option.text)).toEqual(["Nobody yet", "Priya"]));
     fireEvent.change(editor, { target: { value: "u1" } });
     fireEvent.click(screen.getByRole("button", { name: "Create video" }));
     await waitFor(() =>
@@ -732,7 +733,7 @@ describe("Edited", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create group" }));
     await waitFor(() => expect(mocks.api.createProjectFolder).toHaveBeenCalledWith("p1", "Cutdowns"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.change(screen.getByRole("combobox", { name: "Group" }), { target: { value: "Reels" } });
+    chooseValue(screen.getByRole("combobox", { name: "Group" }), "Reels");
     await choose("Edited", "Remove group Reels");
     await waitFor(() => expect(mocks.api.deleteProjectFolder).toHaveBeenCalledWith("p1", "g1"));
   });
@@ -795,7 +796,8 @@ describe("how the edited videos are shown", () => {
     mocks.api.listTasks.mockResolvedValue({ tasks: [task("t-d2", 0)], nextCursor: null });
     view();
     const status = await screen.findByRole("combobox", { name: "Status of Teaser" });
-    expect(status.closest("a, button")).toBeNull();
+    // The control is a button itself; nothing around it is pressable.
+    expect(status.parentElement!.closest("a, button")).toBeNull();
     expect(status.closest("li")!.querySelector("a")!.textContent).toContain("Teaser");
   });
 

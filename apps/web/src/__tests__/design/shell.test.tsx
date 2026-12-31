@@ -178,13 +178,8 @@ describe("rail tooltips", () => {
     expect(tooltipContent()?.className ?? "").not.toContain("xl:hidden");
   });
 
-  it("shows the shortcut only where one exists", () => {
-    const items = [item({ id: "inbox", label: "Inbox", href: "/inbox", shortcut: "G I" }), item({ id: "home", label: "Home", href: "/" })];
-    render(<AppShell brand="Starship" items={items} pinKey="u1">content</AppShell>);
-    act(() => within(rail()).getByRole("link", { name: "Inbox" }).focus());
-    expect(tooltipContent()?.textContent).toContain("G I");
-    cleanup();
-    render(<AppShell brand="Starship" items={items} pinKey="u1">content</AppShell>);
+  it("shows the name alone, with no shortcut", () => {
+    render(<AppShell brand="Starship" items={ITEMS} pinKey="u1">content</AppShell>);
     act(() => within(rail()).getByRole("link", { name: "Home" }).focus());
     expect(tooltipContent()?.querySelector("kbd")).toBeNull();
   });

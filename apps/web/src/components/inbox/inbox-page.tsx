@@ -103,7 +103,7 @@ function Inbox({ slug }: { slug: string | null }) {
   const isCaughtUp = counts !== undefined && counts.needs_review + unreadOf(counts) === 0 && (tab === "needs_review" || tab === "updates");
   return (
     <div className="flex min-w-0 items-start gap-6">
-      <div ref={listRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-4 pt-4 outline-none">
+      <div ref={listRef} tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-4 outline-none">
         <PageHeader flat title="Inbox" tools={<ShortcutsButton shortcuts={INBOX_SHORTCUTS} when={INBOX_WHEN} />} />
         <FilterBar>
           <SegmentedControl

@@ -79,9 +79,9 @@ describe("nav registry", () => {
     }
   });
 
-  it("catches placeholder copy in any field, shortcut included", () => {
+  it("catches placeholder copy in any field", () => {
     const base = NAV_REGISTRY[0] as NavEntry;
-    expect(placeholderFields({ ...base, shortcut: "Coming soon" })).toEqual(["shortcut"]);
+    expect(placeholderFields({ ...base, shortLabel: "Coming soon" })).toEqual(["shortLabel"]);
     expect(placeholderFields({ ...base, label: "TODO" })).toEqual(["label"]);
     expect(placeholderFields(base)).toEqual([]);
   });

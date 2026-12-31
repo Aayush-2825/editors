@@ -179,12 +179,12 @@ describe("UnderlineTabs", () => {
     expect(screen.getByRole("tabpanel").textContent).toBe("Canvas page");
   });
 
-  it("marks the active tab with a 2px line, not a fill", () => {
+  it("marks the active tab with the shared look: a fill and a 2px line under it", () => {
     render(tabs);
     const names = screen.getByRole("tab", { name: "Normal" }).className;
-    expect(names).toContain("border-b-2");
-    expect(names).toContain("data-[state=active]:border-accent-text");
-    expect(names).not.toMatch(/\bbg-/);
+    expect(names).toContain("data-[state=active]:bg-selected");
+    expect(names).toContain("data-[state=active]:after:bg-accent-text");
+    expect(names).not.toContain("accent-bg");
   });
 });
 

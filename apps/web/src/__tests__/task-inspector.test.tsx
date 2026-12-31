@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskInspector } from "@/components/tasks/task-inspector";
 import { ApiClientError, type WorkflowStatusRow, type WorkspaceMemberRow, type WorkspaceTaskRow } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
+import { chooseValue, optionsOf } from "./choose";
 
 const mocks = vi.hoisted(() => ({ request: vi.fn(), getProject: vi.fn(), add: vi.fn(), save: vi.fn(), toast: vi.fn(), pick: vi.fn() }));
 vi.mock("@/lib/api-client", async (importOriginal) => {
@@ -64,20 +65,20 @@ describe("what may be changed", () => {
   it("offers the statuses that the board would take, and says why not the others", () => {
     show();
     const status = screen.getByRole<HTMLSelectElement>("combobox", { name: "Status" });
-    expect([...status.options].map((option) => [option.textContent, option.disabled])).toEqual([
+    expect(optionsOf(status).map((option) => [option.text, option.disabled])).toEqual([
       ["To do", false],
       ["In progress", false],
       ["In review (Set by the review flow)", true],
       ["Delivered (Only an approved task can be delivered)", true],
     ]);
-    fireEvent.change(status, { target: { value: "doing" } });
+    chooseValue(status, "doing");
     expect(calls.onUpdate).toHaveBeenCalledWith({ statusId: "doing" });
   });
 
   it("sends a delivered task to the board to be reopened, where the reason is asked for", () => {
     show({ statusId: "done", systemCategory: "delivered", _perm: { actions: ["view", "update", "reopen"] } });
-    const options = [...screen.getByRole<HTMLSelectElement>("combobox", { name: "Status" }).options];
-    expect(options[1]!.textContent).toBe("In progress (Reopen it on the board)");
+    const options = optionsOf(screen.getByRole("combobox", { name: "Status" }));
+    expect(options[1]!.text).toBe("In progress (Reopen it on the board)");
     expect(options[1]!.disabled).toBe(true);
   });
 
@@ -91,9 +92,9 @@ describe("what may be changed", () => {
 
   it("changes the assignee, the priority and the deadline", () => {
     show();
-    fireEvent.change(screen.getByRole("combobox", { name: "Assignee" }), { target: { value: "u1" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Assignee" }), { target: { value: "" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "low" } });
+    chooseValue(screen.getByRole("combobox", { name: "Assignee" }), "u1");
+    chooseValue(screen.getByRole("combobox", { name: "Assignee" }), "");
+    chooseValue(screen.getByRole("combobox", { name: "Priority" }), "low");
     fireEvent.change(screen.getByLabelText("Deadline"), { target: { value: "2026-08-20" } });
     fireEvent.blur(screen.getByLabelText("Deadline"));
     expect(calls.onUpdate.mock.calls.map(([patch]) => patch)).toEqual([

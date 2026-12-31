@@ -10,7 +10,6 @@ import {
   HashIcon,
   Link2Icon,
   MessageSquareIcon,
-  PaperclipIcon,
   PinIcon,
   PlusIcon,
   ReplyIcon,
@@ -30,7 +29,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  Input,
   toast,
 } from "@repo/ui";
 import { AppStudioFrame } from "@/components/studio/app-studio-frame";
@@ -45,6 +43,8 @@ import {
 import { locked, offers } from "@/lib/perm";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { Button as FlatButton } from "@/components/ui/button";
+import { InlineSelect } from "@/components/ui/inline-select";
+import { Input } from "@/components/ui/input";
 import { useWorkspaceSession } from "@/components/providers";
 import { fetchAllMembers, fetchAllProjects, MEMBERS_CUT, PROJECTS_CUT } from "@/lib/use-cursor-list";
 import { CodecArt } from "@/components/icons/codec-art";
@@ -615,10 +615,10 @@ export default function ChatPage() {
           : null
       }
     >
-      <div className="grid gap-4 lg:grid-cols-12">
+      <div className="controls-regular grid gap-4 pt-4 lg:grid-cols-12">
         <aside
           aria-label="Conversations"
-          className={`${mobilePane === "messages" ? "hidden" : "flex"} min-h-140 flex-col gap-4 rounded-2xl border border-border bg-surface p-4 lg:col-span-3 lg:flex`}
+          className={`${mobilePane === "messages" ? "hidden" : "flex"} min-h-140 flex-col gap-4 rounded-control border border-border bg-surface p-4 lg:col-span-3 lg:flex`}
         >
           <div className="flex items-center justify-between">
             <div>
@@ -647,12 +647,12 @@ export default function ChatPage() {
 
           <label className="relative block">
             <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
+            <Input flat
               value={channelQuery}
               onChange={(event) => setChannelQuery(event.target.value)}
               placeholder="Find a conversation"
               aria-label="Filter conversations"
-              className="h-9 pl-9 text-xs"
+              className="pl-9"
             />
           </label>
 
@@ -667,7 +667,7 @@ export default function ChatPage() {
                     key={c.id}
                     type="button"
                     onClick={() => selectChannel(c.id)}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
+                    className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 max-md:min-h-11 text-left text-sm transition-colors ${
                       c.id === activeChannelId
                         ? "bg-secondary text-foreground"
                         : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
@@ -676,7 +676,7 @@ export default function ChatPage() {
                     <HashIcon className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
+                      <span className="ml-auto rounded-control bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -696,7 +696,7 @@ export default function ChatPage() {
                       key={c.id}
                       type="button"
                       onClick={() => selectChannel(c.id)}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
+                      className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 max-md:min-h-11 text-left text-sm transition-colors ${
                         c.id === activeChannelId
                           ? "bg-secondary text-foreground"
                           : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
@@ -705,7 +705,7 @@ export default function ChatPage() {
                       <HashIcon className="size-3.5 shrink-0" />
                       <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
+                      <span className="ml-auto rounded-control bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -725,7 +725,7 @@ export default function ChatPage() {
                     key={c.id}
                     type="button"
                     onClick={() => selectChannel(c.id)}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors ${
+                    className={`flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 max-md:min-h-11 text-left text-sm transition-colors ${
                       c.id === activeChannelId
                         ? "bg-secondary text-foreground"
                         : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
@@ -734,7 +734,7 @@ export default function ChatPage() {
                     <AtSignIcon className="size-3.5 shrink-0" />
                     <span className="truncate">{c.name}</span>
                     {c.unreadCount && c.id !== activeChannelId ? (
-                      <span className="ml-auto rounded-full bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
+                      <span className="ml-auto rounded-control bg-status-urgent px-1.5 py-0.5 text-xs font-semibold text-status-urgent-on">
                         {c.unreadCount > 99 ? "99+" : c.unreadCount}
                       </span>
                     ) : null}
@@ -743,7 +743,7 @@ export default function ChatPage() {
               </div>
             </div>
             {filteredChannels.length === 0 ? (
-              <p className="rounded-lg px-2 py-4 text-xs text-muted-foreground">
+              <p className="rounded-control px-2 py-4 text-xs text-muted-foreground">
                 No conversations match “{channelQuery}”.
               </p>
             ) : null}
@@ -754,29 +754,22 @@ export default function ChatPage() {
               Start a direct message · {onlineUserIds.length} online
             </p>
             <div className="flex gap-2">
-              <select
-                aria-label="Teammate for a direct message"
-                value={dmUserId}
-                onChange={(e) => setDmUserId(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-control bg-background px-2.5 py-1.5 text-xs text-foreground"
-              >
-                <option value="">Choose teammate</option>
-                {members
-                  .filter(
-                    (m) =>
-                      m.userId !== current?.actor.userId &&
-                      m.role !== "client_reviewer",
-                  )
-                  .map((m) => (
-                    <option key={m.id} value={m.userId}>
-                      {onlineUserIds.includes(m.userId) ? "● " : "○ "}
-                      {m.name} ({m.role})
-                    </option>
-                  ))}
-              </select>
+              <InlineSelect
+                field
+                label="Teammate for a direct message"
+                placeholder="Choose teammate"
+                value={dmUserId || null}
+                onChange={setDmUserId}
+                className="min-w-0 flex-1"
+                options={members
+                  .filter((m) => m.userId !== current?.actor.userId && m.role !== "client_reviewer")
+                  .map((m) => ({
+                    value: m.userId,
+                    label: `${onlineUserIds.includes(m.userId) ? "● " : "○ "}${m.name} (${m.role})`,
+                  }))}
+              />
               <FlatButton
                 flat
-                size="sm"
                 variant="secondary"
                 onClick={() => void handleStartDm()}
                 inert={!dmUserId}
@@ -790,7 +783,7 @@ export default function ChatPage() {
         </aside>
 
         <section
-          className={`${mobilePane === "channels" ? "hidden" : "flex"} min-h-140 flex-col justify-between rounded-2xl border border-border bg-surface p-4 lg:flex ${
+          className={`${mobilePane === "channels" ? "hidden" : "flex"} min-h-140 flex-col justify-between rounded-control border border-border bg-surface p-4 lg:flex ${
             threadParent ? "lg:col-span-6" : "lg:col-span-9"
           }`}
         >
@@ -843,28 +836,22 @@ export default function ChatPage() {
                       : "Offline"}
               </Badge>
               <form
-                className="flex min-w-0 flex-1 gap-1 sm:flex-initial"
+                className="flex min-w-0 flex-1 gap-1 max-sm:basis-full sm:flex-initial"
                 onSubmit={handleMessageSearch}
               >
-                <Input
+                <Input flat
                   value={messageSearchInput}
                   onChange={(event) => setMessageSearchInput(event.target.value)}
                   placeholder="Search messages"
                   aria-label="Search messages in this channel"
-                  className="h-8 min-w-0 sm:w-40"
+                  className="min-w-0 sm:w-40"
                 />
-                <Button
-                  type="submit"
-                  size="icon-sm"
-                  variant="outline"
-                  aria-label="Search channel messages"
-                >
+                <FlatButton flat type="submit" size="icon" aria-label="Search channel messages">
                   <SearchIcon className="size-3.5" />
-                </Button>
+                </FlatButton>
                 {messageQuery ? (
-                  <Button
-                    type="button"
-                    size="sm"
+                  <FlatButton
+                    flat
                     variant="ghost"
                     onClick={() => {
                       setMessageSearchInput("");
@@ -872,31 +859,32 @@ export default function ChatPage() {
                     }}
                   >
                     Clear
-                  </Button>
+                  </FlatButton>
                 ) : null}
               </form>
-              <Button
-                size="sm"
-                variant={showPinnedOnly ? "brand" : "ghost"}
+              <FlatButton
+                flat
+                variant="secondary"
+                className={showPinnedOnly ? "bg-selected text-fg-strong" : undefined}
                 aria-pressed={showPinnedOnly}
                 onClick={() => setShowPinnedOnly((p) => !p)}
-                disabled={pinnedCount === 0}
+                inert={pinnedCount === 0}
               >
                 <PinIcon className="size-3.5" />
                 <span>Pinned ({pinnedCount})</span>
-              </Button>
+              </FlatButton>
             </div>
           </div>
 
           {connectionError ? (
             <div
               role="alert"
-              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+              className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-control bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
             >
               <span>{connectionError}</span>
-              <Button size="sm" variant="outline" onClick={reconnect}>
+              <FlatButton flat onClick={reconnect}>
                 Reconnect
-              </Button>
+              </FlatButton>
             </div>
           ) : null}
 
@@ -917,12 +905,11 @@ export default function ChatPage() {
             {messageError ? (
               <div
                 role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-destructive/10 px-3 py-2 text-xs text-destructive"
               >
                 <span>{messageError}</span>
-                <Button
-                  size="sm"
-                  variant="outline"
+                <FlatButton
+                  flat
                   onClick={() => {
                     if (activeChannelId) {
                       void refreshMessages(activeChannelId).catch(() =>
@@ -932,7 +919,7 @@ export default function ChatPage() {
                   }}
                 >
                   Retry
-                </Button>
+                </FlatButton>
               </div>
             ) : null}
             {messagesLoading ? (
@@ -956,7 +943,7 @@ export default function ChatPage() {
                 return (
                   <div
                     key={msg.id}
-                    className={`group rounded-lg border-l-2 px-3 py-2.5 transition-colors ${
+                    className={`group rounded-control border-l-2 px-3 py-2.5 transition-colors ${
                       msg.isPinned
                         ? "border-amber-400 bg-amber-500/5"
                         : "border-transparent hover:bg-background/50"
@@ -1058,11 +1045,10 @@ export default function ChatPage() {
 
                     {editingId === msg.id ? (
                       <div className="mt-2 flex gap-2">
-                        <Input
+                        <Input flat
                           aria-label="Edit your message"
                           value={editingBody}
                           onChange={(e) => setEditingBody(e.target.value)}
-                          className="h-8 text-sm"
                         />
                         <Button
                           size="sm"
@@ -1092,7 +1078,7 @@ export default function ChatPage() {
                           <Link
                             key={`${msg.id}-att-${idx}`}
                             href={att.url}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary/40 px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
+                            className="inline-flex items-center gap-1.5 rounded-control border border-border bg-secondary/40 px-2.5 py-1 text-xs text-foreground hover:bg-secondary"
                           >
                             <Link2Icon className="size-3 text-amber-400" />
                             <span>{att.title}</span>
@@ -1109,7 +1095,7 @@ export default function ChatPage() {
                             type="button"
                             aria-label={`React with ${emoji}`}
                             onClick={() => void handleToggleReaction(msg.id, emoji)}
-                            className="rounded-md border border-border bg-background px-2 py-0.5 text-xs hover:bg-secondary"
+                            className="rounded-control border border-border bg-background px-2 py-0.5 text-xs hover:bg-secondary"
                           >
                             {emoji}
                           </button>
@@ -1126,7 +1112,7 @@ export default function ChatPage() {
                             aria-label={`${r.emoji}, ${r.count}`}
                             aria-pressed={r.reactedByMe}
                             onClick={() => void handleToggleReaction(msg.id, r.emoji)}
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors ${
+                            className={`inline-flex items-center gap-1 rounded-control border px-2 py-0.5 text-xs transition-colors ${
                               r.reactedByMe
                                 ? "border-amber-500/60 bg-amber-500/15 text-foreground"
                                 : "border-border bg-background text-muted-foreground hover:text-foreground"
@@ -1140,7 +1126,7 @@ export default function ChatPage() {
                           <button
                             type="button"
                             onClick={() => setThreadParentId(msg.id)}
-                            className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs text-fg-strong hover:bg-secondary/50"
+                            className="inline-flex items-center gap-1 rounded-control border border-border px-2 py-0.5 text-xs text-fg-strong hover:bg-secondary/50"
                           >
                             <MessageSquareIcon className="size-3" />
                             <span>
@@ -1165,13 +1151,13 @@ export default function ChatPage() {
             ) : null}
 
             {mentionCandidates.length > 0 ? (
-              <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-xl border border-border bg-surface p-1 shadow-xl">
+              <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-control border border-border bg-surface p-1">
                 {mentionCandidates.map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => insertMention(m.name)}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-secondary"
+                    className="flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-left text-xs hover:bg-secondary"
                   >
                     <span className="font-medium text-foreground">{m.name}</span>
                     <span className="text-muted-foreground">{m.role}</span>
@@ -1180,32 +1166,25 @@ export default function ChatPage() {
               </div>
             ) : null}
 
+            {projectsCut ? <p className="text-xs text-muted-foreground">{PROJECTS_CUT}</p> : null}
             <form onSubmit={(e) => void handleSend(e)} className="flex flex-wrap gap-2">
               {projects.length > 0 ? (
-                <select
-                  aria-label="Attach project"
+                <InlineSelect
+                  field
+                  label="Attach project"
                   value={attachedProjectId}
-                  onChange={(e) => setAttachedProjectId(e.target.value)}
-                  className="max-w-40 rounded-lg border border-control bg-background px-2 py-1.5 text-xs text-foreground"
-                >
-                  <option value="">
-                    <PaperclipIcon className="inline size-3" /> Attach project
-                  </option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                  {projectsCut ? <option disabled>{PROJECTS_CUT}</option> : null}
-                </select>
+                  onChange={setAttachedProjectId}
+                  className="max-w-40"
+                  options={[{ value: "", label: "Attach project" }, ...projects.map((p) => ({ value: p.id, label: p.name }))]}
+                />
               ) : null}
-              <Input
+              <Input flat
                 aria-label="Message"
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value)}
                 placeholder={sendLocked ? "This workspace is read-only." : "Write a message… (use @ to mention teammates)"}
                 disabled={!activeChannelId || sending || sendLocked}
-                className="min-w-0 flex-1"
+                className="min-w-0 flex-1 max-md:order-first max-md:basis-full"
               />
               <FlatButton
                 flat
@@ -1223,7 +1202,7 @@ export default function ChatPage() {
 
         {/* Thread side drawer */}
         {threadParent ? (
-          <aside aria-label="Thread" className="flex min-h-140 flex-col justify-between rounded-2xl border border-border bg-surface p-4 lg:col-span-3">
+          <aside aria-label="Thread" className="flex min-h-140 flex-col justify-between rounded-control border border-border bg-surface p-4 lg:col-span-3">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h3 className="text-sm font-medium text-foreground">Thread</h3>
               <Button
@@ -1237,7 +1216,7 @@ export default function ChatPage() {
             </div>
 
             <div className="my-3 flex-1 space-y-3 overflow-y-auto">
-              <div className="rounded-xl border border-border bg-background/60 p-3">
+              <div className="rounded-control border border-border bg-background/60 p-3">
                 <p className="text-xs font-medium text-foreground">
                   {threadParent.authorName}
                 </p>
@@ -1248,7 +1227,7 @@ export default function ChatPage() {
               {threadReplies.map((rep) => (
                 <div
                   key={rep.id}
-                  className="rounded-xl border border-border/60 bg-background/30 p-2.5"
+                  className="rounded-control border border-border/60 bg-background/30 p-2.5"
                 >
                   <p className="text-xs font-medium text-foreground">
                     {rep.authorName}
@@ -1262,7 +1241,7 @@ export default function ChatPage() {
               onSubmit={(e) => void handleSend(e, threadParent.id)}
               className="flex gap-2 border-t border-border pt-3"
             >
-              <Input
+              <Input flat
                 aria-label="Reply in thread"
                 value={threadDraft}
                 onChange={(e) => setThreadDraft(e.target.value)}
@@ -1270,7 +1249,7 @@ export default function ChatPage() {
                 disabled={sending || sendLocked}
               />
               <FlatButton
-                flat type="submit" size="sm" inert={!threadDraft.trim() || sending} disabledReason={sendLocked ? lockReason : undefined}>
+                flat type="submit" inert={!threadDraft.trim() || sending} disabledReason={sendLocked ? lockReason : undefined}>
                 Reply
               </FlatButton>
             </form>
@@ -1286,39 +1265,31 @@ export default function ChatPage() {
           </DialogHeader>
           <form onSubmit={(e) => void handleCreateChannel(e)} className="space-y-4">
             <div className="space-y-1.5">
-              <label htmlFor="new-channel-kind" className="text-xs font-medium text-muted-foreground">
-                Channel type
-              </label>
-              <select
-                id="new-channel-kind"
+              <p className="text-xs font-medium text-muted-foreground">Channel type</p>
+              <InlineSelect
+                field
+                label="Channel type"
                 value={newChannelKind}
-                onChange={(e) =>
-                  setNewChannelKind(e.target.value as "workspace" | "project")
-                }
-                className="w-full rounded-lg border border-control bg-background px-3 py-2 text-sm text-foreground"
-              >
-                <option value="workspace">General / Workspace</option>
-                <option value="project">Project</option>
-              </select>
+                onChange={setNewChannelKind}
+                className="w-full"
+                options={[
+                  { value: "workspace", label: "General / Workspace" },
+                  { value: "project", label: "Project" },
+                ]}
+              />
             </div>
             {newChannelKind === "project" ? (
               <div className="space-y-1.5">
-                <label htmlFor="new-channel-project" className="text-xs font-medium text-muted-foreground">
-                  Project
-                </label>
-                <select
-                  id="new-channel-project"
-                  value={newChannelProjectId}
-                  onChange={(e) => setNewChannelProjectId(e.target.value)}
-                  className="w-full rounded-lg border border-control bg-background px-3 py-2 text-sm text-foreground"
-                >
-                  <option value="">Select project…</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                <p className="text-xs font-medium text-muted-foreground">Project</p>
+                <InlineSelect
+                  field
+                  label="Project"
+                  placeholder="Select project…"
+                  value={newChannelProjectId || null}
+                  onChange={setNewChannelProjectId}
+                  className="w-full"
+                  options={projects.map((p) => ({ value: p.id, label: p.name }))}
+                />
                 {projectsCut ? <p className="text-xs text-muted-foreground">{PROJECTS_CUT}</p> : null}
               </div>
             ) : null}
@@ -1326,7 +1297,7 @@ export default function ChatPage() {
               <label htmlFor="new-channel-name" className="text-xs font-medium text-muted-foreground">
                 Channel name
               </label>
-              <Input
+              <Input flat
                 id="new-channel-name"
                 value={newChannelName}
                 onChange={(e) => setNewChannelName(e.target.value)}

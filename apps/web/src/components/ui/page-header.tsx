@@ -89,7 +89,8 @@ export function PageHeader({
   flat = false,
 }: PageHeaderProps) {
   return (
-    <header className={cn("flex flex-col gap-3", className)}>
+    // The space under the top bar is the header's own, so that no page can lose it.
+    <header className={cn("flex flex-col gap-3", flat && "pt-4", className)}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <h1 className="text-h1 text-fg-strong">{title}</h1>

@@ -34,9 +34,7 @@ describe("FilterBar", () => {
     );
     const select = screen.getByRole("combobox", { name: "Status" });
     expect(classes(screen.getByRole("searchbox"))).toEqual(expect.arrayContaining([...EDGE, "rounded-control", "pointer-coarse:min-h-11"]));
-    expect(classes(select.parentElement!)).toEqual(expect.arrayContaining([...EDGE, "rounded-control", "pointer-coarse:min-h-11"]));
-    // The select covers the edge too, so that all 44px answer to a finger.
-    expect(classes(select)).toContain("cover-edge");
+    expect(classes(select)).toEqual(expect.arrayContaining([...EDGE, "rounded-control", "pointer-coarse:min-h-11"]));
     expect(classes(screen.getByRole("radio", { name: "B" }))).toEqual(expect.arrayContaining(["border", "border-frame", "bg-inset", "h-control-flat", "pointer-coarse:min-h-11"]));
     expect(classes(screen.getByRole("button", { name: "List" }))).toEqual(
       expect.arrayContaining(["border", "border-frame", "bg-inset", "size-control-flat", "pointer-coarse:min-h-11"]),
@@ -45,7 +43,7 @@ describe("FilterBar", () => {
 
   it("keeps a filter as text where it stands in a row", () => {
     renderWithTooltips(<InlineSelect label="Status" value="a" options={[{ value: "a", label: "A" }]} onChange={vi.fn()} />);
-    expect(classes(screen.getByRole("combobox").parentElement!)).toContain("border-transparent");
+    expect(classes(screen.getByRole("combobox"))).toContain("border-transparent");
   });
 });
 

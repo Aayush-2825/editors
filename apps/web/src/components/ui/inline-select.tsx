@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { ChevronDownIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import { Select as SelectPrimitive } from "radix-ui";
 import { cn } from "@/lib/cn";
 import { ICON_STROKE } from "@/lib/icon-stroke";
 import { Button } from "./button";
@@ -35,13 +36,18 @@ export interface InlineSelectProps<T extends string> {
   disabledReason?: string;
   /** In a `FilterBar`: the fill, edge and height of the fields beside it. */
   field?: boolean;
+  /** On the control itself, for a height that its neighbours set. */
+  className?: string;
 }
 
+/** Radix keeps the empty string for "nothing chosen", and some lists have a row whose value it is. */
+const EMPTY = "__empty__";
+const toRow = (value: string) => value || EMPTY;
+const fromRow = (value: string) => (value === EMPTY ? "" : value);
+
 /**
- * A choice that reads as text, with a caret that is always there. The list is the
- * browser's own: a transparent select covers what is shown, so that the text can
- * have an icon and be cut short, and the text of the field stays 16px, which keeps
- * iOS from zooming in.
+ * A choice that reads as text, with a caret that is always there. Its list is the app's own,
+ * flat on the floating tone, with the keys of a listbox: arrows, Home, End, typing, Enter, Escape.
  */
 export function InlineSelect<T extends string>({
   label,
@@ -52,6 +58,7 @@ export function InlineSelect<T extends string>({
   person = false,
   disabledReason,
   field = false,
+  className,
 }: InlineSelectProps<T>) {
   const chosen = options.find((option) => option.value === value);
   const text = chosen?.label ?? placeholder;
@@ -79,45 +86,52 @@ export function InlineSelect<T extends string>({
     );
   }
   return (
-    <span
-      className={cn(
-        "relative inline-flex max-w-full min-w-12 items-center rounded-control border",
-        field
-          ? "h-control-flat border-control bg-inset px-2 max-sm:grow hover:border-fg-secondary pointer-coarse:min-h-11"
-          : // 48px on touch, because the select inside the edge has to keep 44.
-            "min-h-control-flat border-transparent px-1 hover:border-control hover:bg-raised has-focus-visible:border-control pointer-coarse:min-h-12",
-        "has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-focus",
-      )}
-    >
-      <span
-        data-inline-value=""
-        aria-hidden="true"
-        className={cn("inline-flex min-w-0 items-center text-body-sm", field ? "flex-1 justify-between gap-2" : "gap-1", tone)}
-      >
-        {content}
-      </span>
-      <select
+    <SelectPrimitive.Root value={chosen ? toRow(chosen.value) : ""} onValueChange={(next) => onChange(fromRow(next) as T)}>
+      <SelectPrimitive.Trigger
         aria-label={label}
-        value={chosen ? chosen.value : ""}
-        onChange={(event) => onChange(event.target.value as T)}
+        data-value={chosen?.value ?? ""}
         className={cn(
-          "absolute cursor-pointer appearance-none text-base opacity-0",
-          // Over its own edge as well, so that the whole height answers.
-          field ? "cover-edge" : "inset-0 size-full",
+          "inline-flex max-w-full min-w-12 cursor-pointer items-center rounded-control border text-left",
+          field
+            ? "h-control-flat border-control bg-inset px-2 max-sm:grow hover:border-fg-secondary max-md:min-h-11 pointer-coarse:min-h-11"
+            : "min-h-control-flat border-transparent px-1 hover:border-control hover:bg-raised aria-expanded:border-control pointer-coarse:min-h-11",
+          className,
         )}
       >
-        {/* Without it the browser would take the first option as chosen. */}
-        {chosen ? null : (
-          <option value="" disabled hidden>
-            {placeholder}
-          </option>
-        )}
-        {options.map((option) => (
-          <option key={option.value} value={option.value} disabled={option.blocked !== undefined}>
-            {option.blocked === undefined ? option.label : `${option.label} (${option.blocked})`}
-          </option>
-        ))}
-      </select>
-    </span>
+        <span data-inline-value="" className={cn("inline-flex min-w-0 items-center text-body-sm", field ? "flex-1 justify-between gap-2" : "gap-1", tone)}>
+          {content}
+        </span>
+      </SelectPrimitive.Trigger>
+      <SelectPrimitive.Portal>
+        <SelectPrimitive.Content
+          position="popper"
+          sideOffset={4}
+          className="z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) max-w-72 overflow-hidden rounded-control border border-subtle layer-floating text-body-sm text-fg-primary"
+        >
+          <SelectPrimitive.Viewport className="py-1">
+            {options.map((option) => (
+              <SelectPrimitive.Item
+                key={option.value}
+                value={toRow(option.value)}
+                data-value={option.value}
+                disabled={option.blocked !== undefined}
+                className={cn(
+                  "flex min-h-control-flat cursor-pointer items-center gap-2 px-3 -outline-offset-2 select-none max-md:min-h-11 pointer-coarse:min-h-11",
+                  "data-[highlighted]:bg-selected data-[highlighted]:text-fg-strong data-[disabled]:cursor-not-allowed data-[disabled]:text-fg-disabled",
+                )}
+              >
+                {option.status ? <StatusMark status={option.status} /> : null}
+                <SelectPrimitive.ItemText>
+                  {option.blocked === undefined ? option.label : `${option.label} (${option.blocked})`}
+                </SelectPrimitive.ItemText>
+                <SelectPrimitive.ItemIndicator className="ml-auto">
+                  <CheckIcon aria-hidden="true" strokeWidth={ICON_STROKE} className="size-4" />
+                </SelectPrimitive.ItemIndicator>
+              </SelectPrimitive.Item>
+            ))}
+          </SelectPrimitive.Viewport>
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    </SelectPrimitive.Root>
   );
 }

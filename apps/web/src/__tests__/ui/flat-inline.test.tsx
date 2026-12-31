@@ -2,6 +2,7 @@ import * as React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Hairline, InlineLabel, InlineSelect, InlineText, OwnerStack, Section } from "@/components/ui";
+import { choose } from "../choose";
 import { renderWithTooltips } from "../render";
 
 beforeAll(() => {
@@ -88,13 +89,12 @@ describe("InlineSelect", () => {
     const { container } = renderWithTooltips(
       <InlineSelect label="Status" value="active" options={options} onChange={onChange} />,
     );
-    const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Status" });
-    expect(select.selectedOptions[0]!.text).toBe("Active");
-    expect(select.className).not.toMatch(/(^|\s)border/);
-    // In a crowded row, and inside its edge, it keeps 44px to touch.
-    expect(classes(select.parentElement!)).toEqual(expect.arrayContaining(["min-w-12", "pointer-coarse:min-h-12"]));
+    const select = screen.getByRole("combobox", { name: "Status" });
+    expect(select.textContent).toBe("Active");
+    // In a crowded row it keeps 44px to touch.
+    expect(classes(select)).toEqual(expect.arrayContaining(["min-w-12", "pointer-coarse:min-h-11"]));
     expect(container.querySelector("svg")!.getAttribute("class")).not.toMatch(/opacity-0|hidden|invisible/);
-    fireEvent.change(select, { target: { value: "archived" } });
+    choose(select, "Archived");
     expect(onChange.mock.calls).toEqual([["archived"]]);
   });
 
@@ -102,7 +102,7 @@ describe("InlineSelect", () => {
     const { rerender } = renderWithTooltips(
       <InlineSelect label="Editor" value={null} options={options} onChange={vi.fn()} placeholder="Nobody" />,
     );
-    const shown = () => screen.getByRole<HTMLSelectElement>("combobox").selectedOptions[0]!.text;
+    const shown = () => screen.getByRole("combobox").textContent;
     expect(shown()).toBe("Nobody");
     rerender(<InlineSelect<string> label="Editor" value="gone" options={options} onChange={vi.fn()} />);
     expect(shown()).toBe("Not set");
@@ -131,7 +131,6 @@ describe("InlineSelect with a mark", () => {
     const { container } = renderWithTooltips(<InlineSelect label="Status" value="review" options={options} onChange={vi.fn()} />);
     expect(shown(container).querySelectorAll("svg")).toHaveLength(2);
     expect(shown(container).textContent).toBe("In review");
-    expect(shown(container).getAttribute("aria-hidden")).toBe("true");
     expect(container.innerHTML).toContain("text-status-attention-fg");
   });
 
@@ -142,7 +141,7 @@ describe("InlineSelect with a mark", () => {
     expect(shown(container).textContent).toBe("AAsha Rao");
   });
 
-  it("has a 2px hairline on hover and focus, and draws the focus ring of the select it covers", () => {
+  it("has a hairline on hover and while open, and keeps the focus ring of every button", () => {
     const { container } = renderWithTooltips(<InlineSelect label="Status" value="review" options={options} onChange={vi.fn()} />);
     expect(classes(container.firstElementChild!)).toEqual(
       expect.arrayContaining([
@@ -150,8 +149,7 @@ describe("InlineSelect with a mark", () => {
         "border",
         "border-transparent",
         "hover:border-control",
-        "has-focus-visible:border-control",
-        "has-focus-visible:outline-2",
+        "aria-expanded:border-control",
       ]),
     );
   });

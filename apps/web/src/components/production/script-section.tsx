@@ -58,8 +58,8 @@ export function ScriptSection({ projectId }: { projectId: string }) {
   const readOnly = locked(perm, "write_script") ? readOnlyReason(isOwner) : undefined;
 
   return (
-    <div id={SCRIPT_SECTION_ID}>
     <Section
+      id={SCRIPT_SECTION_ID}
       title="Script"
       divided
       action={
@@ -118,7 +118,6 @@ export function ScriptSection({ projectId }: { projectId: string }) {
         />
       ) : null}
     </Section>
-    </div>
   );
 }
 

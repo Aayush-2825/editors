@@ -7,6 +7,7 @@ import { TasksPage } from "@/components/tasks/tasks-page";
 import { ApiClientError } from "@/lib/api-client";
 import { renderWithTooltips } from "./render";
 import { serveViews, type SavedViews } from "./saved-views";
+import { chooseValue, openList, optionsOf } from "./choose";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -126,12 +127,14 @@ describe("what is shown", () => {
   it("filters by project, priority and person on the server, in the address", async () => {
     const onUrlUpdate = view();
     await card("Cut the hero");
-    await waitFor(() => expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Project" }).options).toHaveLength(3));
-    fireEvent.change(screen.getByRole("combobox", { name: "Project" }), { target: { value: "p1" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "urgent" } });
-    const people = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Assignee" });
-    expect([...people.options].map((option) => option.textContent)).toEqual(["All assignees", "Priya"]);
-    fireEvent.change(people, { target: { value: "u1" } });
+    openList(screen.getByRole("combobox", { name: "Project" }));
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(3));
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    chooseValue(screen.getByRole("combobox", { name: "Project" }), "p1");
+    chooseValue(screen.getByRole("combobox", { name: "Priority" }), "urgent");
+    const people = await screen.findByRole("combobox", { name: "Assignee" });
+    expect(optionsOf(people).map((option) => option.text)).toEqual(["All assignees", "Priya"]);
+    chooseValue(people, "u1");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search tasks" }), { target: { value: " hero " } });
     await waitFor(() =>
       expect(mocks.api.getKanbanBoard).toHaveBeenLastCalledWith({ projectId: "p1", priority: "urgent", assigneeId: "u1", search: "hero" }),
@@ -245,7 +248,7 @@ describe("what is shown", () => {
     mocks.api.listTasks.mockResolvedValue({ tasks: [], nextCursor: null });
     view("?view=list");
     expect(await screen.findByText("No tasks yet.")).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox", { name: "Priority" }), { target: { value: "urgent" } });
+    chooseValue(screen.getByRole("combobox", { name: "Priority" }), "urgent");
     expect(await screen.findByText("No tasks match.")).toBeTruthy();
   });
 
@@ -291,20 +294,20 @@ describe("a task", () => {
     fireEvent.change(within(panel).getByLabelText("Title"), { target: { value: "Cut the hero v2" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Save notes" }));
     await waitFor(() => expect(mocks.api.updateTask).toHaveBeenCalledWith("t1", { title: "Cut the hero v2", description: null }));
-    fireEvent.change(within(panel).getByRole("combobox", { name: "Status" }), { target: { value: "doing" } });
+    chooseValue(within(panel).getByRole("combobox", { name: "Status" }), "doing");
     await waitFor(() => expect(mocks.api.updateTask).toHaveBeenLastCalledWith("t1", { statusId: "doing", expectedRowVersion: 5 }));
   });
 
   // The list is of the task as it was read: somebody else may have moved it since.
+  // A lane of the review flow cannot be chosen at all (`task-inspector`), and its words are the board's tests.
   it.each([
-    ["in_review", "This column is set by the review flow. Request a review on the deliverable instead."],
     ["in_progress", "A task goes back to this column by itself, when its review is cancelled or a new version is uploaded."],
   ])("says why the status %s is the system's to set", async (systemCategory, message) => {
     const statuses = [STATUSES[0]!, status("next", "The next one", { systemCategory })];
     mocks.api.getKanbanBoard.mockResolvedValue({ ...board([task("t1", "Cut the hero")]), statuses });
     mocks.api.updateTask.mockRejectedValue(new ApiClientError(409, "SYSTEM_TRANSITION", "raw"));
     view("?task=t1");
-    fireEvent.change(within(await details()).getByRole("combobox", { name: "Status" }), { target: { value: "next" } });
+    chooseValue(within(await details()).getByRole("combobox", { name: "Status" }), "next");
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ message, tone: "urgent" }));
   });
 

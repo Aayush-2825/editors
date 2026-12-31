@@ -175,7 +175,7 @@ function Tasks({ isOwner }: { isOwner: boolean }) {
         ) : undefined
       }
     >
-      <div className="flex min-w-0 flex-col gap-6 pt-4">
+      <div className="flex min-w-0 flex-col gap-6">
         <PageHeader
           flat
           title="Tasks"

@@ -71,7 +71,7 @@ export function StudioLauncher() {
   const isPlatformAdmin = list.data?.isPlatformAdmin ?? false;
   return (
     <AppStudioFrame mode="control-plane" workspaceName="Codec Studio" breadcrumbs={[{ label: "Studios" }]} pageTitle="Studios">
-      <div className="flex min-w-0 flex-col gap-6 pt-4">
+      <div className="flex min-w-0 flex-col gap-6">
         <PageHeader flat title="Studios" primaryAction={isPlatformAdmin ? { label: "Platform admin", href: "/admin" } : undefined} />
         {list.data ? (
           list.data.studios.length === 0 ? (

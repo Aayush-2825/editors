@@ -11,6 +11,7 @@ import { file as diskFile, fromDisk } from "./disk";
 import { FakeDirectory } from "./fake-directory";
 import { renderWithTooltips } from "./render";
 import { holdView, serveViews, type SavedViews } from "./saved-views";
+import { chooseValue, openList, optionsOf, valueOf } from "./choose";
 
 const mocks = vi.hoisted(() => ({
   api: {
@@ -214,30 +215,32 @@ it.each([
 describe("whose", () => {
   it("lets a manager filter by person, in the address", async () => {
     const onUrlUpdate = view();
-    const owner = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Owner" });
-    await waitFor(() => expect([...owner.options].map((option) => option.text)).toContain("Asha"));
+    const owner = await screen.findByRole("combobox", { name: "Owner" });
+    openList(owner);
+    expect(await screen.findByRole("option", { name: "Asha" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
     for (const [, query] of mocks.api.listRaw.mock.calls) expect(query).not.toHaveProperty("owner");
-    fireEvent.change(owner, { target: { value: "m-asha" } });
+    chooseValue(owner, "m-asha");
     await waitFor(() => expect(lastQuery()).toMatchObject({ owner: "m-asha" }));
     expect(onUrlUpdate.mock.lastCall![0].queryString).toBe("?owner=m-asha");
   });
 
   it("starts an editor with what is assigned to them, and lets them see the rest", async () => {
     view(EDITOR);
-    const owner = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Owner" });
+    const owner = await screen.findByRole("combobox", { name: "Owner" });
     await screen.findByText("A001.mov");
-    expect(owner.value).toBe("me");
+    expect(valueOf(owner)).toBe("me");
     expect(lastQuery()).toMatchObject({ owner: "me" });
-    expect([...owner.options].map((option) => option.text)).toEqual(["All owners", "Assigned to me", "Nobody assigned"]);
+    expect(optionsOf(owner).map((option) => option.text)).toEqual(["All owners", "Assigned to me", "Nobody assigned"]);
     expect(mocks.api.listRawAssignees).not.toHaveBeenCalled();
-    fireEvent.change(owner, { target: { value: "all" } });
+    chooseValue(owner, "all");
     await waitFor(() => expect(lastQuery()).not.toHaveProperty("owner"));
   });
 
   it("starts a manager of a read-only workspace with everything, and does not ask for names the server refuses", async () => {
     view(LOCKED_MANAGER);
     expect(await screen.findByText("A001.mov")).toBeTruthy();
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Owner" }).value).toBe("all");
+    expect(valueOf(screen.getByRole("combobox", { name: "Owner" }))).toBe("all");
     for (const [, query] of mocks.api.listRaw.mock.calls) expect(query).not.toHaveProperty("owner");
     expect(mocks.api.listRawAssignees).not.toHaveBeenCalled();
   });
@@ -246,7 +249,7 @@ describe("whose", () => {
     mocks.api.listRaw.mockImplementation((_project, { owner }) => Promise.resolve(owner === "me" ? page() : page({ files })));
     view(EDITOR);
     expect(await screen.findByText("A001.mov")).toBeTruthy();
-    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Owner" }).value).toBe("all");
+    expect(valueOf(screen.getByRole("combobox", { name: "Owner" }))).toBe("all");
   });
 
   it("gives someone with only a task no filter, no upload and no name but their own", async () => {
