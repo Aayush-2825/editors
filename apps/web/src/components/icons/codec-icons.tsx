@@ -486,53 +486,45 @@ const ICONS = {
     </>
   ),
 
-  /* Status: the colour is the state (DESIGN_SYSTEM 2.3), with its word beside it. */
+  /* Status: the colour is the state (DESIGN_SYSTEM 2.3), with its word beside it. They hold still: a turned wedge reads as another state. */
   "status-progress": (
     <>
       <Disc cx={12} cy={12} r={9.5} className="fill-status-progress" />
-      <g className={`${MOVE} origin-center motion-safe:poke:rotate-90`}>
-        <path d="M12 6a6 6 0 0 1 0 12Z" className={INK} />
-      </g>
+      <path d="M12 6a6 6 0 0 1 0 12Z" className={INK} />
     </>
   ),
   "status-done": (
     <>
       <Disc cx={12} cy={12} r={9.5} className="fill-status-success" />
-      <Draw d="M7.5 12.5l3 3 6-6.5" width={2.25} />
+      <Stroke d="M7.5 12.5l3 3 6-6.5" width={2.25} />
     </>
   ),
   "status-waiting": (
     <>
       <Disc cx={12} cy={12} r={9.5} className="fill-status-attention" />
-      <g className={`${MOVE} origin-bottom-left motion-safe:poke:rotate-12`}>
-        <Stroke d="M12 7v5.5h4" width={2.25} />
-      </g>
+      <Stroke d="M12 7v5.5h4" width={2.25} />
     </>
   ),
   "status-overdue": (
     <>
       <path d="M10.3 3.9a2 2 0 0 1 3.4 0l8 13.6a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3Z" className="fill-status-urgent" />
-      <g className={UP}>
-        <Stroke d="M12 9v4.5" width={2.25} />
-        <Disc cx={12} cy={17} r={1.4} className={INK} />
-      </g>
+      <Stroke d="M12 9v4.5" width={2.25} />
+      <Disc cx={12} cy={17} r={1.4} className={INK} />
     </>
   ),
   "status-confirming": (
-    <g className={`${MOVE} origin-center motion-safe:poke:rotate-180`}>
+    <>
       <Stroke d="M4.5 10.5a7.6 7.6 0 0 1 13.5-3.3" width={2.75} className="fill-none stroke-status-info" />
       <path d="M20.5 3.5v7h-7Z" className="fill-status-info" />
       <Stroke d="M19.5 13.5A7.6 7.6 0 0 1 6 16.8" width={2.75} className="fill-none stroke-status-info" />
       <path d="M3.5 20.5v-7h7Z" className="fill-status-info" />
-    </g>
+    </>
   ),
   "status-draft": (
     <>
       <Box x={4.5} y={3} w={15} h={18} r={2} className="fill-status-neutral" />
       <Stroke d="M8 8h8M8 12h8" width={1.75} />
-      <g className={RIGHT}>
-        <Stroke d="M8 16h4" width={1.75} />
-      </g>
+      <Stroke d="M8 16h4" width={1.75} />
     </>
   ),
   "status-planned": (
@@ -540,15 +532,13 @@ const ICONS = {
       <Box x={3} y={5} w={18} h={16} r={2} className="fill-status-neutral" />
       <Stroke d="M8 3v4M16 3v4" width={2.25} className="fill-none stroke-status-neutral" />
       <Box x={3} y={9} w={18} h={1.5} r={0} className={INK} />
-      <g className={POP}>
-        <Box x={13} y={13} w={4.5} h={4.5} r={1} className={INK} />
-      </g>
+      <Box x={13} y={13} w={4.5} h={4.5} r={1} className={INK} />
     </>
   ),
   "status-resolved": (
     <>
       <Box x={3} y={3} w={18} h={18} r={4} className="fill-status-success" />
-      <Draw d="M7.5 12.5l3 3 6-6.5" width={2.25} />
+      <Stroke d="M7.5 12.5l3 3 6-6.5" width={2.25} />
     </>
   ),
 
