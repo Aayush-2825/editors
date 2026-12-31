@@ -63,7 +63,7 @@ export function SearchDialog({ open, onOpenChange, workspaceName, jumpLinks }: S
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent flat title={`Search ${workspaceName}`} className="rounded-panel">
         <div className="flex flex-col gap-3">
-          <form className="flex gap-2" onSubmit={(event) => void search(event)}>
+          <form className="controls-regular flex gap-2" onSubmit={(event) => void search(event)}>
             <Input
               flat
               aria-label={`Search ${workspaceName}`}

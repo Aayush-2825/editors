@@ -11,6 +11,7 @@ import { AppStudioFrame } from "@/components/studio/app-studio-frame";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { InlineSelect } from "@/components/ui/inline-select";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
@@ -78,7 +79,7 @@ export function ScriptsPage() {
           title="Scripts"
           primaryAction={canWrite ? { label: "New script", onClick: () => setCreating(true), disabledReason: readOnly } : undefined}
         />
-        <div className="flex flex-wrap items-center gap-3">
+        <FilterBar className="gap-3">
           <SegmentedControl aria-label="View" options={VIEWS} value={view} onChange={(next) => void setUrl({ view: next })} />
           {view === "list" ? (
             <>
@@ -97,7 +98,7 @@ export function ScriptsPage() {
               </Button>
             </>
           ) : null}
-        </div>
+        </FilterBar>
         {view === "ideas" ? (
           <Board />
         ) : list.error ? (
