@@ -19,6 +19,7 @@ import { api, type ProjectWorkspaceResponse } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 import { crumbHref, dueText, HIERARCHY_KEY, PROJECT_STATUS } from "@/lib/hierarchy";
 import { locked, offers } from "@/lib/perm";
+import { TAB_CHOSEN, TAB_LOOK, TAB_STRIP } from "@/components/ui/tab-look";
 import { errorCopy, readOnlyReason } from "@/lib/reason-copy";
 import { onReturn } from "@/lib/refetch-on-return";
 import { ArchivedVideosPanel } from "./archived-videos-panel";
@@ -38,7 +39,6 @@ export interface ProjectContext {
 
 const PANEL_TITLE = { members: "Members", shares: "Shares", archived: "Archived videos", details: "Details" };
 const STATUS_OPTIONS = Object.entries(PROJECT_STATUS).map(([value, option]) => ({ value: value as ProjectStatus, ...option }));
-const TAB = "inline-flex min-h-row-flat items-center border-b-2 text-body-sm font-semibold pointer-coarse:min-h-11";
 
 export interface ProjectFrameProps {
   projectId: string;
@@ -127,7 +127,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
   const tabList =
     tabs.length > 0 ? (
       <nav aria-label="Project views" className="min-w-0 overflow-x-auto">
-        <ul className="flex gap-4">
+        <ul className={TAB_STRIP}>
           {tabs.map(({ id, label, href }) => (
             <li key={id}>
               <Link
@@ -143,7 +143,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
                       }
                     : undefined
                 }
-                className={cn(TAB, "-outline-offset-2", id === view ? "border-accent-text text-fg-strong" : "border-transparent text-fg-secondary hover:text-fg-strong")}
+                className={cn(TAB_LOOK, "-outline-offset-2", id === view && TAB_CHOSEN)}
               >
                 {label}
               </Link>
@@ -251,7 +251,7 @@ export function ProjectFrame({ projectId, view, onView, primary, children }: Pro
               </div>
               {actions}
             </div>
-            <div className="flex items-end justify-between gap-4 border-b border-subtle">
+            <div className="flex items-center justify-between gap-4">
               {tabList ?? <span />}
               {tasksLink}
             </div>

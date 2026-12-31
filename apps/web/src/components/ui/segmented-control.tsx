@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/cn";
+import { TAB_CHOSEN, TAB_LOOK, TAB_STRIP } from "./tab-look";
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -17,7 +18,7 @@ export interface SegmentedControlProps<T extends string> {
   className?: string;
 }
 
-/** Radio group semantics with arrow-key movement. One edge around all, the chosen one with a fill and a 2px line under it. */
+/** Radio group semantics with arrow-key movement, in the look of the tabs. */
 export function SegmentedControl<T extends string>({
   options,
   value,
@@ -39,8 +40,7 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={rest["aria-label"]}
-      // Each part has its edge and lies over the one before it by that edge, also where they wrap.
-      className={cn("inline-flex pt-px pl-px", className)}
+      className={cn(TAB_STRIP, className)}
     >
       {options.map((option, index) => {
         const selected = option.value === value;
@@ -64,14 +64,7 @@ export function SegmentedControl<T extends string>({
                 move(index, -1);
               }
             }}
-            className={cn(
-              "relative -mt-px -ml-px inline-flex h-control-flat items-center gap-2 border border-frame px-3 text-body-sm font-semibold whitespace-nowrap",
-              "rounded-control focus-visible:z-10",
-              "transition-colors duration-120 pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center",
-              selected
-                ? "bg-selected text-fg-strong after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-accent-text"
-                : "bg-inset text-fg-secondary hover:bg-selected hover:text-fg-strong",
-            )}
+            className={cn(TAB_LOOK, selected && TAB_CHOSEN)}
           >
             {option.icon}
             {option.label}
