@@ -4,14 +4,47 @@ Checks that CI cannot make: they need real infrastructure (R2, SMTP, a second re
 
 Hosting a small demo for friends: [DEMO-RUNBOOK.md](DEMO-RUNBOOK.md) (cheap setup, costs, deploy order, safety checklist).
 
+## Deploy order
+
+Do these in this order on staging, then on production. Stop at the first step that does not give the stated answer. Run them in Bash on the server, from the clone, with the new images pulled (`TAG`) and the same commit checked out. **Not run on a real server yet.**
+
+```bash
+dc() { docker compose --env-file .env.production -f docker-compose.prod.yml "$@"; }   # add -f docker-compose.demo.yml on the demo
+pg() { dc exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; }
+```
+
+1. **Stop writers and back up** (not needed on an empty database): `dc stop caddy web realtime api worker`, then `scripts/backup-postgres.sh`. Make the pre-migration checks under "Production configuration" below.
+2. **Currency preflight, before migrating** (skip on an empty database, where the table does not exist): `pg < scripts/currency-preflight.sql`. Every `STOP` row must be `0`, or migration 0033 fails. Record the counts.
+3. **Migrate:**
+   ```bash
+   dc up -d --wait postgres redis
+   ( set -a; . ./.env.production; set +a
+     dc run --rm --no-deps -e MIGRATOR_DATABASE_URL api node node_modules/@repo/db/dist/cli/migrate.js )
+   ```
+4. **Currency preflight again:** `pg < scripts/currency-preflight.sql`. No `STOP` row above `0`; read any `REVIEW` row (a workspace invoiced in two currencies) before switching automatic billing on for it.
+5. **Library sizes, dry run** (writes nothing; asks storage about each item): `dc run --rm -T --no-deps worker node dist/scripts/library-sizes-cli.js | tee ~/library-sizes-dry.txt`. A person reads it: the counts, every workspace crossing a level, and `failed` (must be empty). The file holds workspace ids and item titles: keep it off the repository.
+6. **Caddy validate**, with the server's own settings, while Caddy is stopped: `dc run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`. In the repository, `scripts/validate-caddy.sh` checks both TLS modes. `CADDY_TENANT_TLS` stays unset (main domain only) until P7-A1s has shipped.
+7. **Start, worker first:** `dc up -d --wait worker`, then `api`, then `realtime web`, then `dc up -d caddy`. Caddy must be recreated, not only restarted, when `.env.production` or its volumes changed; `up -d` does that.
+8. **Smoke list** (`APP` is the app's hostname):
+   - [ ] `dc ps` shows every service healthy.
+   - [ ] `https://APP` has a valid certificate; sign in works.
+   - [ ] `curl -s -o /dev/null -w '%{http_code}\n' https://APP/internal/caddy/allow-domain` prints `404`.
+   - [ ] `curl -s -X POST https://APP/api/v1/webhooks/billing/stripe -H 'Content-Type: application/json' -H 'Stripe-Signature: t=1,v1=no' -d '{}'` answers `401 INVALID_SIGNATURE`; the same for `razorpay` with `X-Razorpay-Signature: no`.
+   - [ ] For each configured provider, send a test delivery from its dashboard: it answers `200`.
+   - [ ] A short upload works and plays.
+   - [ ] A chat message appears in a second window without a reload.
+   - [ ] An invitation mail arrives.
+
+**Writing the library sizes** is a separate decision, after step 5 has been read: `dc run --rm -T --no-deps worker node dist/scripts/library-sizes-cli.js --apply | tee ~/library-sizes-applied.txt`. It prints the counts and the old figures (their only record) before the first write. Paid overage is not switched on for anyone before this has run.
+
 ## Production configuration (before deploy)
 
 Still open from P3-A1 (recorded again when P3-A2 started): migration 0025 needs 0 void invoices with the worker stopped; the grace-check query runs on staging and on production; the worker is deployed before the API. They are the three items below that name them.
 
 - [ ] **R2 CORS** (before A7a deploys): the bucket's CORS rule allows `PUT`, `POST`, `DELETE`, `GET` and `HEAD` from the app origins, allows the `Content-Type` header, and exposes `ETag`. Multipart create and abort are `POST` and `DELETE`; without them uploads fail at the preflight.
 - [ ] **Payment providers**: each of Stripe and Razorpay has all of its variables, the same on the API and the worker, or none (payments are then recorded by hand). The API refuses to start in production with half a set. Its webhook address is registered at the provider, and a delivery that is unsigned or badly signed answers `401`. `BILLING_WEBHOOK_SECRET` is not used in production.
-- [ ] **Migration 0033 preflight** (P7-A2): run the query in BILLING-AUTOMATION-PLAN §3 on staging and production; both counts must be 0.
-- [ ] **Library sizes** (P7-A2): run `pnpm billing:library-sizes` (dry), have a person read the list, then `--apply`. Paid overage is not switched on for anyone before this has run (BILLING-AUTOMATION-PLAN §2.3).
+- [ ] **Migration 0033 preflight** (P7-A2): `scripts/currency-preflight.sql` on staging and production, before migrating (Deploy order, step 2); every `STOP` row must be 0. It includes the two counts of BILLING-AUTOMATION-PLAN §3.
+- [ ] **Library sizes** (P7-A2): dry run, have a person read the list, then `--apply` (Deploy order, step 5; `pnpm billing:library-sizes` on a development machine). Paid overage is not switched on for anyone before this has run (BILLING-AUTOMATION-PLAN §2.3).
 - [ ] **`SHARE_LINK_TOKEN_KEYS`** is set, the same for the API and the worker: `<id>:<secret of 32 or more characters>[,…]`, the current key first. Both refuse to start in production without it. A key that links were made with stays in the list (P2-A).
 - [ ] **`BETTER_AUTH_SECRET`** is at least 32 characters and differs from staging.
 - [ ] **`AUTH_RATE_LIMIT`** is unset or `on`. The API refuses to start in production with `off` (A9).
